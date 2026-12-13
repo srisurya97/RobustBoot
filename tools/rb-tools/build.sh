@@ -188,6 +188,7 @@ tar -C /work -cf - rb-tools | zstd -19 -q -o "$DIST/rb-tools-aarch64.tar.zst" -f
 cp MANIFEST.txt "$DIST/"
 cat MANIFEST.txt
 # Gate (rule C2): no binary may need a dynamic loader
-DYN=$(for b in bin/*; do readelf -l "$b" 2>/dev/null | grep -q "Requesting program interpreter" && echo "${b#bin/}"; done)
+DYN=""
+for b in bin/*; do if readelf -l "$b" 2>/dev/null | grep -q "Requesting program interpreter"; then DYN="$DYN ${b#bin/}"; fi; done
 [ -z "$DYN" ] || { echo; echo "NOT STATIC:" $DYN; FAILED="${FAILED:-} not-static"; }
 [ -z "${FAILED:-}" ] || { echo; echo "FAILED RECIPES:${FAILED}"; exit 2; }
