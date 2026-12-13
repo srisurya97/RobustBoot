@@ -95,6 +95,30 @@ $B/blkid /dev/block/by-name/cache >/dev/null 2>&1 && ok "blkid: $($B/blkid -o va
 $B/lsblk -b -o NAME,SIZE /dev/block/mmcblk0 >/dev/null 2>&1 && ok "lsblk" || ko "lsblk"
 $B/fdisk -l /dev/block/mmcblk0 >/dev/null 2>&1 && ok "fdisk -l" || ko "fdisk -l"
 
+echo; echo "== 5. TWRP's own command lines (twrp-12.1 partition.cpp / partitionmanager.cpp) against rb-tools"
+# Each must succeed AND produce a filesystem the 4.19 kernel mounts. Only then may TWRP's name link to rb-tools (rule C5).
+blocks(){ echo $(( $(blockdev --getsize64 "$1") / 4096 )); }
+twrp(){ # $1 label, $2 fstype to mount, $3 size MB, $4 command template with DEV/BLOCKS
+  newimg tw 128; L=$(attach tw) || return
+  cmd=$(echo "$4" | sed "s#DEV#$L#g; s#BLOCKS#$(blocks $L)#g")
+  if timeout 120 sh -c "$cmd" </dev/null >$T/tw.out 2>&1; then
+    if [ "$2" = none ]; then ok "TWRP $1: '$cmd'"; else roundtrip "TWRP $1" "$2" "$L"; fi
+  else ko "TWRP $1: '$cmd' rc=$? ($(tail -1 $T/tw.out))"; fi
+  losetup -d "$L"
+}
+twrp "format ext4"          ext4 128 "MKE2FS_CONFIG=$RB/etc/mke2fs.conf $B/mke2fs -t ext4 -b 4096 -I 512 DEV BLOCKS"
+twrp "format ext4 csum"     ext4 128 "MKE2FS_CONFIG=$RB/etc/mke2fs.conf $B/mke2fs -t ext4 -b 4096 -I 512 -O metadata_csum,64bit,extent DEV BLOCKS"
+twrp "repair ext4"          none 128 "$B/mke2fs -q -F -t ext4 DEV && $B/e2fsck -fp DEV"
+twrp "resize ext4"          ext4 128 "MKE2FS_CONFIG=$RB/etc/mke2fs.conf $B/mke2fs -q -F -t ext4 DEV 16384 && $B/resize2fs DEV"
+twrp "format f2fs"          f2fs 128 "$B/mkfs.f2fs -g android -O project_quota,extra_attr DEV BLOCKS"
+twrp "format f2fs casefold" f2fs 128 "$B/mkfs.f2fs -g android -O project_quota,extra_attr -O casefold -C utf8 DEV BLOCKS"
+twrp "repair f2fs"          none 128 "$B/mkfs.f2fs -q -f DEV && $B/fsck.f2fs -a DEV"
+twrp "format vfat"          vfat 128 "$B/mkfs.fat DEV"
+twrp "repair vfat"          none 128 "$B/mkfs.fat DEV && $B/fsck.fat -y DEV"
+twrp "format exfat (mkexfatfs name)" exfat 128 "$B/mkfs.exfat DEV"
+twrp "repair exfat (no args, no tty)" none 128 "$B/mkfs.exfat DEV && $B/fsck.exfat DEV"
+twrp "sd partition (sgdisk)" none 128 "$B/sgdisk --zap-all DEV; $B/sgdisk --new=0:0:+64M --change-name=0:'Microsoft basic data' --typecode=0:EBD0A0A2-B9E5-4433-87C0-68B6B72699C7 DEV && $B/sgdisk --new=0:0:-0 --change-name=0:'Linux filesystem' DEV && $B/sgdisk --gpttombr DEV"
+
 echo; echo "== RESULT: $PASS passed, $FAIL failed"
 cd /; rm -rf $T/*.img $T/mnt_* $T/arc $T/ex $T/x.* $T/a.arc $T/erofs-src
 DEVICE
