@@ -139,3 +139,10 @@ Rules:
 - [x] 2026-12-13: device profiles (`devices/<vendor>/<codename>/`), generic tools read them; `tools/check-devices.sh`
   + CI keep generic code free of device facts. Refactor verified: santoni's ROM and RobustBoot kernel `.config`s
   are identical before and after. See docs/PORTING.md.
+
+## Own UI and layered build (decided 2026-12-13, docs/ARCHITECTURE.md)
+- [x] TWRP CI build 2 succeeded (recovery.img 34 MB, 1 h 40 min, 27,832 steps): the platform layer source
+- [ ] tools/image/: extract the platform layer from recovery.img (drop TWRP GUI/resources), mkbootimg assembly
+- [ ] rbd daemon + `robustboot` CLI (write guard lives here)
+- [ ] rb-ui (LVGL; fbdev + evdev), previewed on the Mac with SDL, then on the phone via fastboot boot
+- [ ] rb-decrypt (later)

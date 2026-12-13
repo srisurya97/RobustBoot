@@ -87,13 +87,24 @@ jobs:
           echo "robustboot $GITHUB_SHA ${{ inputs.device }}" >> ~/dist/device-trees.txt
           git -C bootable/recovery log -1 --format='bootable/recovery %H %cs %s' | tee -a ~/dist/device-trees.txt
 
+      # ccache: compiled objects survive between runs, so a rebuild only compiles what changed
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-${{ inputs.device }}-${{ env.TWRP_BRANCH }}-${{ github.run_id }}
+          restore-keys: ccache-${{ inputs.device }}-${{ env.TWRP_BRANCH }}-
+
       - name: Build recovery image
         run: |
           cd ~/twrp
+          export USE_CCACHE=1 CCACHE_EXEC=/usr/bin/ccache CCACHE_DIR=~/.ccache
+          ccache -M 8G >/dev/null; ccache -z >/dev/null
           export ALLOW_MISSING_DEPENDENCIES=true
           source build/envsetup.sh
           lunch $TWRP_LUNCH-${{ inputs.build_type }}
           mka -j$(nproc --all) recoveryimage 2>&1 | tee ~/dist/build.log | grep -E "error:|FAILED:|#### " || true
+          ccache -s | tee ~/dist/ccache-stats.txt
           test -f out/target/product/$TWRP_OUT_DEVICE/recovery.img
 
       - name: Collect artifacts
