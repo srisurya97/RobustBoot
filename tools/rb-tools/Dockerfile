@@ -3,7 +3,7 @@
 FROM alpine:3.22
 
 RUN apk add --no-cache \
-      build-base linux-headers musl-dev \
+      build-base linux-headers musl-dev bsd-compat-headers \
       autoconf automake libtool pkgconf gettext-dev bison flex \
       cmake meson ninja perl python3 \
       curl ca-certificates xz bzip2 zstd tar gzip patch file bash git \

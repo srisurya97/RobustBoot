@@ -17,6 +17,8 @@ export LDFLAGS="-static -L$DEPS/lib -Wl,--gc-sections"
 export PKG_CONFIG="pkg-config --static"
 export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
 SCC="gcc -static"; SCXX="g++ -static"
+# libtool eats "-static" (it means "static libtool libs" to it); -all-static at make time gives a fully static program
+LTMAKE(){ make -j"$JOBS" LDFLAGS="$LDFLAGS -all-static" "$@"; }
 
 log(){ printf '\n=== %s\n' "$*"; }
 ver(){ awk -v n="$1" '$1==n{print $2}' "$LOCK"; }
@@ -47,7 +49,7 @@ r_zstd(){ fetch zstd
 
 r_xz(){ fetch xz
   ./configure -q --prefix="$DEPS" --disable-shared --enable-static --disable-nls --disable-doc --disable-scripts CC="$SCC"
-  make -j"$JOBS" >/dev/null; make install >/dev/null
+  LTMAKE >/dev/null; make install >/dev/null
   put "$DEPS/bin/xz"; licenses xz; }
 
 r_lz4(){ fetch lz4
@@ -70,7 +72,7 @@ r_utillinux(){ fetch utillinux
     --without-ncurses --without-ncursesw --without-cap-ng --without-libmagic --without-econf \
     --disable-makeinstall-chown --disable-makeinstall-setuid --disable-bash-completion \
     --disable-asciidoc --disable-poman --disable-liblastlog2 --disable-pylibmount CC="$SCC"
-  make -j"$JOBS" >/dev/null; make install >/dev/null
+  LTMAKE >/dev/null; make install >/dev/null
   for b in blkid lsblk wipefs sfdisk fdisk losetup mount umount findmnt blkdiscard partx hexdump; do
     for d in "$DEPS/sbin" "$DEPS/bin"; do [ -x "$d/$b" ] && { put "$d/$b"; break; }; done
   done
@@ -86,9 +88,11 @@ r_e2fsprogs(){ fetch e2fsprogs
 
 r_f2fstools(){ fetch f2fstools
   ./autogen.sh >/dev/null 2>&1
+  # musl provides lseek64 only as a macro (-> lseek, off_t is 64-bit); without this, configure enables
+  # f2fs's own lseek64 fallback, which the macro turns into a conflicting second definition of lseek
   ./configure -q --prefix="$DEPS" --disable-shared --enable-static --without-selinux --without-blkid \
-    --without-lzo2 --without-lz4 CC="$SCC"
-  make -j"$JOBS" >/dev/null
+    --without-lzo2 --without-lz4 CC="$SCC" CFLAGS="$CFLAGS -D_LARGEFILE64_SOURCE" ac_cv_func_lseek64=yes
+  LTMAKE >/dev/null
   put mkfs/mkfs.f2fs fsck/fsck.f2fs tools/f2fs_io/f2fs_io
   licenses f2fstools; }
 
@@ -96,7 +100,7 @@ r_erofsutils(){ fetch erofsutils
   ./autogen.sh >/dev/null 2>&1
   ./configure -q --prefix="$DEPS" --disable-fuse --without-selinux --enable-lz4 --with-lz4-incdir="$DEPS/include" \
     --with-lz4-libdir="$DEPS/lib" --enable-lzma --with-libzstd CC="$SCC"
-  make -j"$JOBS" >/dev/null
+  LTMAKE >/dev/null
   put mkfs/mkfs.erofs fsck/fsck.erofs dump/dump.erofs
   licenses erofsutils; }
 
@@ -109,7 +113,7 @@ r_dosfstools(){ fetch dosfstools
 r_exfatprogs(){ fetch exfatprogs
   [ -x configure ] || autoreconf -fi >/dev/null 2>&1
   ./configure -q CC="$SCC"
-  make -j"$JOBS" >/dev/null
+  LTMAKE >/dev/null
   put mkfs/mkfs.exfat fsck/fsck.exfat tune/tune.exfat label/exfatlabel dump/dump.exfat
   licenses exfatprogs; }
 
@@ -121,7 +125,7 @@ r_gptfdisk(){ fetch gptfdisk
 r_libarchive(){ fetch libarchive
   ./configure -q --prefix="$DEPS" --disable-shared --enable-static --without-openssl --without-xml2 --without-expat \
     --without-nettle --without-mbedtls --without-libb2 --with-zlib --with-bz2lib --with-lzma --with-zstd --with-lz4 CC="$SCC"
-  make -j"$JOBS" >/dev/null
+  LTMAKE >/dev/null
   put bsdtar bsdcpio bsdcat bsdunzip; licenses libarchive; }
 
 r_busybox(){ fetch busybox
@@ -130,7 +134,7 @@ r_busybox(){ fetch busybox
          -e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' \
          -e 's/^CONFIG_FEATURE_MOUNT_NFS=y/# CONFIG_FEATURE_MOUNT_NFS is not set/' \
          -e 's/^CONFIG_FEATURE_INETD_RPC=y/# CONFIG_FEATURE_INETD_RPC is not set/' .config
-  yes "" | make oldconfig >/dev/null
+  { yes "" || true; } | make oldconfig >/dev/null   # yes(1) dies of SIGPIPE when make stops reading; not an error
   make -j"$JOBS" EXTRA_CFLAGS="$CFLAGS" >/dev/null
   put busybox; licenses busybox; }
 
@@ -164,7 +168,13 @@ EOF
 
 ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive busybox"
 : > "$DIST/sha256-seen.txt"
-for r in ${ONLY:-$ALL}; do log "$r $(ver "$r")"; ( "r_$r" ) || { echo "RECIPE FAILED: $r"; FAILED="${FAILED:-} $r"; }; done
+for r in ${ONLY:-$ALL}; do
+  log "$r $(ver "$r")"
+  # Not "( r ) || ...": bash disables set -e inside the left side of ||, which hid failing steps
+  mkdir -p /work/logs
+  set +e; ( set -ex; "r_$r" ) > "/work/logs/$r.log" 2>&1; rc=$?; set -e
+  if [ $rc -ne 0 ]; then echo "RECIPE FAILED: $r (exit $rc), last lines of /work/logs/$r.log:"; tail -25 "/work/logs/$r.log" | sed 's/^/    /'; FAILED="${FAILED:-} $r"; fi
+done
 write_mke2fs_conf
 
 cd "$OUT"
@@ -177,4 +187,7 @@ strip --strip-all bin/* 2>/dev/null || true
 tar -C /work -cf - rb-tools | zstd -19 -q -o "$DIST/rb-tools-aarch64.tar.zst" -f 2>/dev/null || tar -C /work -czf "$DIST/rb-tools-aarch64.tar.gz" rb-tools
 cp MANIFEST.txt "$DIST/"
 cat MANIFEST.txt
+# Gate (rule C2): no binary may need a dynamic loader
+DYN=$(for b in bin/*; do readelf -l "$b" 2>/dev/null | grep -q "Requesting program interpreter" && echo "${b#bin/}"; done)
+[ -z "$DYN" ] || { echo; echo "NOT STATIC:" $DYN; FAILED="${FAILED:-} not-static"; }
 [ -z "${FAILED:-}" ] || { echo; echo "FAILED RECIPES:${FAILED}"; exit 2; }
