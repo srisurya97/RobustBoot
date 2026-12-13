@@ -60,7 +60,7 @@ Rules:
 - [x] Rebuild the exact ROM kernel at `e21abb839f27`. Compare the result's config with `/proc/config.gz`.
   - Done 2026-12-13 in Docker on the Mac (`tools/kernel/`, Debian clang 19.1.7 + LLD): `4.19.325-Mi8937v2-ge21abb839f27`, 7 appended DTBs, **config identical to the phone's (0 differences)**.
   - Lessons: (1) the ROM also uses `vendor/feature/erofs.config`, which isn't in the public BoardConfig; /vendor and /odm are erofs. (2) The manifest's `drivers` linkfile is needed: techpack symlinks resolve through `$SRC/drivers`. (3) The sdm439 techpack and dts are needed even for santoni.
-- [~] Recovery kernel = the same source plus a `robustboot.config` fragment (`PROFILE=robustboot` in tools/kernel/build.sh: recovery recipe without `no-wlan-driver`, plus erofs):
+- [~] Recovery kernel = the same source plus a `robustboot.config` fragment (`tools/kernel/run.sh xiaomi/santoni build robustboot`: recovery recipe without `no-wlan-driver`, plus erofs):
   - `PRONTO_WLAN=y` (the current TWRP kernel lacks it ✅)
   - pstore kept
   - USB `NCM`/`RNDIS` kept
@@ -134,3 +134,8 @@ Rules:
 - GitHub Actions disk space: https://github.com/easimon/maximize-build-space (forks: https://github.com/whtsky/maximize-build-space)
 - santoni test point: https://c.mi.com/thread-307282-1-0.html , https://xiaomiui.net/testpoints-of-all-xiaomi-phones-7292/
 - MIUI santoni fastboot ROMs: https://xmfirmwareupdater.com/miui/santoni/stable/V11.0.2.0.NAMMIXM
+
+## Framework (multi-device)
+- [x] 2026-12-13: device profiles (`devices/<vendor>/<codename>/`), generic tools read them; `tools/check-devices.sh`
+  + CI keep generic code free of device facts. Refactor verified: santoni's ROM and RobustBoot kernel `.config`s
+  are identical before and after. See docs/PORTING.md.

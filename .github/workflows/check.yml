@@ -1,0 +1,10 @@
+# Framework health on every push: device profiles, partition policies, shell syntax, generic-code purity
+name: check
+on: [push, pull_request]
+jobs:
+  check:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: tools/check-devices.sh

@@ -1,31 +1,39 @@
 # RobustBoot
 
-An enhanced recovery for the **Xiaomi Redmi 4X (`santoni`)**, running the Mi-Thorium unified
-**Mi8937 / kernel 4.19** builds (LineageOS 22.2). It's the safety net for the redmi4x-newlife
-project, which will port Sailfish OS later.
+An enhanced, hard-to-brick recovery for Android phones, built on official TWRP. RobustBoot is
+**device-agnostic by design**: everything generic lives in `core/` and `tools/`, and each phone is one folder
+under `devices/<vendor>/<codename>/`.
 
-It's based on TWRP 3.7.1 (twrp-12.1), using the Mi-Thorium `twrp_device_xiaomi_mi8937` (`k4.19`) tree.
+| Device | Status |
+|---|---|
+| Xiaomi Redmi 4X (`xiaomi/santoni`), Mi8937, kernel 4.19 | first device, in development |
 
 ## Planned features
-- A kernel rebuilt from the same source as the ROM (4.19.325), with the Pronto Wi-Fi driver built in
+- A kernel rebuilt from the same source as the ROM, with recovery extras (e.g. Wi-Fi kept in)
 - **Wireless adb** with key authentication, plus USB networking with ssh
-- A **firmware write guard**: the boot chain (`sbl1`, `tz`, `aboot`, ...) is read-only
-- `robustboot backup|restore`: EFS, persist, oem, devinfo, boot, recovery, super, all with sha256 manifests
-- A pstore keeper that saves the previous boot's kernel log
-- A boot-image store: keep several `boot.img`s and install one before rebooting
-- A data-mode switch: LineageOS (f2fs with encryption) or Sailfish (ext4, unencrypted)
-- Retrofit-super tools (`system` + `cust`)
+- A **firmware write guard**: each device's boot chain (its `protected` partitions) is read-only
+- `robustboot backup|restore`: raw GPT partitions in an OS-agnostic format (RBF v1), sha256-verified
+- A pstore keeper, a boot-image store, a data-mode switch, dynamic-partition (super) tools
+- rb-tools: current upstream filesystem, archive and partition tools, static, tested on each device's kernel
 
 ## How it's developed
-RobustBoot is first tested from RAM (`fastboot boot`), then run from the **boot** partition while the
-stock TWRP stays untouched in **recovery**. Once it's stable it's promoted to the recovery partition.
-See [docs/PLAN.md](docs/PLAN.md).
+Each image is first tested from RAM (`fastboot boot`), then run from the **boot** partition while the
+existing TWRP stays untouched in **recovery**. Once it's stable it's promoted to the recovery partition.
+See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/PORTING.md).
 
 ## Layout
-- `docs/`: the plan and notes
-- `configs/reference/`: kernel configs taken from the phone (ROM and current TWRP), used for comparison
-- `configs/` (to come): RobustBoot kernel config fragments
-- `.github/workflows/` (to come): GitHub Actions builds
+| Path | What |
+|---|---|
+| `core/` | generic RobustBoot parts (e.g. `core/kernel/robustboot-common.config`) |
+| `devices/<vendor>/<codename>/` | one phone: `device.env` (profile), `partitions.conf` (policy), `kernel/`, `twrp/`, `NOTES.md` |
+| `devices/_template/` | starting point for a new phone |
+| `tools/lib/device.sh` | the profile API every tool uses (load, validate, partition classes, phone verification) |
+| `tools/host/rb-backup.sh` | RBF backup over adb: `rb-backup.sh <vendor/codename> <serial> <dir>` |
+| `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device |
+| `tools/rb-tools/` | static upstream tools per CPU target, and the on-device test |
+| `tools/check-devices.sh` | framework checks (also run by CI on every push) |
+| `.github/workflows/` | `build-twrp` (input: device), `check` |
+| `docs/` | plan, porting guide, backup format, rb-tools rules |
 
 ## Credits
 TeamWin (TWRP), Mi-Thorium / 0xCAFEBABE (Mi8937 device, kernel and TWRP trees), LineageOS.

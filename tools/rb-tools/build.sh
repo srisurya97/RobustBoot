@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
-# Build rb-tools: static aarch64 userspace tools from upstream sources (see docs/RB-TOOLS.md).
+# Build rb-tools: static userspace tools for one CPU target (RB_TOOLS_ARCH/RB_TOOLS_MARCH, from the device profile) from upstream sources (see docs/RB-TOOLS.md).
 # Runs inside the rb-tools Alpine container.
 #   ONLY="zstd xz"   build only these recipes (dependencies must already be in $DEPS)
-# Output: $OUT/bin/*, $OUT/etc/*, $OUT/licenses/*, $OUT/MANIFEST.txt, and $DIST/rb-tools-aarch64.tar.zst
+# Output: $OUT/bin/*, $OUT/etc/*, $OUT/licenses/*, $OUT/MANIFEST.txt, and $DIST/rb-tools-$RB_TOOLS_ARCH-$RB_TOOLS_MARCH.tar.zst
+# The container's own architecture is the target: rb-tools are built natively (an arm64 Docker host for aarch64).
 set -euo pipefail
 
 LOCK=${LOCK:-/rbtools/versions.lock}
 DL=/work/dl; SRCROOT=/work/src; DEPS=/work/deps; OUT=/work/rb-tools; DIST=${DIST:-/dist}
+RB_TOOLS_ARCH=${RB_TOOLS_ARCH:-aarch64}; RB_TOOLS_MARCH=${RB_TOOLS_MARCH:-armv8-a}
+[ "$(uname -m)" = "$RB_TOOLS_ARCH" ] || { echo "this container is $(uname -m), not $RB_TOOLS_ARCH (use docker --platform)"; exit 1; }
 JOBS=${JOBS:-$(nproc)}
 mkdir -p "$DL" "$SRCROOT" "$DEPS"/{bin,lib,include} "$OUT"/{bin,etc,licenses} "$DIST"
 
-export CFLAGS="-Os -march=armv8-a -ffunction-sections -fdata-sections"
+export CFLAGS="-Os -march=$RB_TOOLS_MARCH -ffunction-sections -fdata-sections"
 export CXXFLAGS="$CFLAGS"
 export CPPFLAGS="-I$DEPS/include"
 export LDFLAGS="-static -L$DEPS/lib -Wl,--gc-sections"
@@ -181,10 +184,10 @@ cd "$OUT"
 strip --strip-all bin/* 2>/dev/null || true
 { echo "# rb-tools manifest  (built $(date -u +%FT%TZ), alpine $(cat /etc/alpine-release))"
   for b in bin/*; do printf '%-22s %9s  %s  %s\n' "${b#bin/}" "$(stat -c %s "$b")" "$(sha256sum "$b" | cut -c1-16)" \
-      "$(file -b "$b" | grep -oE 'ARM aarch64|statically linked|dynamically linked' | tr '\n' ' ')"; done
+      "$(file -b "$b" | grep -oE 'ARM aarch64|ARM, EABI5|statically linked|dynamically linked' | tr '\n' ' ')"; done
   echo; echo "# versions"; grep -vE '^#' "$LOCK" | awk '{print $1, $2}'
 } > MANIFEST.txt
-tar -C /work -cf - rb-tools | zstd -19 -q -o "$DIST/rb-tools-aarch64.tar.zst" -f 2>/dev/null || tar -C /work -czf "$DIST/rb-tools-aarch64.tar.gz" rb-tools
+tar -C /work -cf - rb-tools | zstd -19 -q -o "$DIST/rb-tools-$RB_TOOLS_ARCH-$RB_TOOLS_MARCH.tar.zst" -f
 cp MANIFEST.txt "$DIST/"
 cat MANIFEST.txt
 # Gate (rule C2): no binary may need a dynamic loader

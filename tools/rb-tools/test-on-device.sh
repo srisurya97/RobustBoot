@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
 # test-on-device.sh: prove rb-tools work on the phone's real kernel (docs/RB-TOOLS.md, "Verification").
 #
-# Usage: test-on-device.sh <adb-serial> <rb-tools-aarch64.tar.zst>
+# Usage: test-on-device.sh <vendor/codename> <adb-serial> <rb-tools-<arch>-<march>.tar.zst>
 # Needs root adb (rooted Android or TWRP). It writes ONLY to image files under /data/local/tmp/rbt, attached as
 # loop devices; real partitions are only read (blkid, sgdisk -p, fdisk -l).
 set -euo pipefail
-SERIAL=${1:?serial}; TARBALL=${2:?tarball}
+. "$(dirname "$0")/../lib/device.sh"
+rb_load_device "${1:?vendor/codename}"
+SERIAL=${2:?serial}; TARBALL=${3:?tarball}
+case $TARBALL in *"rb-tools-$RB_TOOLS_ARCH-"*) ;; *) rb_die "$RB_DEVICE_ID needs rb-tools-$RB_TOOLS_ARCH-*, got $TARBALL";; esac
 A=(adb -s "$SERIAL")
+rb_verify_phone "${A[@]}"
 T=/data/local/tmp/rbt
 WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
 
@@ -17,7 +21,7 @@ tar --zstd -xf "$TARBALL" -C "$WORK" 2>/dev/null || zstd -dc "$TARBALL" | tar -x
 "${A[@]}" shell "chmod 755 $T/rb-tools/bin/*"
 
 # Everything below runs on the phone
-"${A[@]}" shell "sh -s" <<'DEVICE' | tee "${RESULTS:-/dev/null}"
+{ echo "DISK=$DISK"; cat <<'DEVICE'
 set -u
 T=/data/local/tmp/rbt; RB=$T/rb-tools; B=$RB/bin
 PASS=0; FAIL=0
@@ -90,10 +94,10 @@ for fmt in "--zstd -c" "-J -c" "--lz4 -c" "-z -c" "--format zip -c"; do
 done
 
 echo; echo "== 4. read-only inspection of the real disk"
-$B/sgdisk -p /dev/block/mmcblk0 >$T/sgdisk.txt 2>&1 && grep -q userdata $T/sgdisk.txt && ok "sgdisk -p reads the real GPT ($(grep -c '^ *[0-9]' $T/sgdisk.txt) partitions)" || ko "sgdisk -p"
-$B/blkid /dev/block/by-name/cache >/dev/null 2>&1 && ok "blkid: $($B/blkid -o value -s TYPE /dev/block/by-name/cache) on cache" || ko "blkid"
-$B/lsblk -b -o NAME,SIZE /dev/block/mmcblk0 >/dev/null 2>&1 && ok "lsblk" || ko "lsblk"
-$B/fdisk -l /dev/block/mmcblk0 >/dev/null 2>&1 && ok "fdisk -l" || ko "fdisk -l"
+$B/sgdisk -p $DISK >$T/sgdisk.txt 2>&1 && grep -q '^ *1 ' $T/sgdisk.txt && ok "sgdisk -p reads the real GPT ($(grep -c '^ *[0-9]' $T/sgdisk.txt) partitions)" || ko "sgdisk -p"
+n=$($B/blkid 2>/dev/null | grep -c TYPE=); [ "$n" -gt 0 ] && ok "blkid: $n filesystems recognised" || ko "blkid"
+$B/lsblk -b -o NAME,SIZE $DISK >/dev/null 2>&1 && ok "lsblk" || ko "lsblk"
+$B/fdisk -l $DISK >/dev/null 2>&1 && ok "fdisk -l" || ko "fdisk -l"
 
 echo; echo "== 5. TWRP's own command lines (twrp-12.1 partition.cpp / partitionmanager.cpp) against rb-tools"
 # Each must succeed AND produce a filesystem the 4.19 kernel mounts. Only then may TWRP's name link to rb-tools (rule C5).
@@ -122,3 +126,4 @@ twrp "sd partition (sgdisk)" none 128 "$B/sgdisk --zap-all DEV; $B/sgdisk --new=
 echo; echo "== RESULT: $PASS passed, $FAIL failed"
 cd /; rm -rf $T/*.img $T/mnt_* $T/arc $T/ex $T/x.* $T/a.arc $T/erofs-src
 DEVICE
+} | "${A[@]}" shell "sh -s" | tee "${RESULTS:-/dev/null}"

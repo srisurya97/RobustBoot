@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# rb-backup.sh: read-only full partition backup of a santoni / Mi8937 phone over adb.
+# rb-backup.sh: read-only full partition backup (RBF v1, docs/BACKUP-FORMAT.md) of any supported phone over adb.
 #
-# Usage: rb-backup.sh <adb-serial> <output-dir> [--include-userdata]
+# Usage: rb-backup.sh <vendor/codename> <adb-serial> <output-dir> [--include-<partition>]...
+#   e.g. rb-backup.sh xiaomi/santoni 1a2b3c4d ~/backups/today
+#   Partition order and default skips come from devices/<id>/partitions.conf; --include-userdata adds a skipped one.
 #
 # It needs root adb (a userdebug ROM with "Rooted debugging" on, or TWRP / RobustBoot).
 # It only reads from the phone: every partition is copied with `dd if=` and nothing is written.
@@ -10,9 +12,14 @@
 # being written (modemst*, cache, metadata ...).
 set -euo pipefail
 
-SERIAL=${1:?adb serial}
-OUT=${2:?output dir}
-INCLUDE_USERDATA=${3:-}
+. "$(dirname "$0")/../lib/device.sh"
+rb_load_device "${1:?device id <vendor>/<codename>}"
+SERIAL=${2:?adb serial}
+OUT=${3:?output dir}
+shift 3
+INCLUDES=" "
+for a in "$@"; do case $a in --include-*) INCLUDES="$INCLUDES${a#--include-} ";; *) rb_die "unknown option $a";; esac; done
+SYSDISK=${DISK##*/}
 
 A=(adb -s "$SERIAL")
 mkdir -p "$OUT/meta"
@@ -30,46 +37,58 @@ if [ "$uid" != "0" ]; then
   [ "$uid" = "0" ] || { log "FATAL: no root adb"; exit 1; }
 fi
 
+rb_verify_phone "${A[@]}"
+echo "$RB_DEVICE_ID" > meta/device-id.txt
+
 # Metadata
 log "collecting metadata"
 "${A[@]}" shell getprop                       > meta/getprop.txt
 "${A[@]}" shell cat /proc/cmdline             > meta/cmdline.txt
 "${A[@]}" shell 'zcat /proc/config.gz'        > meta/kernel.config 2>/dev/null || true
-"${A[@]}" shell 'lpdump --slot=0 /dev/block/by-name/system' > meta/lpdump.txt 2>&1 || true
+[ -n "${SUPER_METADATA_PART:-}" ] && { "${A[@]}" shell "lpdump --slot=0 $BYNAME/$SUPER_METADATA_PART" > meta/lpdump.txt 2>&1 || true; }
 "${A[@]}" shell mount                         > meta/mounts.txt
 "${A[@]}" shell 'cat /proc/partitions'        > meta/proc_partitions.txt 2>&1 || true
-"${A[@]}" shell 'for p in /sys/block/mmcblk0/mmcblk0p*; do n=${p##*/}; echo "$n $(grep PARTNAME $p/uevent | cut -d= -f2) start=$(cat $p/start) sectors=$(cat $p/size)"; done' \
+"${A[@]}" shell "for p in /sys/block/$SYSDISK/${SYSDISK}p*; do n=\${p##*/}; echo \"\$n \$(grep PARTNAME \$p/uevent | cut -d= -f2) start=\$(cat \$p/start) sectors=\$(cat \$p/size)\"; done" \
   | sort -V > meta/gpt-table.txt
-DISK_SECTORS=$("${A[@]}" shell cat /sys/block/mmcblk0/size | tr -d '\r')
+DISK_SECTORS=$("${A[@]}" shell cat /sys/block/$SYSDISK/size | tr -d '\r')   # sysfs counts 512-byte units on every disk
 echo "$DISK_SECTORS" > meta/disk_sectors.txt
 
-# Raw GPT: the primary (LBA 0-33) and backup (last 33 sectors) headers and entries
+# Raw GPT: primary = protective MBR + header + 16 KiB of entries, backup = entries + header at the disk's end.
+# With 512-byte sectors that is LBA 0-33 and the last 33 sectors; UFS (4096-byte sectors) needs fewer, larger ones.
+GPT_PRI=$(( (2*SECTOR_SIZE + 16384) / 512 )); GPT_BAK=$(( (SECTOR_SIZE + 16384) / 512 ))
 log "dumping raw GPT (primary + backup)"
-"${A[@]}" exec-out "dd if=/dev/block/mmcblk0 bs=512 count=34 2>/dev/null" > gpt-primary.bin
-"${A[@]}" exec-out "dd if=/dev/block/mmcblk0 bs=512 skip=$((DISK_SECTORS-33)) count=33 2>/dev/null" > gpt-backup.bin
+"${A[@]}" exec-out "dd if=$DISK bs=512 count=$GPT_PRI 2>/dev/null" > gpt-primary.bin
+"${A[@]}" exec-out "dd if=$DISK bs=512 skip=$((DISK_SECTORS-GPT_BAK)) count=$GPT_BAK 2>/dev/null" > gpt-backup.bin
 
 # Partition list (by-name), userdata last or skipped
 PARTS=()
 while IFS= read -r line; do [ -n "$line" ] && PARTS+=("$line"); done \
-  < <("${A[@]}" shell 'ls /dev/block/by-name' | tr -d '\r' | grep -vx 'mmcblk0' | sort)
+  < <("${A[@]}" shell "ls $BYNAME" | tr -d '\r' | grep -vx "$SYSDISK" | sort)
 ORDERED=()
-# The irreplaceable ones go first
-for p in modemst1 modemst2 fsg fsc persist oem devinfo misc config keystore boot recovery; do
+# The irreplaceable ones go first (partitions.conf: backup-first)
+for p in $(rb_parts backup-first); do
   [[ " ${PARTS[*]} " == *" $p "* ]] && ORDERED+=("$p")
 done
+SKIPPED=()
 for p in "${PARTS[@]}"; do
   [[ " ${ORDERED[*]} " == *" $p "* ]] && continue
-  [ "$p" = userdata ] && continue
+  if rb_in_class skip "$p" && [[ "$INCLUDES" != *" $p "* ]]; then SKIPPED+=("$p"); continue; fi
   ORDERED+=("$p")
 done
-[ "$INCLUDE_USERDATA" = "--include-userdata" ] && ORDERED+=(userdata)
+[ ${#SKIPPED[@]} -eq 0 ] || log "skipped by profile (add --include-<name> to back up): ${SKIPPED[*]}"
+# A linked set that is only partly in the backup can't be restored as a working whole: say so
+while read -r set; do
+  have=0; miss=""
+  for p in $set; do if [[ " ${ORDERED[*]} " == *" $p "* ]]; then have=$((have+1)); else miss="$miss $p"; fi; done
+  [ "$have" -gt 0 ] && [ -n "$miss" ] && log "NOTE: linked set ($set) is partial, missing:$miss"
+done < <(rb_linked_sets)
 
 : > SHA256SUMS.new
 touch SHA256SUMS MISMATCH.txt
 total=${#ORDERED[@]}; i=0
 for p in "${ORDERED[@]}"; do
   i=$((i+1))
-  dev=/dev/block/by-name/$p
+  dev=$BYNAME/$p
   size=$("${A[@]}" shell "blockdev --getsize64 $dev" | tr -d '\r')
   # Resume: skip an image that was already verified (its hash is in SHA256SUMS and it still matches)
   prev=$(awk -v f="$p.img" '$2==f{print $1}' SHA256SUMS | tail -1)
