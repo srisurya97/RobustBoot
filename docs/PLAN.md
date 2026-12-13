@@ -41,8 +41,9 @@ Rules:
 ## 2. Milestones
 
 ### M0 Safety net (no writes to the phone)
-- [ ] Connect USB. Back up every partition except `userdata` to `~/redmi4x-newlife/backup/<date>/`, with a sha256 manifest and a check against sha256 computed on the phone.
-- [ ] Also save the GPT (`sgdisk --backup`), `lpdump`, the `getprop` output, `/proc/config.gz` and the cmdline.
+- [x] Connect USB. Back up every partition except `userdata` to `~/redmi4x-newlife/backup/<date>/`, with a sha256 manifest and a check against sha256 computed on the phone.
+  - Done 2026-12-13 with `tools/host/rb-backup.sh`: 48/48 partitions, 0 mismatches, 4.2 GB → `~/redmi4x-newlife/backup/2026-12-13-live/`
+- [x] Also save the GPT (raw primary and backup copies), `lpdump`, the `getprop` output, `/proc/config.gz` and the cmdline.
 - [ ] Copy the backup to a second place (external drive or cloud).
 - [ ] Reboot to fastboot. Run `fastboot getvar all` and save the output. Test `fastboot boot <TWRP recovery.img>`, which writes nothing.
 - [ ] Research EDL as the last resort: the santoni test-point photo, and the firehose programmer from the MIUI 11 fastboot ROM (check `8937` vs `8940`, and whether authorization is needed). Store them in the backup folder. ❓
@@ -74,7 +75,7 @@ Rules:
 
 ### M3 Safety features
 - [ ] **Firmware write guard:** the partitions in rule 1 are made read-only at start-up (`blockdev --setro`), and TWRP's flash list refuses them. An override needs a typed confirmation.
-- [ ] **`robustboot backup` / `robustboot restore`:** EFS, persist, oem, devinfo, boot, recovery, super (system+cust), GPT and misc → SD card or adb pull, with sha256 manifests. Restore checks the hashes before writing.
+- [ ] **`robustboot backup` / `robustboot restore`:** **OS-agnostic** raw block images per GPT partition, in the **RBF v1** format ([BACKUP-FORMAT.md](BACKUP-FORMAT.md)). No filesystem or OS knowledge: works the same whether the phone runs LineageOS, Sailfish or nothing. Checks the geometry and sha256 before writing, reads back afterwards, guards the protected and identity groups. The same format is produced on the host (`rb-backup.sh`) and on the device (to the SD card).
 - [ ] **pstore keeper:** at every start, copy `/sys/fs/pstore/*` into `/cache/robustboot/pstore/<timestamp>/`, and show the last one in the UI and over adb.
 - [ ] **Boot-image store:** `/cache/robustboot/images/` (or the SD card) holds named `boot.img`s (lineage, hybris-test, ...). "Install to BOOT and reboot", with a hash check.
 
