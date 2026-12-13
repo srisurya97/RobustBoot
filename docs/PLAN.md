@@ -45,7 +45,10 @@ Rules:
   - Done 2026-12-13 with `tools/host/rb-backup.sh`: 48/48 partitions, 0 mismatches, 4.2 GB → `~/redmi4x-newlife/backup/2026-12-13-live/`
 - [x] Also save the GPT (raw primary and backup copies), `lpdump`, the `getprop` output, `/proc/config.gz` and the cmdline.
 - [x] Copy the backup to a second place: phone SD card `/sdcard1/RobustBoot-backup/2026-12-13-live/` (50/50 files sha256-verified on the device, 2026-12-13). userdata is deliberately not backed up (a fresh Android setup is acceptable).
-- [ ] Reboot to fastboot. Run `fastboot getvar all` and save the output. Test `fastboot boot <TWRP recovery.img>`, which writes nothing.
+- [x] Reboot to fastboot. Run `fastboot getvar all` and save the output. Test `fastboot boot <TWRP recovery.img>`, which writes nothing.
+  - Done 2026-12-13: LK 0.5, `product:santoni`, `max-download-size` 0x1ff00000 (512 MiB). `fastboot boot` **works**: TWRP started from RAM, and recovery and boot were byte-identical afterwards.
+  - ⚠ `oem device-info`: **Device critical unlocked: true**, so fastboot *can* write `aboot`/`sbl1`/`tz` and so on. Host-side flash helpers must guard them too, not only RobustBoot.
+  - ⚠ For a `fastboot boot`, LK **appends `androidboot.mode=charger`** after the image's own `androidboot.mode=recovery`. RobustBoot's charger-mode detection (M2) must **not** trust `androidboot.mode` alone. Use the power-on reason or an explicit flag instead.
 - [ ] Research EDL as the last resort: the santoni test-point photo, and the firehose programmer from the MIUI 11 fastboot ROM (check `8937` vs `8940`, and whether authorization is needed). Store them in the backup folder. ❓
 
 ### M1 Reproducible builds
