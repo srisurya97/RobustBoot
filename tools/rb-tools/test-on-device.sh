@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# test-on-device.sh: prove rb-tools work on the phone's real kernel (docs/RB-TOOLS.md, "Verification").
+#
+# Usage: test-on-device.sh <adb-serial> <rb-tools-aarch64.tar.zst>
+# Needs root adb (rooted Android or TWRP). It writes ONLY to image files under /data/local/tmp/rbt, attached as
+# loop devices; real partitions are only read (blkid, sgdisk -p, fdisk -l).
+set -euo pipefail
+SERIAL=${1:?serial}; TARBALL=${2:?tarball}
+A=(adb -s "$SERIAL")
+T=/data/local/tmp/rbt
+WORK=$(mktemp -d); trap 'rm -rf "$WORK"' EXIT
+
+echo "== unpacking and pushing"
+tar --zstd -xf "$TARBALL" -C "$WORK" 2>/dev/null || zstd -dc "$TARBALL" | tar -xf - -C "$WORK"
+"${A[@]}" shell "rm -rf $T && mkdir -p $T" >/dev/null
+"${A[@]}" push "$WORK/rb-tools" "$T/" >/dev/null
+"${A[@]}" shell "chmod 755 $T/rb-tools/bin/*"
+
+# Everything below runs on the phone
+"${A[@]}" shell "sh -s" <<'DEVICE' | tee "${RESULTS:-/dev/null}"
+set -u
+T=/data/local/tmp/rbt; RB=$T/rb-tools; B=$RB/bin
+PASS=0; FAIL=0
+ok(){ echo "PASS  $*"; PASS=$((PASS+1)); }
+ko(){ echo "FAIL  $*"; FAIL=$((FAIL+1)); }
+echo "kernel: $(uname -r)"
+
+echo; echo "== 1. every binary starts (exit 126/127 = can't execute, 132/139/159 = SIGILL/SIGSEGV/SIGSYS)"
+for b in $B/*; do
+  n=${b##*/}
+  case $n in
+    busybox) out=$($b --help 2>&1 | head -1);;
+    mount|umount|losetup|blkid|lsblk|wipefs|findmnt|partx|hexdump|bsdtar|bsdcpio|bsdcat|bsdunzip|xz|zstd|lz4|bzip2) out=$($b --version 2>&1 | head -1);;
+    mke2fs|e2fsck|resize2fs|tune2fs|dumpe2fs|debugfs|e2image|e2freefrag|badblocks) out=$($b -V 2>&1 | head -1);;
+    *) out=$($b --help 2>&1 | head -1); [ -z "$out" ] && out=$($b -V 2>&1 | head -1);;
+  esac
+  rc=$?
+  case $rc in 126|127|132|139|159) ko "$n starts (rc=$rc) $out";; *) ok "$n starts: ${out:0:70}";; esac
+done
+
+# Helpers for loop-device tests (writes only to image files)
+newimg(){ rm -f "$T/$1.img"; dd if=/dev/zero of="$T/$1.img" bs=1048576 count=0 seek=$2 2>/dev/null; }
+attach(){ L=$(losetup -f); losetup "$L" "$T/$1.img" || return 1
+          case $L in /dev/block/loop*|/dev/loop*) echo "$L";; *) echo "REFUSING non-loop device $L" >&2; return 1;; esac; }
+roundtrip(){ # $1 name, $2 fstype, $3 loopdev
+  M=$T/mnt_$1; mkdir -p "$M"
+  if ! mount -t "$2" "$3" "$M" 2>"$T/$1.mounterr"; then ko "$1: kernel mount ($(cat $T/$1.mounterr))"; return 1; fi
+  dd if=/dev/urandom of="$M/data.bin" bs=1048576 count=4 2>/dev/null; sync
+  h1=$(sha256sum "$M/data.bin" | cut -d' ' -f1); umount "$M"
+  mount -t "$2" "$3" "$M" && h2=$(sha256sum "$M/data.bin" | cut -d' ' -f1); umount "$M"
+  [ "$h1" = "$h2" ] && ok "$1: mkfs → mount on $(uname -r) → write/read" || ko "$1: data mismatch"
+}
+
+echo; echo "== 2. format profiles (mkfs with rb-tools, mount with the phone's kernel)"
+export MKE2FS_CONFIG=$RB/etc/mke2fs.conf
+newimg ext4 64; L=$(attach ext4) && { $B/mke2fs -q -F -t ext4 "$L" && roundtrip ext4-profile ext4 "$L" && $B/e2fsck -fn "$L" >/dev/null 2>&1 && ok "ext4-profile: e2fsck clean" || ko "ext4-profile"; losetup -d "$L"; }
+# The unrestricted default, to show why profiles matter (expected to FAIL to mount on 4.19 if it enables orphan_file)
+newimg ext4d 64; L=$(attach ext4d) && { MKE2FS_CONFIG=/nonexistent $B/mke2fs -q -F -t ext4 "$L" 2>/dev/null
+  feats=$($B/dumpe2fs -h "$L" 2>/dev/null | grep -i "features:" | head -1)
+  if mount -t ext4 "$L" $T 2>/dev/null; then umount $T; echo "INFO  ext4 built-in default mounts on 4.19 ($feats)"; else echo "INFO  ext4 built-in default does NOT mount on 4.19 → the profile is required ($feats)"; fi; losetup -d "$L"; }
+
+newimg f2fs 128; L=$(attach f2fs) && { $B/mkfs.f2fs -q -f -O extra_attr,inode_checksum,sb_checksum "$L" >/dev/null && roundtrip f2fs-profile f2fs "$L" && $B/fsck.f2fs "$L" >/dev/null 2>&1 && ok "f2fs-profile: fsck.f2fs clean" || ko "f2fs-profile"; losetup -d "$L"; }
+
+newimg vfat 64; L=$(attach vfat) && { $B/mkfs.fat -F 32 "$L" >/dev/null && roundtrip vfat vfat "$L" && $B/fsck.fat -n "$L" >/dev/null && ok "vfat: fsck.fat clean" || ko "vfat"; losetup -d "$L"; }
+
+newimg exfat 64; L=$(attach exfat) && { $B/mkfs.exfat "$L" >/dev/null && roundtrip exfat exfat "$L" && $B/fsck.exfat -n "$L" >/dev/null && ok "exfat: fsck.exfat clean" || ko "exfat"; losetup -d "$L"; }
+
+# erofs: build an image from a directory, mount read-only, compare content
+mkdir -p $T/erofs-src && cp $B/busybox $B/zstd $T/erofs-src/
+for z in none lz4hc; do
+  rm -f $T/erofs-$z.img
+  if [ $z = none ]; then $B/mkfs.erofs -q $T/erofs-$z.img $T/erofs-src >/dev/null; else $B/mkfs.erofs -q -zlz4hc $T/erofs-$z.img $T/erofs-src >/dev/null; fi
+  L=$(losetup -f); losetup -r "$L" $T/erofs-$z.img; mkdir -p $T/mnt_erofs
+  if mount -t erofs -o ro "$L" $T/mnt_erofs 2>$T/erofs.err; then
+    cmp $T/mnt_erofs/busybox $B/busybox && ok "erofs-$z: mkfs.erofs → mount on 4.19 → content identical" || ko "erofs-$z content"
+    umount $T/mnt_erofs; $B/fsck.erofs $T/erofs-$z.img >/dev/null 2>&1 && ok "erofs-$z: fsck.erofs clean" || ko "erofs-$z fsck"
+  else ko "erofs-$z: kernel mount ($(cat $T/erofs.err))"; fi
+  losetup -d "$L"
+done
+
+echo; echo "== 3. archives and compression round trips"
+cd $T; mkdir -p arc && cp $B/mke2fs $B/sgdisk arc/
+H=$(cat arc/* | sha256sum | cut -d' ' -f1)
+for c in zstd xz lz4 bzip2; do
+  $B/$c -c $B/mke2fs > x.$c 2>/dev/null && $B/$c -dc x.$c > x.out 2>/dev/null && cmp -s x.out $B/mke2fs && ok "$c round trip" || ko "$c round trip"
+done
+for fmt in "--zstd -c" "-J -c" "--lz4 -c" "-z -c" "--format zip -c"; do
+  rm -rf ex && mkdir ex && $B/bsdtar $fmt -f a.arc arc 2>/dev/null && $B/bsdtar -xf a.arc -C ex 2>/dev/null \
+   && [ "$(cat ex/arc/* | sha256sum | cut -d' ' -f1)" = "$H" ] && ok "bsdtar $fmt" || ko "bsdtar $fmt"
+done
+
+echo; echo "== 4. read-only inspection of the real disk"
+$B/sgdisk -p /dev/block/mmcblk0 >$T/sgdisk.txt 2>&1 && grep -q userdata $T/sgdisk.txt && ok "sgdisk -p reads the real GPT ($(grep -c '^ *[0-9]' $T/sgdisk.txt) partitions)" || ko "sgdisk -p"
+$B/blkid /dev/block/by-name/cache >/dev/null 2>&1 && ok "blkid: $($B/blkid -o value -s TYPE /dev/block/by-name/cache) on cache" || ko "blkid"
+$B/lsblk -b -o NAME,SIZE /dev/block/mmcblk0 >/dev/null 2>&1 && ok "lsblk" || ko "lsblk"
+$B/fdisk -l /dev/block/mmcblk0 >/dev/null 2>&1 && ok "fdisk -l" || ko "fdisk -l"
+
+echo; echo "== RESULT: $PASS passed, $FAIL failed"
+cd /; rm -rf $T/*.img $T/mnt_* $T/arc $T/ex $T/x.* $T/a.arc $T/erofs-src
+DEVICE
