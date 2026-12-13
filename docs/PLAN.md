@@ -1,0 +1,124 @@
+# RobustBoot: enhanced recovery for Redmi 4X (santoni), part of redmi4x-newlife
+
+The enhanced recovery is called **RobustBoot**.
+
+Written 2026-12-13. Everything marked ✅ was checked on the phone or in the source repos. Everything marked ❓ still needs to be checked.
+
+---
+
+## 0. Ground truth (the phone as it is today)
+
+| Item | Value |
+|---|---|
+| Device | Redmi 4X `santoni`, 3 GB RAM, 32 GB eMMC, panel `ili9881c_ebbgDJN_720p` ✅ |
+| ROM | LineageOS 22.2 UNOFFICIAL `lineage_Mi8937_4_19` (0xCAFEBABE, 2025-03-29) ✅ |
+| Kernel | 4.19.325-Mi8937v2 at commit `e21abb839f27` (public: Mi-Thorium/kernel_msm-4.19, `mithorium/a13/master`) ✅ |
+| Bootloader | LK `aboot`, unlocked, `orange`; no vbmeta, no dtbo ✅ |
+| Boot images | header v0, `Image.gz-dtb` with 7 appended DTBs, page size 2048 ✅ |
+| Super | retrofit: `system` (p24, 3 GiB, holds the lp metadata) + `cust` (p48, 512 MiB). `system_ext` spans both. About 99% full ✅ |
+| /data | f2fs, FBE v2 and metadata encryption (`dm-default-key`), key in `oem` → `/metadata` ✅ |
+| Recovery | Mi-Thorium TWRP 3.7.1_12-0 `twrp_mi8937_4_19` (2024-05-20, kernel 4.19.312), sha256 `20dc5b94…2f685` ✅ |
+| boot.img | sha256 `db6b1b78…4abad` ✅ |
+| pstore | ramoops works: `console-ramoops-0` and `pmsg-ramoops-0` ✅ |
+
+## 1. Strategy
+
+```
+Phase A: develop      Power-on    → BOOT     → RobustBoot (being developed)
+                      Vol-Up      → RECOVERY → TWRP 3.7.1 (untouched)
+                      Vol-Down    → fastboot (untouched)
+Phase B: promote      RobustBoot → RECOVERY partition; BOOT gets back LineageOS (or hybris-boot later)
+                      The TWRP image stays in the backup as the last-resort image
+```
+
+Rules:
+1. **Never write** to `sbl1*`, `rpm*`, `tz*`, `devcfg*`, `aboot*`, `cmnlib*`, `keymaster*`, `lksecapp*`, `DDR`, `sec`, `ssd`, `apdp`, `msadp`, `dpo`, `dip`, `mdtp`, `limits`, `syscfg`, `mota`.
+2. **Never wipe** `modemst1/2`, `fsg`, `fsc`, `persist`, `oem`, `devinfo` (restore them only from our own backup).
+3. Every new image is first started with **`fastboot boot` (RAM only)**. It's flashed only after it works.
+   - santoni's LK supports `fastboot boot`: there's a community report of "Booting OKAY" ✅. We still need to confirm it on this phone ❓.
+4. Keep these known-good images at hand at all times: original `boot.img`, TWRP `recovery.img`, and the LineageOS 22.2 recovery.
+
+## 2. Milestones
+
+### M0 Safety net (no writes to the phone)
+- [ ] Connect USB. Back up every partition except `userdata` to `~/redmi4x-newlife/backup/<date>/`, with a sha256 manifest and a check against sha256 computed on the phone.
+- [ ] Also save the GPT (`sgdisk --backup`), `lpdump`, the `getprop` output, `/proc/config.gz` and the cmdline.
+- [ ] Copy the backup to a second place (external drive or cloud).
+- [ ] Reboot to fastboot. Run `fastboot getvar all` and save the output. Test `fastboot boot <TWRP recovery.img>`, which writes nothing.
+- [ ] Research EDL as the last resort: the santoni test-point photo, and the firehose programmer from the MIUI 11 fastboot ROM (check `8937` vs `8940`, and whether authorization is needed). Store them in the backup folder. ❓
+
+### M1 Reproducible builds
+- [ ] **Kernel:** sync Mi-Thorium `kernel_manifest` branch `mithorium-4.19`. It contains:
+  - kernel_msm-4.19 `mithorium/a13/master`
+  - the devicetree repos
+  - the techpacks (audio, camera)
+  - the prima Wi-Fi driver
+- [ ] Rebuild the exact ROM kernel at `e21abb839f27` with the `vendor/msm8937-legacy.config`, `xiaomi/msm8937/common.config` and `mi8937.config` fragments. Compare the result's config with `/proc/config.gz` ✅ (both are saved).
+- [ ] Recovery kernel = the same source plus a `robustboot.config` fragment:
+  - `PRONTO_WLAN=y` (the current TWRP kernel lacks it ✅)
+  - pstore kept
+  - USB `NCM`/`RNDIS` kept
+  - optional: `KEXEC` (experimental), `DEVTMPFS`
+  - `MODULE_SIG_FORCE=y` is set, so everything is built in, no modules.
+- [ ] **Recovery userspace:** twrp-12.1 minimal manifest plus these trees:
+  - Mi-Thorium `twrp_device_xiaomi_mi8937` (`k4.19/android-12.1`)
+  - Mi-Thorium `twrp_device_xiaomi_mithorium-common`
+  - our own kernel instead of the prebuilt
+- [ ] Build host: **GitHub Actions** (ubuntu runner, a free-disk-space step first, about 25 to 29 GB free by default). The kernel alone can also be built **locally in an arm64 Linux Docker container** on the Mac, for fast iteration.
+- [ ] First goal: build stock TWRP from source and check that it matches the behaviour of the installed image. Only then add features.
+
+### M2 RobustBoot v0.1: start-up and identity
+- [ ] Rename: `ro.robustboot.version`, splash and title screen. Keep the TWRP credits and license.
+- [ ] Boot test from RAM (`fastboot boot`). Check: display, touch, USB adb, decryption of /data, mounting super.
+- [ ] Charger mode: if started with `androidboot.mode=charger` (from the `boot` partition), show charging and nothing else.
+
+### M3 Safety features
+- [ ] **Firmware write guard:** the partitions in rule 1 are made read-only at start-up (`blockdev --setro`), and TWRP's flash list refuses them. An override needs a typed confirmation.
+- [ ] **`robustboot backup` / `robustboot restore`:** EFS, persist, oem, devinfo, boot, recovery, super (system+cust), GPT and misc → SD card or adb pull, with sha256 manifests. Restore checks the hashes before writing.
+- [ ] **pstore keeper:** at every start, copy `/sys/fs/pstore/*` into `/cache/robustboot/pstore/<timestamp>/`, and show the last one in the UI and over adb.
+- [ ] **Boot-image store:** `/cache/robustboot/images/` (or the SD card) holds named `boot.img`s (lineage, hybris-test, ...). "Install to BOOT and reboot", with a hash check.
+
+### M4 Remote access
+- [ ] **adb authentication:** build with `ro.adb.secure=1` and put the Mac's adb public key in `/adb_keys` in the ramdisk. Over USB, allow a fallback if the key is missing (a "trust USB" setting).
+- [ ] **Wireless adb.** Start-up sequence (from the ROM's init files ✅):
+  1. mount `modem` (vfat) → firmware `wcnss.mdt/.bNN` (`/vendor/firmware_mnt/image`)
+  2. firmware search path: `/vendor/firmware/wlan/prima/` needs `WCNSS_qcom_cfg.ini`, `WCNSS_cfg.dat`, and `WCNSS_qcom_wlan_nv.bin` + `WCNSS_wlan_dictionary.dat` (from `persist`)
+  3. run `wcnss_service` (vendor binary, loads the calibration into `/dev/wcnss_wlan`)
+  4. `echo sta > /sys/module/wlan/parameters/fwpath` → `wlan0` appears
+  5. `wpa_supplicant` (vendor binary or a static build) with `/cache/robustboot/wifi.conf`
+  6. DHCP (static busybox `udhcpc`)
+  7. `adbd` on TCP port 5555, **authentication required**
+  - Note: `persist/wlan_mac.bin` is missing (a broken symlink), so the MAC comes from wcnss_service/NV. Check this ❓
+- [ ] **USB networking + ssh:** NCM/RNDIS gadget plus dropbear (static) with the Mac's key only. This is the second way in.
+
+### M5 Porting helpers
+- [ ] Data modes: "LineageOS" (f2fs, encryption) ↔ "Sailfish" (ext4, no encryption), with a backup prompt first.
+- [ ] Super tools: `lpdump`, `lpmake`, `lpadd`, `lpflash`. Flash logical partitions with a size check (super is about 99% full).
+- [ ] Log export: `robustboot logs` collects dmesg, pstore, the recovery log and getprop into one tarball.
+
+### M6 Promote
+- [ ] One week of daily use from `boot` with no problems → flash RobustBoot to `recovery` (from fastboot).
+- [ ] Restore the original `boot.img` → LineageOS starts again.
+- [ ] Update the backup. Write the README and the release notes.
+
+### Later / experimental
+- kexec boot menu (needs `KEXEC=y`; often unreliable on Qualcomm 4.19 because the display and other chips aren't reset properly)
+- twrp-14.1 base (no MSM8937 tree exists yet)
+- Then: the Sailfish port (hybris-22.2), using RobustBoot as the safety net
+
+## 3. Open questions
+1. ~~Final name~~ → **RobustBoot** (decided 2026-12-13)
+2. Where the backup lives: in `~/redmi4x-newlife/backup` plus a second copy where?
+3. A GitHub account or repo for the build workflow: public or private? (Public runners give more free minutes.)
+4. Is an SD card in the phone? (`/mnt/media_rw/1FF5-0902` is mounted, so it looks like yes ✅.) RobustBoot backups could go there.
+
+## 4. Sources
+- Mi-Thorium kernel manifest: https://github.com/Mi-Thorium/kernel_manifest (branch `mithorium-4.19`)
+- Mi-Thorium TWRP trees: https://github.com/Mi-Thorium/twrp_device_xiaomi_mi8937 , https://github.com/Mi-Thorium/twrp_device_xiaomi_mithorium-common
+- TWRP minimal manifest: https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp (twrp-12.1, twrp-14.1)
+- AOSP adb key handling: https://android.googlesource.com/platform/packages/modules/adb/+/fdbd8a5f/docs/dev/keystore.md
+- AOSP recovery README (ro.adb.secure in recovery): https://android.googlesource.com/platform/bootable/recovery/+show/master/README.md
+- fastboot boot on santoni: https://forums.ubports.com/post/29765
+- GitHub Actions disk space: https://github.com/easimon/maximize-build-space (forks: https://github.com/whtsky/maximize-build-space)
+- santoni test point: https://c.mi.com/thread-307282-1-0.html , https://xiaomiui.net/testpoints-of-all-xiaomi-phones-7292/
+- MIUI santoni fastboot ROMs: https://xmfirmwareupdater.com/miui/santoni/stable/V11.0.2.0.NAMMIXM

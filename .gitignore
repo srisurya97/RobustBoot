@@ -1,0 +1,12 @@
+# Never commit device dumps or partition images (IMEI, MACs, serial, key material)
+*.img
+*.bin
+*.mbn
+*.tar*
+*.zip
+backup/
+device-info/
+dumps/
+out/
+*.log
+.DS_Store
