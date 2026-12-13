@@ -1,0 +1,113 @@
+# Build TWRP for santoni / Mi8937 on kernel 4.19 from the latest official TeamWin twrp-12.1 sources
+# plus the Mi-Thorium device trees and RobustBoot's mi8937_4_19 wrapper.
+name: build-twrp
+
+on:
+  workflow_dispatch:
+    inputs:
+      twrp_branch:
+        description: TeamWin minimal-manifest branch
+        default: twrp-12.1
+      build_type:
+        description: lunch variant
+        default: userdebug
+        type: choice
+        options: [userdebug, eng]
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    env:
+      MI8937_TREE_REF: k4.19/android-12.1
+      COMMON_TREE_REF: android-12.1
+      KERNEL_PREBUILT_REF: master
+    steps:
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost \
+                      /usr/share/swift /usr/local/.ghcup /usr/lib/jvm /opt/microsoft /opt/az
+          sudo docker image prune --all --force >/dev/null || true
+          sudo apt-get -qq clean
+          df -h /
+
+      - name: Check out RobustBoot
+        uses: actions/checkout@v4
+        with:
+          path: robustboot
+
+      - name: Install build packages
+        run: |
+          sudo apt-get -qq update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf \
+            lib32ncurses5-dev lib32readline-dev lib32z1-dev libelf-dev liblz4-tool libncurses5 \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool \
+            squashfs-tools xsltproc zip zlib1g-dev python-is-python3 > /dev/null
+          mkdir -p ~/bin && curl -s https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo && chmod +x ~/bin/repo
+          echo "$HOME/bin" >> $GITHUB_PATH
+          git config --global user.name "RobustBoot CI"
+          git config --global user.email "ci@robustboot.invalid"
+          git config --global color.ui false
+
+      - name: Sync TWRP source (${{ inputs.twrp_branch }})
+        run: |
+          mkdir -p ~/twrp && cd ~/twrp
+          repo init -q --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b ${{ inputs.twrp_branch }} --git-lfs
+          repo sync -q -c -j$(nproc --all) --force-sync --no-clone-bundle --no-tags --optimized-fetch --prune
+          df -h /
+
+      - name: Add device trees
+        run: |
+          cd ~/twrp
+          git clone -q --depth=1 -b "$MI8937_TREE_REF"     https://github.com/Mi-Thorium/twrp_device_xiaomi_mi8937.git              device/xiaomi/mi8937
+          git clone -q --depth=1 -b "$COMMON_TREE_REF"     https://github.com/Mi-Thorium/twrp_device_xiaomi_mithorium-common.git    device/xiaomi/mithorium-common
+          git clone -q --depth=1 -b "$KERNEL_PREBUILT_REF" https://github.com/Mi-Thorium/twrp_device_xiaomi_kernel-mithorium.git    device/xiaomi/kernel-mithorium
+          # The k4.19 tree refers to "-4.19" paths that only existed on the maintainer's machine:
+          ln -sfn mithorium-common  device/xiaomi/mithorium-common-4.19
+          # BoardConfig uses device/xiaomi/kernel-mithorium-4.19/mi8937/Image.gz-dtb; the prebuilt repo stores
+          # the 4.19 kernel as mi8937_4_19/, so build a separate -4.19 folder whose mi8937 points there
+          mkdir -p device/xiaomi/kernel-mithorium-4.19
+          ln -sfn ../kernel-mithorium/mi8937_4_19 device/xiaomi/kernel-mithorium-4.19/mi8937
+          # RobustBoot wrapper product (twrp_mi8937_4_19)
+          cp -r "$GITHUB_WORKSPACE/robustboot/device/xiaomi/mi8937_4_19" device/xiaomi/mi8937_4_19
+          ls -la device/xiaomi
+
+      - name: Record exact source revisions
+        run: |
+          cd ~/twrp
+          mkdir -p ~/dist
+          repo manifest -r -o ~/dist/twrp-manifest-pinned.xml
+          for d in device/xiaomi/mi8937 device/xiaomi/mithorium-common device/xiaomi/kernel-mithorium; do
+            echo "$d $(git -C $d rev-parse HEAD) $(git -C $d log -1 --format=%cs)"; done | tee ~/dist/device-trees.txt
+          echo "robustboot $GITHUB_SHA" >> ~/dist/device-trees.txt
+          git -C bootable/recovery log -1 --format='bootable/recovery %H %cs %s' | tee -a ~/dist/device-trees.txt
+
+      - name: Build recovery image
+        run: |
+          cd ~/twrp
+          export ALLOW_MISSING_DEPENDENCIES=true
+          source build/envsetup.sh
+          lunch twrp_mi8937_4_19-${{ inputs.build_type }}
+          mka -j$(nproc --all) recoveryimage 2>&1 | tee ~/dist/build.log | grep -E "error:|FAILED:|#### " || true
+          test -f out/target/product/mi8937_4_19/recovery.img
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          cd ~/twrp
+          P=out/target/product/mi8937_4_19
+          [ -f $P/recovery.img ] && cp $P/recovery.img ~/dist/ && sha256sum ~/dist/recovery.img | tee ~/dist/SHA256SUMS
+          [ -f $P/recovery/root/prop.default ] && cp $P/recovery/root/prop.default ~/dist/
+          [ -d $P/recovery/root ] && (cd $P/recovery/root && find . | sort) > ~/dist/ramdisk-filelist.txt
+          tail -200 ~/dist/build.log > ~/dist/build-tail.log 2>/dev/null || true
+          ls -la ~/dist
+
+      - name: Upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: twrp-mi8937_4_19-${{ inputs.twrp_branch }}-${{ github.run_number }}
+          path: ~/dist/
+          retention-days: 30

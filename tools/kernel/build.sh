@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Build the msm-4.19 kernel for Mi8937 (santoni) the way the LineageOS 22.2 device tree does.
+#
+#   PROFILE=rom        config list of the ROM kernel (TARGET_KERNEL_CONFIG); used to verify the toolchain
+#   PROFILE=robustboot ROM config list + configs/robustboot.config (Wi-Fi driver kept, recovery extras)
+#
+# Output: $OUT/arch/arm64/boot/Image.gz-dtb and $OUT/.config, copied to $DIST.
+set -euo pipefail
+SRC=${SRC:-/work/src}
+OUT=${OUT:-/work/out/${PROFILE:-rom}}
+DIST=${DIST:-/dist}
+PROFILE=${PROFILE:-rom}
+JOBS=${JOBS:-$(nproc)}
+RB_CONFIGS=${RB_CONFIGS:-/rb/configs}
+
+cd "$SRC/kernel"
+FRAGS=(
+  vendor/common.config
+  vendor/feature/android-12.config
+  vendor/feature/compat-vdso.config
+  vendor/feature/exfat.config
+  vendor/feature/kprobes.config
+  vendor/feature/lmkd.config
+  vendor/feature/wireguard.config
+  vendor/msm8937-legacy.config
+  vendor/xiaomi/msm8937/common.config
+  vendor/xiaomi/msm8937/mi8937.config
+)
+
+MAKE=(make -j"$JOBS" O="$OUT" ARCH=arm64 LLVM=1
+      CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+      KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)
+
+mkdir -p "$OUT"
+"${MAKE[@]}" vendor/msm8937-perf_defconfig
+paths=()
+for f in "${FRAGS[@]}"; do
+  p=arch/arm64/configs/$f
+  if [ -f "$p" ]; then paths+=("$p"); else echo "WARN: missing fragment $f"; fi
+done
+if [ "$PROFILE" = robustboot ]; then
+  paths+=("$RB_CONFIGS/robustboot.config")
+fi
+scripts/kconfig/merge_config.sh -m -O "$OUT" "$OUT/.config" "${paths[@]}" >/dev/null
+"${MAKE[@]}" olddefconfig
+"${MAKE[@]}" Image.gz-dtb 2>&1 | tee "$OUT/build.log" | grep -E "error|warning: (unused|.*implicit)|Error|^  (LD|OBJCOPY|GZIP|CAT)  .*(vmlinux|Image)" || true
+[ -f "$OUT/arch/arm64/boot/Image.gz-dtb" ] || { echo "BUILD FAILED, see $OUT/build.log"; tail -40 "$OUT/build.log"; exit 1; }
+
+mkdir -p "$DIST/$PROFILE"
+cp "$OUT/arch/arm64/boot/Image.gz-dtb" "$OUT/.config" "$OUT/build.log" "$DIST/$PROFILE/"
+strings "$OUT/vmlinux" | grep -m1 "Linux version" | tee "$DIST/$PROFILE/version.txt"
+echo "OK: $DIST/$PROFILE/Image.gz-dtb"
