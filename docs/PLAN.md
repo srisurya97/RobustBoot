@@ -57,7 +57,9 @@ Rules:
   - the devicetree repos
   - the techpacks (audio, camera)
   - the prima Wi-Fi driver
-- [ ] Rebuild the exact ROM kernel at `e21abb839f27` with the `vendor/msm8937-legacy.config`, `xiaomi/msm8937/common.config` and `mi8937.config` fragments. Compare the result's config with `/proc/config.gz` ✅ (both are saved).
+- [x] Rebuild the exact ROM kernel at `e21abb839f27`. Compare the result's config with `/proc/config.gz`.
+  - Done 2026-12-13 in Docker on the Mac (`tools/kernel/`, Debian clang 19.1.7 + LLD): `4.19.325-Mi8937v2-ge21abb839f27`, 7 appended DTBs, **config identical to the phone's (0 differences)**.
+  - Lessons: (1) the ROM also uses `vendor/feature/erofs.config`, which isn't in the public BoardConfig; /vendor and /odm are erofs. (2) The manifest's `drivers` linkfile is needed: techpack symlinks resolve through `$SRC/drivers`. (3) The sdm439 techpack and dts are needed even for santoni.
 - [ ] Recovery kernel = the same source plus a `robustboot.config` fragment:
   - `PRONTO_WLAN=y` (the current TWRP kernel lacks it ✅)
   - pstore kept

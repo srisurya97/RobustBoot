@@ -18,6 +18,7 @@ FRAGS=(
   vendor/common.config
   vendor/feature/android-12.config
   vendor/feature/compat-vdso.config
+  vendor/feature/erofs.config   # not in the public BoardConfig, but the ROM kernel has it: /vendor and /odm are erofs
   vendor/feature/exfat.config
   vendor/feature/kprobes.config
   vendor/feature/lmkd.config
@@ -48,5 +49,5 @@ scripts/kconfig/merge_config.sh -m -O "$OUT" "$OUT/.config" "${paths[@]}" >/dev/
 
 mkdir -p "$DIST/$PROFILE"
 cp "$OUT/arch/arm64/boot/Image.gz-dtb" "$OUT/.config" "$OUT/build.log" "$DIST/$PROFILE/"
-strings "$OUT/vmlinux" | grep -m1 "Linux version" | tee "$DIST/$PROFILE/version.txt"
+grep -a -o -m1 "Linux version [^%]*" "$OUT/vmlinux" | head -1 | tee "$DIST/$PROFILE/version.txt" || true
 echo "OK: $DIST/$PROFILE/Image.gz-dtb"
