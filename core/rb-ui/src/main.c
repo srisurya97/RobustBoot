@@ -1,6 +1,7 @@
 /* rb-ui: RobustBoot's touch UI.
  *   rb-ui --model FILE --snapshot DIR [--width 720 --height 1280]   render every screen to DIR/<screen>.png
- *   rb-ui --model FILE [--fb /dev/graphics/fb0] [--touch /dev/input/eventN]   run on the phone
+ *   rb-ui --model FILE [--fb /dev/graphics/fb0] [--fb-format RGBX_8888|BGRX_8888] [--touch /dev/input/eventN]
+ *         run on the phone (DISPLAY_* / touch values come from the device profile)
  */
 #include "lvgl.h"
 #include "model.h"
@@ -10,10 +11,42 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <sys/ioctl.h>
 
 int rb_write_png(const char *path, const uint8_t *xrgb, int w, int h);
 
 static uint8_t *snap_buf;
+
+/* RB_UI_DEBUG=1: print what LVGL sees from the touch device, every 50 ms while pressed */
+static void debug_touch(lv_timer_t *t) {
+    lv_indev_t *in = lv_timer_get_user_data(t);
+    static int was;
+    int st = lv_indev_get_state(in) == LV_INDEV_STATE_PRESSED;
+    lv_point_t p;
+    lv_indev_get_point(in, &p);
+    if (st || was) fprintf(stderr, "rb-ui: touch %s at %d,%d\n", st ? "PRESSED" : "released", (int)p.x, (int)p.y);
+    was = st;
+}
+
+/* LVGL calibrates touch from ABS_X/ABS_Y. Phone touchscreens often report only the multitouch axes
+ * (ABS_MT_POSITION_X/Y): then the ABS_X range is 0..0 and every tap lands in the wrong place.
+ * Use the multitouch range whenever the single-touch one is empty. */
+static void fix_touch_range(lv_indev_t *in, const char *dev) {
+    int fd = open(dev, O_RDONLY);
+    if (fd < 0) return;
+    struct input_absinfo x = {0}, y = {0};
+    ioctl(fd, EVIOCGABS(ABS_X), &x);
+    ioctl(fd, EVIOCGABS(ABS_Y), &y);
+    if (x.maximum <= x.minimum) ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &x);
+    if (y.maximum <= y.minimum) ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &y);
+    close(fd);
+    if (x.maximum > x.minimum && y.maximum > y.minimum) {
+        lv_evdev_set_calibration(in, x.minimum, y.minimum, x.maximum, y.maximum);
+        fprintf(stderr, "rb-ui: touch %s range x %d..%d y %d..%d\n", dev, x.minimum, x.maximum, y.minimum, y.maximum);
+    }
+}
 
 static void snap_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
     (void)a; (void)px;   /* FULL render mode: the draw buffer itself is the whole frame */
@@ -27,13 +60,14 @@ static uint32_t tick_ms(void) {
 }
 
 int main(int argc, char **argv) {
-    const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL;
+    const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
     int w = 720, h = 1280;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--model") && i + 1 < argc) model = argv[++i];
         else if (!strcmp(argv[i], "--snapshot") && i + 1 < argc) snap = argv[++i];
         else if (!strcmp(argv[i], "--fb") && i + 1 < argc) fb = argv[++i];
         else if (!strcmp(argv[i], "--touch") && i + 1 < argc) touch = argv[++i];
+        else if (!strcmp(argv[i], "--fb-format") && i + 1 < argc) fbfmt = argv[++i];
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) w = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--height") && i + 1 < argc) h = atoi(argv[++i]);
         else { fprintf(stderr, "usage: see the top of main.c\n"); return 2; }
@@ -43,7 +77,7 @@ int main(int argc, char **argv) {
 
     lv_init();
     lv_tick_set_cb(tick_ms);
-    rb_ui_init(&m);
+    rb_ui_init(&m, !snap);
 
     if (snap) {
         lv_display_t *d = lv_display_create(w, h);
@@ -67,10 +101,20 @@ int main(int argc, char **argv) {
         return 0;
     }
 
-    /* On the phone (not yet tested on hardware) */
+    /* On the phone */
     lv_display_t *d = lv_linux_fbdev_create();
     lv_linux_fbdev_set_file(d, fb);
-    if (touch) lv_evdev_create(LV_INDEV_TYPE_POINTER, touch);
+    /* LVGL's XRGB8888 is B,G,R,X in memory; an RGBX_8888 panel (R,G,B,X) needs red and blue swapped */
+    lv_linux_fbdev_set_swap_rb(d, !strcmp(fbfmt, "RGBX_8888"));
+    /* msm MDSS framebuffers only show new pixels after a display update request */
+    lv_linux_fbdev_set_force_refresh(d, true);
+    lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(0x3b82f6), lv_color_hex(0x22c55e), true,
+                                                  &lv_font_montserrat_24));
+    if (touch) {
+        lv_indev_t *in = lv_evdev_create(LV_INDEV_TYPE_POINTER, touch);
+        if (in) fix_touch_range(in, touch);
+        if (in && getenv("RB_UI_DEBUG")) lv_timer_create(debug_touch, 50, in);
+    }
     lv_screen_load(rb_ui_build(0));
     for (;;) usleep(lv_timer_handler() * 1000);
 }

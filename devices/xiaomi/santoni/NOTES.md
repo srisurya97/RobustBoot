@@ -13,3 +13,7 @@ Measured on 2026-12-13 (LineageOS 22.2, kernel 4.19.325; TWRP 3.7.1 in recovery)
 - USB data link is flaky (ulpi_write timeouts): every transfer must be resumable and verified.
 - TWRP: official TeamWin twrp-12.1 + Mi-Thorium trees; our `twrp/product` recreates the unpublished
   `mi8937_4_19` product, and must export the real `device/xiaomi/mithorium-common` Soong namespace.
+- Display (measured 2026-12-14 in TWRP): fb0 720x1280, virtual 720x2560 (double buffer), 32 bpp RGBX, stride 2944
+  bytes (736 px: 16 px padding per line). MDSS needs a display update (FBIOPUT_VSCREENINFO) to show new pixels.
+- Touch: `fts_ts-mi8937` (event4), multitouch protocol B only (no ABS_X/ABS_Y), range 0..720 x 0..1280 = pixels.
+  Keys: `qpnp_pon` (power, event0), `soc:gpio_keys` (volume, event5).

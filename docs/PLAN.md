@@ -141,9 +141,9 @@ Rules:
   are identical before and after. See docs/PORTING.md.
 
 ## Own UI and layered build (decided 2026-12-13, docs/ARCHITECTURE.md)
-- [x] TWRP CI build 2 succeeded (recovery.img 34 MB, 1 h 40 min, 27,832 steps): the platform layer source
+- [x] TWRP CI build 2 succeeded and RAM-boots on santoni (adb, display, touch OK) (recovery.img 34 MB, 1 h 40 min, 27,832 steps): the platform layer source
 - [ ] tools/image/: extract the platform layer from recovery.img (drop TWRP GUI/resources), mkbootimg assembly
 - [ ] rbd daemon + `robustboot` CLI (write guard lives here)
-- [~] rb-ui (LVGL 9.6; fbdev + evdev): 6 screens render from a text model (`tools/ui/preview.sh`), 834 KB static;
-  not yet interactive, not yet run on the phone
+- [x] 2026-12-14 rb-ui runs on santoni (TWRP build 2 RAM-booted, TWRP's UI service stopped): display + touch + navigation
+  work; phone framebuffer captures are byte-identical to the Mac previews. Next: rbd + real data, keys, power/blanking
 - [ ] rb-decrypt (later)

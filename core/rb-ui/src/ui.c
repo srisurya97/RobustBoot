@@ -20,12 +20,38 @@
 #define PAD 24
 
 static rb_model *M;
+static bool interactive;
+
+/* ---------- navigation (touch) ---------- */
+enum { SCR_HOME, SCR_BACKUP, SCR_BACKUP_RUNNING, SCR_RESTORE_CONFIRM, SCR_WIRELESS, SCR_REBOOT };
+
+/* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
+ * tap's own event leaves LVGL's input handling pointing at a deleted object (taps then stop working), so the
+ * switch is scheduled to run right after the event has finished. */
+static void go_now(void *p) {
+    lv_obj_t *old = lv_screen_active();
+    lv_screen_load(rb_ui_build((int)(intptr_t)p));
+    if (old) lv_obj_delete(old);
+}
+
+static void go_cb(lv_event_t *e) {
+    lv_async_call(go_now, lv_event_get_user_data(e));
+}
+
+static void on_tap(lv_obj_t *o, int target) {
+    if (target < 0) return;
+    lv_obj_set_clickable(o, true);
+    lv_obj_add_event_cb(o, go_cb, LV_EVENT_CLICKED, (void *)(intptr_t)target);
+}
 
 /* ---------- building blocks ---------- */
 
 static lv_obj_t *box(lv_obj_t *parent, uint32_t bg, int radius) {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
+    /* Plain LVGL objects are clickable by default, so a decorative box would swallow taps meant for the
+     * tile or button around it. Layout objects never take taps; on_tap() makes the real targets clickable. */
+    lv_obj_set_clickable(o, false);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
     lv_obj_set_style_radius(o, radius, 0);
@@ -42,6 +68,7 @@ static lv_obj_t *column(lv_obj_t *o, int gap) {
 static lv_obj_t *row(lv_obj_t *parent, int gap) {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
+    lv_obj_set_clickable(o, false);
     lv_obj_set_scrollable(o, false);
     lv_obj_set_size(o, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
@@ -53,6 +80,7 @@ static lv_obj_t *row(lv_obj_t *parent, int gap) {
 static lv_obj_t *spacer(lv_obj_t *parent) {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
+    lv_obj_set_clickable(o, false);
     lv_obj_set_height(o, 1);
     lv_obj_set_flex_grow(o, 1);
     return o;
@@ -113,7 +141,11 @@ static lv_obj_t *screen_base(void) {
 static void status_bar(lv_obj_t *s, const char *title, bool back) {
     lv_obj_t *r = row(s, 14);
     lv_obj_set_height(r, 64);
-    if (back) text(r, LV_SYMBOL_LEFT, &lv_font_montserrat_28, C_TEXT);
+    if (back) {
+        lv_obj_t *b = text(r, LV_SYMBOL_LEFT, &lv_font_montserrat_28, C_TEXT);
+        lv_obj_set_ext_click_area(b, 30);
+        on_tap(b, SCR_HOME);
+    }
     text(r, title, &lv_font_montserrat_36, C_TEXT);
     spacer(r);
     if (!strcmp(rb_get("adb_wifi", "off"), "on")) text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, C_GREEN);
@@ -137,7 +169,7 @@ static const char *cls_badge(rb_part_class c, uint32_t *color) {
 
 /* ---------- Home ---------- */
 
-static void tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, uint32_t sym_color) {
+static void tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, uint32_t sym_color, int target) {
     lv_obj_t *t = column(box(grid, C_CARD, 22), 6);
     lv_obj_set_size(t, (W - 2 * PAD - 16) / 2, 176);
     lv_obj_set_style_pad_all(t, 20, 0);
@@ -148,6 +180,7 @@ static void tile(lv_obj_t *grid, const char *sym, const char *title, const char 
     lv_obj_t *l = text(t, sub, &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(l, LV_PCT(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    on_tap(t, target);
 }
 
 static lv_obj_t *build_home(void) {
@@ -179,14 +212,14 @@ static lv_obj_t *build_home(void) {
     snprintf(adb, sizeof adb, "%s:%s", rb_get("wifi_ip", "off"), rb_get("adb_port", ""));
     snprintf(parts, sizeof parts, "%d locked by the guard", protected_n);
 
-    tile(grid, LV_SYMBOL_SAVE, "Backup", sub, C_ACCENT);
-    tile(grid, LV_SYMBOL_UPLOAD, "Restore", "Verified before writing", C_ACCENT);
-    tile(grid, LV_SYMBOL_LIST, "Boot images", rb_get("boot_store", "none stored"), C_ACCENT);
-    tile(grid, LV_SYMBOL_WIFI, "Wireless ADB", adb, C_GREEN);
-    tile(grid, LV_SYMBOL_DRIVE, "Partitions", parts, C_ACCENT);
-    tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT);
-    tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT);
-    tile(grid, LV_SYMBOL_POWER, "Reboot", "System, bootloader ...", C_AMBER);
+    tile(grid, LV_SYMBOL_SAVE, "Backup", sub, C_ACCENT, SCR_BACKUP);
+    tile(grid, LV_SYMBOL_UPLOAD, "Restore", "Verified before writing", C_ACCENT, SCR_RESTORE_CONFIRM);
+    tile(grid, LV_SYMBOL_LIST, "Boot images", rb_get("boot_store", "none stored"), C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_WIFI, "Wireless ADB", adb, C_GREEN, SCR_WIRELESS);
+    tile(grid, LV_SYMBOL_DRIVE, "Partitions", parts, C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_POWER, "Reboot", "System, bootloader ...", C_AMBER, SCR_REBOOT);
 
     spacer(s);
     lv_obj_t *hint = text(s, "Touch, or Volume keys + Power", &lv_font_montserrat_20, C_MUTED);
@@ -251,7 +284,8 @@ static lv_obj_t *build_part_screen(bool restore) {
     lv_obj_set_scrollable(list, true);
     for (int i = 0; i < M->nparts; i++) part_row(list, &M->parts[i], true, NULL, 0);
 
-    button(s, restore ? LV_SYMBOL_UPLOAD "  Restore selected" : LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96);
+    lv_obj_t *go = button(s, restore ? LV_SYMBOL_UPLOAD "  Restore selected" : LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96);
+    on_tap(go, restore ? SCR_RESTORE_CONFIRM : SCR_BACKUP_RUNNING);   /* demo: shows the next screen, does nothing */
     return s;
 }
 
@@ -310,7 +344,7 @@ static lv_obj_t *build_backup_running(void) {
     text(w, LV_SYMBOL_WARNING, &lv_font_montserrat_24, C_AMBER);
     wrap_text(w, "Keep the cable connected. An interrupted backup resumes where it stopped.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_flex_grow(lv_obj_get_child(w, 1), 1);
-    button(s, LV_SYMBOL_CLOSE "  Stop", C_CARD2, C_TEXT, 84);
+    on_tap(button(s, LV_SYMBOL_CLOSE "  Stop", C_CARD2, C_TEXT, 84), SCR_HOME);
     return s;
 }
 
@@ -363,7 +397,7 @@ static lv_obj_t *build_restore_confirm(void) {
     lv_obj_set_style_pad_all(sl, -6, LV_PART_KNOB);   /* knob inside the track, not larger than it */
     lv_obj_t *sll = text(sl, "Slide to restore  " LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
     lv_obj_center(sll);
-    button(d, "Cancel", C_CARD, C_TEXT, 76);
+    on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), SCR_HOME);
     return s;
 }
 
@@ -460,7 +494,7 @@ static const screen_def SCREENS[] = {
     {"reboot", build_reboot},
 };
 
-void rb_ui_init(rb_model *m) { M = m; }
+void rb_ui_init(rb_model *m, bool touch) { M = m; interactive = touch; (void)interactive; }
 int rb_ui_count(void) { return (int)(sizeof SCREENS / sizeof SCREENS[0]); }
 const char *rb_ui_name(int i) { return SCREENS[i].name; }
 lv_obj_t *rb_ui_build(int i) { return SCREENS[i].build(); }
