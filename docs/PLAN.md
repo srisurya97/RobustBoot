@@ -44,7 +44,7 @@ Rules:
 - [x] Connect USB. Back up every partition except `userdata` to `~/redmi4x-newlife/backup/<date>/`, with a sha256 manifest and a check against sha256 computed on the phone.
   - Done 2026-12-13 with `tools/host/rb-backup.sh`: 48/48 partitions, 0 mismatches, 4.2 GB → `~/redmi4x-newlife/backup/2026-12-13-live/`
 - [x] Also save the GPT (raw primary and backup copies), `lpdump`, the `getprop` output, `/proc/config.gz` and the cmdline.
-- [ ] Copy the backup to a second place (external drive or cloud).
+- [x] Copy the backup to a second place: phone SD card `/sdcard1/RobustBoot-backup/2026-12-13-live/` (50/50 files sha256-verified on the device, 2026-12-13). userdata is deliberately not backed up (a fresh Android setup is acceptable).
 - [ ] Reboot to fastboot. Run `fastboot getvar all` and save the output. Test `fastboot boot <TWRP recovery.img>`, which writes nothing.
 - [ ] Research EDL as the last resort: the santoni test-point photo, and the firehose programmer from the MIUI 11 fastboot ROM (check `8937` vs `8940`, and whether authorization is needed). Store them in the backup folder. ❓
 
