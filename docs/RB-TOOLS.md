@@ -52,3 +52,11 @@ These exact invocations are tested against rb-tools (test section 5) before TWRP
 | FAT | `mkfs.fat DEV`, `/system/bin/fsck.fat -y DEV` | |
 | exFAT | `mkexfatfs DEV`, `/system/bin/fsck.exfat DEV` | `mkexfatfs` is the old exfat-fuse name, so link it to `mkfs.exfat`. exfatprogs' fsck without options may prompt; TWRP has no tty (hang risk, tested with `</dev/null` and a timeout) |
 | SD partitioning | `sgdisk --zap-all`, `sgdisk --new=…`, `sgdisk --gpttombr` | tested on a loop image only |
+
+## Decisions from the first on-device run (2026-12-14, santoni, kernel 4.19.325)
+- `blkdiscard` comes from busybox; util-linux `findmnt` is not built (`--disable-all-programs` forces it off with no
+  way back in; code reads `/proc/self/mountinfo` instead). `cfdisk` is skipped (needs ncurses).
+- Android's `umount` also detaches the loop device behind a mount: re-attach an image before mounting it again.
+- e2fsprogs 1.47's built-in ext4 default (with `orphan_file`, a *compat* feature) does mount on 4.19, because old
+  kernels ignore compat features. The 4.19 profile stays anyway: older e2fsck on the phone or in other recoveries
+  may refuse `orphan_file`, and RobustBoot images must work with every tool that might touch them.

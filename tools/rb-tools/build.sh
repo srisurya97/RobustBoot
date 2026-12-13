@@ -67,17 +67,22 @@ r_bzip2(){ fetch bzip2
   put bzip2; licenses bzip2; }
 
 r_utillinux(){ fetch utillinux
+  # Not built: findmnt and blkdiscard have no --enable switch, and --disable-all-programs forces them off.
+  # blkdiscard comes from busybox; findmnt isn't needed (read /proc/self/mountinfo). fdisk+sfdisk+cfdisk are one switch; "=check" builds those whose needs are met (cfdisk needs ncurses: skipped).
+  # Unknown --enable-* options only WARN, so the recipe checks below that every wanted program was built.
   ./configure -q --prefix="$DEPS" --disable-shared --enable-static --disable-nls \
     --disable-all-programs --enable-libuuid --enable-libblkid --enable-libmount --enable-libsmartcols --enable-libfdisk \
-    --enable-blkid --enable-lsblk --enable-wipefs --enable-sfdisk --enable-fdisk --enable-losetup \
-    --enable-mount --enable-umount --enable-findmnt --enable-blkdiscard --enable-partx --enable-hexdump \
+    --enable-blkid --enable-lsblk --enable-wipefs --enable-fdisks=check --enable-losetup \
+    --enable-mount --enable-partx --enable-hexdump \
     --without-python --without-systemd --without-udev --without-readline --without-tinfo \
     --without-ncurses --without-ncursesw --without-cap-ng --without-libmagic --without-econf \
     --disable-makeinstall-chown --disable-makeinstall-setuid --disable-bash-completion \
     --disable-asciidoc --disable-poman --disable-liblastlog2 --disable-pylibmount CC="$SCC"
   LTMAKE >/dev/null; make install >/dev/null
-  for b in blkid lsblk wipefs sfdisk fdisk losetup mount umount findmnt blkdiscard partx hexdump; do
-    for d in "$DEPS/sbin" "$DEPS/bin"; do [ -x "$d/$b" ] && { put "$d/$b"; break; }; done
+  for b in blkid lsblk wipefs sfdisk fdisk losetup mount umount partx hexdump; do
+    found=
+    for d in "$DEPS/sbin" "$DEPS/bin"; do [ -x "$d/$b" ] && { put "$d/$b"; found=1; break; }; done
+    [ -n "$found" ] || { echo "util-linux: $b was not built"; return 1; }
   done
   licenses utillinux; }
 

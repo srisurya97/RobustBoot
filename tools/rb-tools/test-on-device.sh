@@ -21,6 +21,8 @@ tar --zstd -xf "$TARBALL" -C "$WORK" 2>/dev/null || zstd -dc "$TARBALL" | tar -x
 "${A[@]}" shell "chmod 755 $T/rb-tools/bin/*"
 
 # Everything below runs on the phone
+# The test runs from a file on the phone, not from stdin: tools that read stdin (zstd, bsdcat ...) would
+# otherwise swallow the rest of the script
 { echo "DISK=$DISK"; cat <<'DEVICE'
 set -u
 T=/data/local/tmp/rbt; RB=$T/rb-tools; B=$RB/bin
@@ -43,43 +45,45 @@ for b in $B/*; do
 done
 
 # Helpers for loop-device tests (writes only to image files)
-newimg(){ rm -f "$T/$1.img"; dd if=/dev/zero of="$T/$1.img" bs=1048576 count=0 seek=$2 2>/dev/null; }
+newimg(){ IMG=$T/$1.img; rm -f "$T/$1.img"; dd if=/dev/zero of="$T/$1.img" bs=1048576 count=0 seek=$2 2>/dev/null; }
 attach(){ L=$(losetup -f); losetup "$L" "$T/$1.img" || return 1
           case $L in /dev/block/loop*|/dev/loop*) echo "$L";; *) echo "REFUSING non-loop device $L" >&2; return 1;; esac; }
 roundtrip(){ # $1 name, $2 fstype, $3 loopdev
   M=$T/mnt_$1; mkdir -p "$M"
-  if ! mount -t "$2" "$3" "$M" 2>"$T/$1.mounterr"; then ko "$1: kernel mount ($(cat $T/$1.mounterr))"; return 1; fi
+  dmesg -c >/dev/null 2>&1
+  if ! mount -t "$2" "$3" "$M" 2>"$T/$1.mounterr"; then ko "$1: kernel mount ($(cat $T/$1.mounterr)) dmesg: $(dmesg | tail -2 | tr '\n' '|')"; return 1; fi
   dd if=/dev/urandom of="$M/data.bin" bs=1048576 count=4 2>/dev/null; sync
   h1=$(sha256sum "$M/data.bin" | cut -d' ' -f1); umount "$M"
-  mount -t "$2" "$3" "$M" && h2=$(sha256sum "$M/data.bin" | cut -d' ' -f1); umount "$M"
+  # Android's umount detaches the loop device: attach the same image again for the second mount
+  h2=-; L2=$(losetup -f); losetup "$L2" "$IMG" && mount -t "$2" "$L2" "$M" && { h2=$(sha256sum "$M/data.bin" | cut -d' ' -f1); umount "$M"; }
   [ "$h1" = "$h2" ] && ok "$1: mkfs → mount on $(uname -r) → write/read" || ko "$1: data mismatch"
 }
 
 echo; echo "== 2. format profiles (mkfs with rb-tools, mount with the phone's kernel)"
 export MKE2FS_CONFIG=$RB/etc/mke2fs.conf
-newimg ext4 64; L=$(attach ext4) && { $B/mke2fs -q -F -t ext4 "$L" && roundtrip ext4-profile ext4 "$L" && $B/e2fsck -fn "$L" >/dev/null 2>&1 && ok "ext4-profile: e2fsck clean" || ko "ext4-profile"; losetup -d "$L"; }
+newimg ext4 64; L=$(attach ext4) && { $B/mke2fs -q -F -t ext4 "$L" && roundtrip ext4-profile ext4 "$L" && $B/e2fsck -fn "$IMG" >/dev/null 2>&1 && ok "ext4-profile: e2fsck clean" || ko "ext4-profile"; losetup -d "$L" 2>/dev/null; }
 # The unrestricted default, to show why profiles matter (expected to FAIL to mount on 4.19 if it enables orphan_file)
 newimg ext4d 64; L=$(attach ext4d) && { MKE2FS_CONFIG=/nonexistent $B/mke2fs -q -F -t ext4 "$L" 2>/dev/null
   feats=$($B/dumpe2fs -h "$L" 2>/dev/null | grep -i "features:" | head -1)
-  if mount -t ext4 "$L" $T 2>/dev/null; then umount $T; echo "INFO  ext4 built-in default mounts on 4.19 ($feats)"; else echo "INFO  ext4 built-in default does NOT mount on 4.19 → the profile is required ($feats)"; fi; losetup -d "$L"; }
+  mkdir -p $T/mnt_ext4d; if mount -t ext4 "$L" $T/mnt_ext4d 2>/dev/null; then umount $T/mnt_ext4d; echo "INFO  ext4 built-in default mounts on 4.19 ($feats)"; else echo "INFO  ext4 built-in default does NOT mount on 4.19 → the profile is required ($feats)"; fi; losetup -d "$L" 2>/dev/null; }
 
-newimg f2fs 128; L=$(attach f2fs) && { $B/mkfs.f2fs -q -f -O extra_attr,inode_checksum,sb_checksum "$L" >/dev/null && roundtrip f2fs-profile f2fs "$L" && $B/fsck.f2fs "$L" >/dev/null 2>&1 && ok "f2fs-profile: fsck.f2fs clean" || ko "f2fs-profile"; losetup -d "$L"; }
+newimg f2fs 128; L=$(attach f2fs) && { $B/mkfs.f2fs -q -f -O extra_attr,inode_checksum,sb_checksum "$L" >/dev/null && roundtrip f2fs-profile f2fs "$L" && $B/fsck.f2fs "$IMG" >/dev/null 2>&1 && ok "f2fs-profile: fsck.f2fs clean" || ko "f2fs-profile"; losetup -d "$L" 2>/dev/null; }
 
-newimg vfat 64; L=$(attach vfat) && { $B/mkfs.fat -F 32 "$L" >/dev/null && roundtrip vfat vfat "$L" && $B/fsck.fat -n "$L" >/dev/null && ok "vfat: fsck.fat clean" || ko "vfat"; losetup -d "$L"; }
+newimg vfat 64; L=$(attach vfat) && { $B/mkfs.fat -F 32 "$L" >/dev/null && roundtrip vfat vfat "$L" && $B/fsck.fat -n "$IMG" >/dev/null && ok "vfat: fsck.fat clean" || ko "vfat"; losetup -d "$L" 2>/dev/null; }
 
-newimg exfat 64; L=$(attach exfat) && { $B/mkfs.exfat "$L" >/dev/null && roundtrip exfat exfat "$L" && $B/fsck.exfat -n "$L" >/dev/null && ok "exfat: fsck.exfat clean" || ko "exfat"; losetup -d "$L"; }
+newimg exfat 64; L=$(attach exfat) && { $B/mkfs.exfat "$L" >/dev/null && roundtrip exfat exfat "$L" && $B/fsck.exfat -n "$IMG" >/dev/null && ok "exfat: fsck.exfat clean" || ko "exfat"; losetup -d "$L" 2>/dev/null; }
 
 # erofs: build an image from a directory, mount read-only, compare content
 mkdir -p $T/erofs-src && cp $B/busybox $B/zstd $T/erofs-src/
 for z in none lz4hc; do
   rm -f $T/erofs-$z.img
-  if [ $z = none ]; then $B/mkfs.erofs -q $T/erofs-$z.img $T/erofs-src >/dev/null; else $B/mkfs.erofs -q -zlz4hc $T/erofs-$z.img $T/erofs-src >/dev/null; fi
+  if [ $z = none ]; then $B/mkfs.erofs $T/erofs-$z.img $T/erofs-src >/dev/null; else $B/mkfs.erofs -zlz4hc $T/erofs-$z.img $T/erofs-src >/dev/null; fi
   L=$(losetup -f); losetup -r "$L" $T/erofs-$z.img; mkdir -p $T/mnt_erofs
   if mount -t erofs -o ro "$L" $T/mnt_erofs 2>$T/erofs.err; then
     cmp $T/mnt_erofs/busybox $B/busybox && ok "erofs-$z: mkfs.erofs → mount on 4.19 → content identical" || ko "erofs-$z content"
     umount $T/mnt_erofs; $B/fsck.erofs $T/erofs-$z.img >/dev/null 2>&1 && ok "erofs-$z: fsck.erofs clean" || ko "erofs-$z fsck"
   else ko "erofs-$z: kernel mount ($(cat $T/erofs.err))"; fi
-  losetup -d "$L"
+  losetup -d "$L" 2>/dev/null
 done
 
 echo; echo "== 3. archives and compression round trips"
@@ -95,9 +99,10 @@ done
 
 echo; echo "== 4. read-only inspection of the real disk"
 $B/sgdisk -p $DISK >$T/sgdisk.txt 2>&1 && grep -q '^ *1 ' $T/sgdisk.txt && ok "sgdisk -p reads the real GPT ($(grep -c '^ *[0-9]' $T/sgdisk.txt) partitions)" || ko "sgdisk -p"
+$B/sfdisk -d $DISK >/dev/null 2>&1 && ok "sfdisk -d (dump the partition table)" || ko "sfdisk -d"
 n=$($B/blkid 2>/dev/null | grep -c TYPE=); [ "$n" -gt 0 ] && ok "blkid: $n filesystems recognised" || ko "blkid"
 $B/lsblk -b -o NAME,SIZE $DISK >/dev/null 2>&1 && ok "lsblk" || ko "lsblk"
-$B/fdisk -l $DISK >/dev/null 2>&1 && ok "fdisk -l" || ko "fdisk -l"
+$B/fdisk -l $DISK >$T/fdisk.txt 2>&1 && ok "fdisk -l" || ko "fdisk -l: $(tail -2 $T/fdisk.txt | tr '\n' '|')"
 
 echo; echo "== 5. TWRP's own command lines (twrp-12.1 partition.cpp / partitionmanager.cpp) against rb-tools"
 # Each must succeed AND produce a filesystem the 4.19 kernel mounts. Only then may TWRP's name link to rb-tools (rule C5).
@@ -108,7 +113,7 @@ twrp(){ # $1 label, $2 fstype to mount, $3 size MB, $4 command template with DEV
   if timeout 120 sh -c "$cmd" </dev/null >$T/tw.out 2>&1; then
     if [ "$2" = none ]; then ok "TWRP $1: '$cmd'"; else roundtrip "TWRP $1" "$2" "$L"; fi
   else ko "TWRP $1: '$cmd' rc=$? ($(tail -1 $T/tw.out))"; fi
-  losetup -d "$L"
+  losetup -d "$L" 2>/dev/null
 }
 twrp "format ext4"          ext4 128 "MKE2FS_CONFIG=$RB/etc/mke2fs.conf $B/mke2fs -t ext4 -b 4096 -I 512 DEV BLOCKS"
 twrp "format ext4 csum"     ext4 128 "MKE2FS_CONFIG=$RB/etc/mke2fs.conf $B/mke2fs -t ext4 -b 4096 -I 512 -O metadata_csum,64bit,extent DEV BLOCKS"
@@ -118,6 +123,7 @@ twrp "format f2fs"          f2fs 128 "$B/mkfs.f2fs -g android -O project_quota,e
 twrp "format f2fs casefold" f2fs 128 "$B/mkfs.f2fs -g android -O project_quota,extra_attr -O casefold -C utf8 DEV BLOCKS"
 twrp "repair f2fs"          none 128 "$B/mkfs.f2fs -q -f DEV && $B/fsck.f2fs -a DEV"
 twrp "format vfat"          vfat 128 "$B/mkfs.fat DEV"
+twrp "blkdiscard (busybox)" none 128 "$B/busybox blkdiscard DEV"
 twrp "repair vfat"          none 128 "$B/mkfs.fat DEV && $B/fsck.fat -y DEV"
 twrp "format exfat (mkexfatfs name)" exfat 128 "$B/mkfs.exfat DEV"
 twrp "repair exfat (no args, no tty)" none 128 "$B/mkfs.exfat DEV && $B/fsck.exfat DEV"
@@ -126,4 +132,6 @@ twrp "sd partition (sgdisk)" none 128 "$B/sgdisk --zap-all DEV; $B/sgdisk --new=
 echo; echo "== RESULT: $PASS passed, $FAIL failed"
 cd /; rm -rf $T/*.img $T/mnt_* $T/arc $T/ex $T/x.* $T/a.arc $T/erofs-src
 DEVICE
-} | "${A[@]}" shell "sh -s" | tee "${RESULTS:-/dev/null}"
+} > "$WORK/rbt-test.sh"
+"${A[@]}" push "$WORK/rbt-test.sh" "$T/" >/dev/null
+"${A[@]}" shell -n "sh $T/rbt-test.sh </dev/null" </dev/null | tr -d '\r' | tee "${RESULTS:-/dev/null}"
