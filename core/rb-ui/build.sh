@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Build rb-ui (static, musl) inside the rb-tools container; optionally render snapshots.
+#   MODEL=/path/model.txt SNAPSHOT=/dist/dir  -> also writes one PNG per screen
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+DL=/work/dl; SRC=/work/src; OBJ=/work/obj/rb-ui; OUT=${OUT:-/work/rb-ui}
+read -r _ VER URL SHA < <(grep '^lvgl ' "$HERE/versions.lock")
+mkdir -p "$DL" "$SRC" "$OBJ" "$OUT"
+F=$DL/lvgl-$VER.tar.gz
+[ -s "$F" ] || curl -fsSL -o "$F" "$URL"
+echo "$SHA  $F" | sha256sum -c - >/dev/null || { echo "lvgl tarball sha256 mismatch"; exit 1; }
+L=$SRC/lvgl-$VER
+[ -d "$L" ] || tar -xzf "$F" -C "$SRC"
+
+CFLAGS="-Os -march=${RB_TOOLS_MARCH:-armv8-a} -ffunction-sections -fdata-sections -DLV_CONF_INCLUDE_SIMPLE -I$HERE -I$L -I$HERE/src"
+# Compile LVGL once per config (objects cached in the work volume), then our sources every time
+STAMP=$OBJ/.stamp-$VER-$(sha256sum "$HERE/lv_conf.h" | cut -c1-12)
+if [ ! -f "$STAMP" ]; then
+  rm -rf "$OBJ"; mkdir -p "$OBJ"
+  find "$L/src" -name '*.c' | xargs -P"$(nproc)" -I{} sh -c 'o='"$OBJ"'/$(echo "{}" | md5sum | cut -c1-16).o; gcc '"$CFLAGS"' -w -c "{}" -o "$o"'
+  touch "$STAMP"
+fi
+gcc $CFLAGS -Wall -Wextra -Werror -Wno-unused-parameter -c "$HERE"/src/*.c
+mv ./*.o "$OUT/" 2>/dev/null || true
+gcc -static -Wl,--gc-sections -o "$OUT/rb-ui" "$OUT"/*.o "$OBJ"/*.o -lz -lm
+strip "$OUT/rb-ui"; rm -f "$OUT"/*.o
+file "$OUT/rb-ui" | sed 's/,.*statically/ ... statically/'
+ls -la "$OUT/rb-ui" | awk '{print "size:", $5}'
+if [ -n "${MODEL:-}" ] && [ -n "${SNAPSHOT:-}" ]; then
+  mkdir -p "$SNAPSHOT"; "$OUT/rb-ui" --model "$MODEL" --snapshot "$SNAPSHOT"
+fi

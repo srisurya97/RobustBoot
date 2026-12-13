@@ -144,5 +144,6 @@ Rules:
 - [x] TWRP CI build 2 succeeded (recovery.img 34 MB, 1 h 40 min, 27,832 steps): the platform layer source
 - [ ] tools/image/: extract the platform layer from recovery.img (drop TWRP GUI/resources), mkbootimg assembly
 - [ ] rbd daemon + `robustboot` CLI (write guard lives here)
-- [ ] rb-ui (LVGL; fbdev + evdev), previewed on the Mac with SDL, then on the phone via fastboot boot
+- [~] rb-ui (LVGL 9.6; fbdev + evdev): 6 screens render from a text model (`tools/ui/preview.sh`), 834 KB static;
+  not yet interactive, not yet run on the phone
 - [ ] rb-decrypt (later)
