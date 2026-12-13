@@ -1,0 +1,14 @@
+# name        version      url                                                                                       sha256 (filled on first verified download; "-" = not yet pinned)
+zstd          1.6.0        https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz              -
+xz            5.8.5        https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz           -
+lz4           1.11.1       https://github.com/lz4/lz4/archive/refs/tags/v1.11.1.tar.gz                              -
+bzip2         1.0.8        https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz                                      -
+utillinux     2.42.4       https://mirrors.edge.kernel.org/pub/linux/utils/util-linux/v2.42/util-linux-2.42.4.tar.xz -
+e2fsprogs     1.47.4       https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz -
+f2fstools     1.16.0       https://git.kernel.org/pub/scm/linux/kernel/git/jaegeuk/f2fs-tools.git/snapshot/f2fs-tools-1.16.0.tar.gz -
+erofsutils    1.9.4        https://git.kernel.org/pub/scm/linux/kernel/git/xiang/erofs-utils.git/snapshot/erofs-utils-1.9.4.tar.gz -
+dosfstools    4.2          https://github.com/dosfstools/dosfstools/releases/download/v4.2/dosfstools-4.2.tar.gz    -
+exfatprogs    1.4.5        https://github.com/exfatprogs/exfatprogs/releases/download/1.4.5/exfatprogs-1.4.5.tar.xz -
+gptfdisk      1.0.10       https://downloads.sourceforge.net/project/gptfdisk/gptfdisk/1.0.10/gptfdisk-1.0.10.tar.gz -
+libarchive    3.8.11       https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz -
+busybox       1.38.0       https://busybox.net/downloads/busybox-1.38.0.tar.bz2                                      -

@@ -60,7 +60,7 @@ Rules:
 - [x] Rebuild the exact ROM kernel at `e21abb839f27`. Compare the result's config with `/proc/config.gz`.
   - Done 2026-12-13 in Docker on the Mac (`tools/kernel/`, Debian clang 19.1.7 + LLD): `4.19.325-Mi8937v2-ge21abb839f27`, 7 appended DTBs, **config identical to the phone's (0 differences)**.
   - Lessons: (1) the ROM also uses `vendor/feature/erofs.config`, which isn't in the public BoardConfig; /vendor and /odm are erofs. (2) The manifest's `drivers` linkfile is needed: techpack symlinks resolve through `$SRC/drivers`. (3) The sdm439 techpack and dts are needed even for santoni.
-- [ ] Recovery kernel = the same source plus a `robustboot.config` fragment:
+- [~] Recovery kernel = the same source plus a `robustboot.config` fragment (`PROFILE=robustboot` in tools/kernel/build.sh: recovery recipe without `no-wlan-driver`, plus erofs):
   - `PRONTO_WLAN=y` (the current TWRP kernel lacks it ✅)
   - pstore kept
   - USB `NCM`/`RNDIS` kept
@@ -72,6 +72,12 @@ Rules:
   - our own kernel instead of the prebuilt
 - [ ] Build host: **GitHub Actions** (ubuntu runner, a free-disk-space step first, about 25 to 29 GB free by default). The kernel alone can also be built **locally in an arm64 Linux Docker container** on the Mac, for fast iteration.
 - [ ] First goal: build stock TWRP from source and check that it matches the behaviour of the installed image. Only then add features.
+
+### M1b Newer components (user request 2026-12-13)
+- [ ] **TWRP core = latest official TeamWin twrp-12.1** (21 newer core commits than the installed 2024-05 build: metadata_csum wipe, f2fs repair fix, exFAT 1.3, symlink fix, full partition tools). In progress: `.github/workflows/build-twrp.yml`.
+- [ ] **Newest Mi-Thorium 4.19 kernel** for RobustBoot (`PIN_DATE=HEAD`, branch heads of Oct 2026) after the pinned baseline works. *Not* mainline 6.x: the display (MDSS), Pronto Wi-Fi and QSEECOM (needed for /data decryption) exist only in the vendor 4.19 tree.
+- [ ] **rb-tools**: newer static userspace tools (e2fsprogs, f2fs-tools, util-linux/sgdisk, busybox, dropbear, wpa_supplicant), built separately.
+  - ⚠ Format with **4.19-compatible features only**. New mkfs defaults (e.g. ext4 `orphan_file` in e2fsprogs ≥1.47, new f2fs features) make filesystems that the 4.19 kernel *can't mount*. Use new tools freely for fsck/repair and inspection; restrict their mkfs feature flags.
 
 ### M2 RobustBoot v0.1: start-up and identity
 - [ ] Rename: `ro.robustboot.version`, splash and title screen. Keep the TWRP credits and license.

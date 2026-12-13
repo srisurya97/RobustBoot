@@ -1,0 +1,40 @@
+# rb-tools: RobustBoot's static userspace toolset
+
+Up-to-date tools from upstream sources, built **static** for aarch64 and **verified on the phone's
+4.19 kernel**. They work the same in RobustBoot, TWRP, rooted Android and (later) the Sailfish
+boot image, because they depend on no libraries on the device.
+
+## Compatibility rules
+| # | Rule | Why |
+|---|---|---|
+| C1 | `-march=armv8-a` (generic ARMv8.0) | Cortex-A53 in the Snapdragon 435; no ARMv8.1+ instructions (LSE atomics and so on) |
+| C2 | Fully static, musl libc (Alpine) | No dependency on bionic, the Android linker or the Sailfish glibc; the same binary everywhere |
+| C3 | Must run on **kernel 4.19** | Tools may try newer syscalls (`openat2`, `clone3`, `fsopen`/new mount API, `io_uring`, `close_range`). Every tool is run on the phone; a tool that fails without a fallback is patched, configured differently or pinned to an older version |
+| C4 | **Format profiles for 4.19** | New `mkfs` defaults can create filesystems 4.19 can't mount. RobustBoot formats only with the profiles below, and each profile is proven by mkfs → mount on the phone → write/read → fsck |
+| C5 | Installed in `/rb/bin`; **TWRP uses them only after proof** | TWRP calls `/system/bin/{mke2fs,e2fsck,resize2fs,make_f2fs,fsck.f2fs,sgdisk,...}` with fixed arguments. For each of those, the test suite runs TWRP's **exact command lines** (taken from `bootable/recovery`) with our build on the phone. If the result is correct (exit code, mountable on 4.19, fsck clean), TWRP's name becomes a link to the rb-tools binary; otherwise TWRP keeps its own. The list of replaced tools is recorded per release |
+| C6 | Size budget | Core set in the ramdisk (a few MB, compressed); the extended set as an optional pack on the SD card or `/cache` |
+| C7 | Reproducible and licensed | Versions and sha256 in `tools/rb-tools/versions.lock`; licenses collected into the output |
+
+## Format profiles (4.19-safe)
+| FS | Profile | Notes |
+|---|---|---|
+| ext4 | own `mke2fs.conf`: `has_journal,extent,huge_file,flex_bg,metadata_csum,64bit,dir_nlink,extra_isize` | **excludes** `orphan_file` (5.15+), `casefold` (5.2+), `stable_inodes` (5.5+) |
+| f2fs | `-O extra_attr,inode_checksum,sb_checksum` (+`encrypt` when needed) | **excludes** `compression` (5.6+); casefold only if the kernel config has it |
+| erofs | `-zlz4hc` or uncompressed, no new on-disk features | the 4.19 backport supports LZ4 only; excludes `ztailpacking`, `fragments`, `dedupe`, 48-bit |
+| vfat / exfat / ntfs | defaults | in-kernel vfat/exfat; ntfs via ntfs-3g (FUSE) |
+
+## Tool sets
+**Phase 1 (core):**
+- filesystems: e2fsprogs, f2fs-tools, erofs-utils, dosfstools, exfatprogs
+- partitions and devices: util-linux (blkid, lsblk, sfdisk, fdisk, wipefs, losetup, mount, umount, findmnt, blkdiscard, partx), gptfdisk (sgdisk)
+- archives and compression: zstd, xz, lz4, bzip2, libarchive (bsdtar, bsdcpio, bsdcat, bsdunzip)
+- base: busybox
+
+**Phase 2:** ntfs-3g/ntfsprogs, dropbear, wpa_supplicant + iw (for wireless adb), squashfs-tools, Android sparse (simg2img/img2simg), ddrescue, strace.
+
+## Verification (tools/rb-tools/test-on-device.sh)
+1. Push the tarball to the phone (rooted Android or TWRP), and run every binary with `--version` or `--help`.
+2. For each format profile: create an image file → mkfs → `losetup` → mount with the **phone's kernel** → write a file and read it back → umount → fsck clean.
+3. Archive round trips: tar/zstd/xz/lz4/zip, create and extract, compare hashes.
+4. TWRP compatibility: TWRP's own invocations (format, wipe, repair, resize, backup/restore archive) run against our binaries; they are swapped in only if they pass.
+5. The results file goes in the release notes. A tool that fails is not shipped.

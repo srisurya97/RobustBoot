@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+# Build rb-tools: static aarch64 userspace tools from upstream sources (see docs/RB-TOOLS.md).
+# Runs inside the rb-tools Alpine container.
+#   ONLY="zstd xz"   build only these recipes (dependencies must already be in $DEPS)
+# Output: $OUT/bin/*, $OUT/etc/*, $OUT/licenses/*, $OUT/MANIFEST.txt, and $DIST/rb-tools-aarch64.tar.zst
+set -euo pipefail
+
+LOCK=${LOCK:-/rbtools/versions.lock}
+DL=/work/dl; SRCROOT=/work/src; DEPS=/work/deps; OUT=/work/rb-tools; DIST=${DIST:-/dist}
+JOBS=${JOBS:-$(nproc)}
+mkdir -p "$DL" "$SRCROOT" "$DEPS"/{bin,lib,include} "$OUT"/{bin,etc,licenses} "$DIST"
+
+export CFLAGS="-Os -march=armv8-a -ffunction-sections -fdata-sections"
+export CXXFLAGS="$CFLAGS"
+export CPPFLAGS="-I$DEPS/include"
+export LDFLAGS="-static -L$DEPS/lib -Wl,--gc-sections"
+export PKG_CONFIG="pkg-config --static"
+export PKG_CONFIG_PATH="$DEPS/lib/pkgconfig"
+SCC="gcc -static"; SCXX="g++ -static"
+
+log(){ printf '\n=== %s\n' "$*"; }
+ver(){ awk -v n="$1" '$1==n{print $2}' "$LOCK"; }
+url(){ awk -v n="$1" '$1==n{print $3}' "$LOCK"; }
+pin(){ awk -v n="$1" '$1==n{print $4}' "$LOCK"; }
+
+# Download (cached), verify the pinned sha256 or report it for pinning, then unpack into a fresh dir
+fetch(){
+  local n=$1 u f sum want
+  u=$(url "$n"); f="$DL/${n}-$(ver "$n")-${u##*/}"
+  [ -s "$f" ] || curl -fsSL --retry 3 -o "$f" "$u"
+  sum=$(sha256sum "$f" | cut -d' ' -f1); want=$(pin "$n")
+  if [ "$want" != "-" ] && [ "$want" != "$sum" ]; then echo "SHA256 MISMATCH for $n: got $sum want $want"; exit 1; fi
+  echo "$n $(ver "$n") $sum" >> "$DIST/sha256-seen.txt"
+  rm -rf "$SRCROOT/$n"; mkdir -p "$SRCROOT/$n"
+  tar -xf "$f" -C "$SRCROOT/$n" --strip-components=1
+  cd "$SRCROOT/$n"
+}
+licenses(){ local n=$1; mkdir -p "$OUT/licenses/$n"; for f in COPYING* LICENSE* LICENCE* NOTICE* COPYRIGHT* README.licensing Documentation/licenses; do [ -e "$f" ] && cp -r "$f" "$OUT/licenses/$n/"; done; true; }
+put(){ for b in "$@"; do install -m755 "$b" "$OUT/bin/"; done; }
+
+# Recipes: libraries first
+r_zstd(){ fetch zstd
+  make -j"$JOBS" -C lib libzstd.a
+  make -C lib install-static install-includes install-pc PREFIX="$DEPS"
+  make -j"$JOBS" -C programs zstd CC="$SCC" HAVE_ZLIB=0 HAVE_LZMA=0 HAVE_LZ4=0
+  put programs/zstd; licenses zstd; }
+
+r_xz(){ fetch xz
+  ./configure -q --prefix="$DEPS" --disable-shared --enable-static --disable-nls --disable-doc --disable-scripts CC="$SCC"
+  make -j"$JOBS" >/dev/null; make install >/dev/null
+  put "$DEPS/bin/xz"; licenses xz; }
+
+r_lz4(){ fetch lz4
+  make -j"$JOBS" -C lib liblz4.a
+  make -C lib install PREFIX="$DEPS" BUILD_SHARED=no >/dev/null
+  make -j"$JOBS" -C programs lz4 CC="$SCC"
+  put programs/lz4; licenses lz4; }
+
+r_bzip2(){ fetch bzip2
+  make -j"$JOBS" CC="$SCC" CFLAGS="$CFLAGS -D_FILE_OFFSET_BITS=64" libbz2.a bzip2
+  install -m644 libbz2.a "$DEPS/lib/"; install -m644 bzlib.h "$DEPS/include/"
+  put bzip2; licenses bzip2; }
+
+r_utillinux(){ fetch utillinux
+  ./configure -q --prefix="$DEPS" --disable-shared --enable-static --disable-nls \
+    --disable-all-programs --enable-libuuid --enable-libblkid --enable-libmount --enable-libsmartcols --enable-libfdisk \
+    --enable-blkid --enable-lsblk --enable-wipefs --enable-sfdisk --enable-fdisk --enable-losetup \
+    --enable-mount --enable-umount --enable-findmnt --enable-blkdiscard --enable-partx --enable-hexdump \
+    --without-python --without-systemd --without-udev --without-readline --without-tinfo \
+    --without-ncurses --without-ncursesw --without-cap-ng --without-libmagic --without-econf \
+    --disable-makeinstall-chown --disable-makeinstall-setuid --disable-bash-completion \
+    --disable-asciidoc --disable-poman --disable-liblastlog2 --disable-pylibmount CC="$SCC"
+  make -j"$JOBS" >/dev/null; make install >/dev/null
+  for b in blkid lsblk wipefs sfdisk fdisk losetup mount umount findmnt blkdiscard partx hexdump; do
+    for d in "$DEPS/sbin" "$DEPS/bin"; do [ -x "$d/$b" ] && { put "$d/$b"; break; }; done
+  done
+  licenses utillinux; }
+
+r_e2fsprogs(){ fetch e2fsprogs
+  ./configure -q --prefix="$DEPS" --disable-nls --disable-fuse2fs --disable-uuidd --disable-libuuid --disable-libblkid \
+    --disable-fsck --disable-e2initrd-helper --without-libarchive --disable-elf-shlibs CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put misc/mke2fs e2fsck/e2fsck resize/resize2fs misc/tune2fs misc/dumpe2fs debugfs/debugfs \
+      misc/chattr misc/lsattr misc/e2image misc/e2freefrag misc/filefrag misc/badblocks
+  licenses e2fsprogs; }
+
+r_f2fstools(){ fetch f2fstools
+  ./autogen.sh >/dev/null 2>&1
+  ./configure -q --prefix="$DEPS" --disable-shared --enable-static --without-selinux --without-blkid \
+    --without-lzo2 --without-lz4 CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put mkfs/mkfs.f2fs fsck/fsck.f2fs tools/f2fs_io/f2fs_io
+  licenses f2fstools; }
+
+r_erofsutils(){ fetch erofsutils
+  ./autogen.sh >/dev/null 2>&1
+  ./configure -q --prefix="$DEPS" --disable-fuse --without-selinux --enable-lz4 --with-lz4-incdir="$DEPS/include" \
+    --with-lz4-libdir="$DEPS/lib" --enable-lzma --with-libzstd CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put mkfs/mkfs.erofs fsck/fsck.erofs dump/dump.erofs
+  licenses erofsutils; }
+
+r_dosfstools(){ fetch dosfstools
+  ./configure -q --enable-compat-symlinks CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put src/mkfs.fat src/fsck.fat src/fatlabel
+  licenses dosfstools; }
+
+r_exfatprogs(){ fetch exfatprogs
+  [ -x configure ] || autoreconf -fi >/dev/null 2>&1
+  ./configure -q CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put mkfs/mkfs.exfat fsck/fsck.exfat tune/tune.exfat label/exfatlabel dump/dump.exfat
+  licenses exfatprogs; }
+
+r_gptfdisk(){ fetch gptfdisk
+  make -j"$JOBS" sgdisk gdisk fixparts CXX="$SCXX" CXXFLAGS="$CXXFLAGS $CPPFLAGS -D_FILE_OFFSET_BITS=64" \
+    LDFLAGS="$LDFLAGS" LDLIBS="-luuid -lpopt"
+  put sgdisk gdisk fixparts; licenses gptfdisk; }
+
+r_libarchive(){ fetch libarchive
+  ./configure -q --prefix="$DEPS" --disable-shared --enable-static --without-openssl --without-xml2 --without-expat \
+    --without-nettle --without-mbedtls --without-libb2 --with-zlib --with-bz2lib --with-lzma --with-zstd --with-lz4 CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put bsdtar bsdcpio bsdcat bsdunzip; licenses libarchive; }
+
+r_busybox(){ fetch busybox
+  make defconfig >/dev/null
+  sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
+         -e 's/^CONFIG_TC=y/# CONFIG_TC is not set/' \
+         -e 's/^CONFIG_FEATURE_MOUNT_NFS=y/# CONFIG_FEATURE_MOUNT_NFS is not set/' \
+         -e 's/^CONFIG_FEATURE_INETD_RPC=y/# CONFIG_FEATURE_INETD_RPC is not set/' .config
+  yes "" | make oldconfig >/dev/null
+  make -j"$JOBS" EXTRA_CFLAGS="$CFLAGS" >/dev/null
+  put busybox; licenses busybox; }
+
+# Our 4.19-safe mke2fs profile (docs/RB-TOOLS.md, C4)
+write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
+# rb-tools mke2fs.conf: on-disk features limited to what Linux 4.19 supports.
+# Excluded: orphan_file (5.15+), casefold (5.2+), stable_inodes (5.5+).
+[defaults]
+	base_features = sparse_super,large_file,filetype,resize_inode,dir_index,ext_attr
+	default_mntopts = acl,user_xattr
+	enable_periodic_fsck = 0
+	blocksize = 4096
+	inode_size = 256
+	inode_ratio = 16384
+
+[fs_types]
+	ext3 = {
+		features = has_journal
+	}
+	ext4 = {
+		features = has_journal,extent,huge_file,flex_bg,metadata_csum,64bit,dir_nlink,extra_isize
+	}
+	small = {
+		inode_ratio = 4096
+	}
+	floppy = {
+		inode_ratio = 8192
+	}
+EOF
+}
+
+ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive busybox"
+: > "$DIST/sha256-seen.txt"
+for r in ${ONLY:-$ALL}; do log "$r $(ver "$r")"; ( "r_$r" ) || { echo "RECIPE FAILED: $r"; FAILED="${FAILED:-} $r"; }; done
+write_mke2fs_conf
+
+cd "$OUT"
+strip --strip-all bin/* 2>/dev/null || true
+{ echo "# rb-tools manifest  (built $(date -u +%FT%TZ), alpine $(cat /etc/alpine-release))"
+  for b in bin/*; do printf '%-22s %9s  %s  %s\n' "${b#bin/}" "$(stat -c %s "$b")" "$(sha256sum "$b" | cut -c1-16)" \
+      "$(file -b "$b" | grep -oE 'ARM aarch64|statically linked|dynamically linked' | tr '\n' ' ')"; done
+  echo; echo "# versions"; grep -vE '^#' "$LOCK" | awk '{print $1, $2}'
+} > MANIFEST.txt
+tar -C /work -cf - rb-tools | zstd -19 -q -o "$DIST/rb-tools-aarch64.tar.zst" -f 2>/dev/null || tar -C /work -czf "$DIST/rb-tools-aarch64.tar.gz" rb-tools
+cp MANIFEST.txt "$DIST/"
+cat MANIFEST.txt
+[ -z "${FAILED:-}" ] || { echo; echo "FAILED RECIPES:${FAILED}"; exit 2; }

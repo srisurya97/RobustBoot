@@ -14,6 +14,21 @@ JOBS=${JOBS:-$(nproc)}
 RB_CONFIGS=${RB_CONFIGS:-/rb/configs}
 
 cd "$SRC/kernel"
+if [ "$PROFILE" = robustboot ]; then
+# Recovery recipe (Mi-Thorium TARGET_KERNEL_RECOVERY_CONFIG), but WITHOUT no-wlan-driver.config, plus erofs
+FRAGS=(
+  vendor/common.config
+  vendor/feature/compat-vdso.config
+  vendor/feature/erofs.config
+  vendor/feature/exfat.config
+  vendor/feature/ntfs.config
+  vendor/msm8937-legacy.config
+  vendor/xiaomi/msm8937/common.config
+  vendor/xiaomi/msm8937/mi8937.config
+  vendor/feature/no-camera-stack.config   # last: fragments apply in order, and mi8937.config re-enables camera options
+)
+else
+# ROM recipe (TARGET_KERNEL_CONFIG of the LineageOS 22.2 device tree)
 FRAGS=(
   vendor/common.config
   vendor/feature/android-12.config
@@ -27,6 +42,7 @@ FRAGS=(
   vendor/xiaomi/msm8937/common.config
   vendor/xiaomi/msm8937/mi8937.config
 )
+fi
 
 MAKE=(make -j"$JOBS" O="$OUT" ARCH=arm64 LLVM=1
       CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
