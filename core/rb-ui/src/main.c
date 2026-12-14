@@ -90,6 +90,54 @@ static bool key_held(int code) {
     return false;
 }
 
+/* Keys: Power, Volume Up and Volume Down, from every input device that has one, except the touch panel. Only
+ * these three codes count: tap-to-wake gestures send KEY_WAKEUP, which is ignored. Presses and releases are queued
+ * so a quick press is never lost between two reads. */
+static int kfd[8], nkfd;
+static struct { uint32_t key; bool down; } kq[32];
+static int kq_n, kq_swallow;
+static uint32_t k_last;
+static uint32_t key_map(int code) {
+    return code == KEY_VOLUMEUP ? LV_KEY_PREV : code == KEY_VOLUMEDOWN ? LV_KEY_NEXT : code == KEY_POWER ? LV_KEY_ENTER : 0;
+}
+static void keys_open(const char *touch) {
+    char path[40];
+    for (int i = 0; i < 32 && nkfd < 8; i++) {
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        if (touch && !strcmp(path, touch)) continue;
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        unsigned char b[KEY_MAX / 8 + 1] = {0};
+#define HAS(c) (b[(c) / 8] & (1 << ((c) % 8)))
+        if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof b), b) >= 0 && (HAS(KEY_POWER) || HAS(KEY_VOLUMEUP) || HAS(KEY_VOLUMEDOWN)))
+            kfd[nkfd++] = fd;
+        else close(fd);
+#undef HAS
+    }
+}
+static void keys_read(lv_indev_t *in, lv_indev_data_t *d) {
+    (void)in;
+    struct input_event ev;
+    for (int i = 0; i < nkfd; i++)
+        while (read(kfd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
+            uint32_t k = ev.type == EV_KEY && ev.value != 2 ? key_map(ev.code) : 0;
+            if (!k) continue;
+            if (ev.value == 1) {
+                if (rb_ui_key_wake()) { kq_swallow = ev.code; continue; }   /* the waking press does nothing else */
+                rb_ui_key_activity();
+                if (rb_ui_key_first()) { kq_swallow = ev.code; continue; }
+            } else if (kq_swallow == ev.code) { kq_swallow = 0; continue; }
+            if (kq_n < 32) { kq[kq_n].key = k; kq[kq_n].down = ev.value == 1; kq_n++; }
+        }
+    if (kq_n) {
+        k_last = kq[0].key;
+        d->state = kq[0].down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+        memmove(kq, kq + 1, --kq_n * sizeof kq[0]);
+        d->continue_reading = kq_n > 0;
+    } else d->state = LV_INDEV_STATE_RELEASED;
+    d->key = k_last;
+}
+
 /* --audit (previews): every button, switch, slider or checkbox that nothing listens to is a control that does nothing */
 static const char *first_label(lv_obj_t *o) {
     if (lv_obj_check_type(o, &lv_label_class)) return lv_label_get_text(o);
@@ -195,5 +243,14 @@ int main(int argc, char **argv) {
     /* At power-up: Volume Down held = RobustBoot itself, Volume Up held = the menu even with one system */
     int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : 0;
     lv_screen_load(rb_ui_build(first));
+    keys_open(touch);
+    if (nkfd) {
+        lv_indev_t *kin = lv_indev_create();
+        lv_indev_set_type(kin, LV_INDEV_TYPE_KEYPAD);
+        lv_indev_set_read_cb(kin, keys_read);
+        lv_group_t *g = lv_group_create();
+        lv_indev_set_group(kin, g);
+        rb_ui_keys(g);
+    }
     for (;;) usleep(lv_timer_handler() * 1000);
 }

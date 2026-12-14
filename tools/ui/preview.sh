@@ -178,12 +178,12 @@ echo "magisk=$MAGISK" >> "$OUTDIR/model-phone.txt"
 { grep -v '^magisk=' "$OUTDIR/model-phone.txt"; echo "magisk=installed|Magisk 27.0 in boot (demo: this phone has none)"
   echo "magisk_modules=/tmp/rb-demo-magisk"; echo "magisk_demo=1"; } > "$OUTDIR/model-phone-magisk-demo.txt"
 # RobustBoot started from recovery, boot still holds the system's own image (before installing to boot): no entries
-{ grep -v '^bootentry=\|^booted_from=\|^boot_holds=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery partition"
+{ grep -v '^bootentry=\|^booted_from=\|^boot_holds=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery"
   echo "boot_holds=os|${OS:-Android}|$LKV|$OSIMG"
   # the system in boot starts from the boot partition (the boot menu's kexec reads it there)
   echo "bootimg=lineage|$BYNAME/boot"; } > "$OUTDIR/model-phone-fresh.txt"
 # RobustBoot started from recovery while it is installed in boot (uninstall)
-{ grep -v '^booted_from=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery partition"; } \
+{ grep -v '^booted_from=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery"; } \
   > "$OUTDIR/model-phone-recovery.txt"
 docker run --rm -v rb-tools-work:/work -v "$RB_ROOT:/rb:ro" -v "$OUTDIR:/out" -e MODEL=/out/model.txt -e SNAPSHOT=/out \
   -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" -e RB_VERSION="$(cat "$RB_ROOT/VERSION")" \

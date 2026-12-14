@@ -52,6 +52,7 @@ static int current = SCR_HOME;
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
  * tap's own event leaves LVGL's input handling pointing at a deleted object (taps then stop working), so the
  * switch is scheduled to run right after the event has finished. */
+static void keys_fill(lv_obj_t *scr);
 static void go_now(void *p) {
     lv_obj_t *old = lv_screen_active();
     int prev = current;
@@ -59,6 +60,7 @@ static void go_now(void *p) {
     current = (int)(intptr_t)p;
     lv_obj_t *s = rb_ui_build(current);
     lv_screen_load(s);
+    keys_fill(s);
     /* Redrawing the same screen (a stepper, a choice) keeps its scroll position */
     if (prev == current && y > 0) {
         lv_obj_update_layout(s);
@@ -240,7 +242,7 @@ static int wifi_state(char *detail, int len) {
     else snprintf(l, sizeof l, "%s", rb_get("wifi_state", "off"));
     const char *sp = strchr(l, ' ');
     if (detail) snprintf(detail, len, "%s", sp ? sp + 1 : "");
-    return !strncmp(l, "connected", 9) ? 3 : !strncmp(l, "connecting", 10) ? 2 : !strncmp(l, "fail", 4) ? -1
+    return !strncmp(l, "connected", 9) ? 3 : !strncmp(l, "connecting", 10) ? 2 : !strncmp(l, "fail", 4) ? -1 : !strncmp(l, "nojoin", 6) ? 4
          : !strncmp(l, "off", 3) ? 0 : 1;
 }
 
@@ -387,7 +389,8 @@ static lv_obj_t *build_home(void) {
     lv_obj_set_style_pad_row(chips, 10, 0);
     if (!strcmp(rb_get("guard", "on"), "on")) chip(chips, LV_SYMBOL_OK " Write guard on", C_GREEN);
     else chip(chips, LV_SYMBOL_WARNING " Write guard OFF", C_RED);
-    snprintf(line, sizeof line, "Running from the %s", rb_get("booted_from", "boot partition"));
+    snprintf(line, sizeof line, !strcmp(rb_get("booted_from", "boot partition"), "recovery") ? "Running in recovery mode"
+             : "Running from the %s", rb_get("booted_from", "boot partition"));
     chip(chips, line, C_ACCENT);
     snprintf(line, sizeof line, LV_SYMBOL_SAVE " %s", rb_get("last_backup", "no backup yet"));
     chip(chips, line, rb_get("last_backup", NULL) ? C_GREEN : C_AMBER);
@@ -2067,8 +2070,10 @@ static lv_obj_t *build_boot(void) {
     text(nr, LV_SYMBOL_SETTINGS, &lv_font_montserrat_28, C_ACCENT);
     text(nr, "RobustBoot", &lv_font_montserrat_28, C_TEXT);
     char t[200];
-    snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  started from the %s  " LV_SYMBOL_BULLET "  kernel %s",
-             rb_get("booted_from", "boot partition"), rb_get("kernel", "?"));
+    const char *bf = rb_get("booted_from", "boot partition");
+    snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  %s%s  " LV_SYMBOL_BULLET "  kernel %s",
+             strcmp(bf, "recovery") ? "started from the " : "", strcmp(bf, "recovery") ? bf : "in recovery mode",
+             rb_get("kernel", "?"));
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
 
     if (!rb_in_boot()) {
@@ -3820,6 +3825,8 @@ static void menu_stop(lv_event_t *e) {
     if (menu_count_label) lv_label_set_text(menu_count_label, "Waiting for your choice");
 }
 
+void rb_ui_key_activity(void) { if (menu_timer) menu_stop(NULL); }
+
 static void reboot_cb(lv_event_t *e);
 static void menu_gone(lv_event_t *e) {
     (void)e;
@@ -4217,6 +4224,12 @@ static void wake_cb(lv_event_t *e) {
     if (wake_layer) { lv_obj_delete_async(wake_layer); wake_layer = NULL; }
     bl_set(rb_setting_int("brightness", 70));
 }
+bool rb_ui_key_wake(void) {
+    if (!wake_layer) return false;
+    wake_cb(NULL);
+    lv_display_trigger_activity(NULL);   /* the swallowed key is activity too, or the screen goes off again */
+    return true;
+}
 static void screen_off_tick(lv_timer_t *t) {
     (void)t;
     int secs = atoi(cfg("screen_off", "120"));
@@ -4370,13 +4383,19 @@ static void wifi_load(void) {
     }
     if (f) fclose(f);
 }
+static time_t wifi_scan_at;   /* Scan tapped: "Scanning" until new results, 8 s at most */
+static bool wifi_scanning(void) {
+    struct stat sb;
+    return wifi_scan_at && time(NULL) - wifi_scan_at < 8 &&
+           (stat("/tmp/rb-wifi.scan", &sb) || sb.st_mtime < wifi_scan_at);
+}
 /* what the screen shows changed: the state line or the scan file */
 static void wifi_tick(lv_timer_t *t) {
     if (current != SCR_WIFI) { lv_timer_delete(t); wifi_timer = NULL; return; }
     char now[400] = "", st[200] = "";
     struct stat sb;
     rb_read_line("/tmp/rb-wifi.state", st, sizeof st);
-    snprintf(now, sizeof now, "%s|%ld", st, stat("/tmp/rb-wifi.scan", &sb) ? 0L : (long)sb.st_mtime);
+    snprintf(now, sizeof now, "%s|%ld|%d", st, stat("/tmp/rb-wifi.scan", &sb) ? 0L : (long)sb.st_mtime, wifi_scanning());
     if (strcmp(now, wifi_seen)) { snprintf(wifi_seen, sizeof wifi_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI); }
 }
 static void wifi_switch_cb(lv_event_t *e) {
@@ -4388,7 +4407,12 @@ static void wifi_switch_cb(lv_event_t *e) {
     wifi_run(on ? "on" : "off", NULL, NULL);
     lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
 }
-static void wifi_scan_cb(lv_event_t *e) { (void)e; wifi_run("scan", NULL, NULL); }
+static void wifi_scan_cb(lv_event_t *e) {
+    (void)e;
+    wifi_run("scan", NULL, NULL);
+    wifi_scan_at = time(NULL);
+    lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
+}
 static void wifi_forget_cb(lv_event_t *e) {
     wifi_run("forget", (const char *)lv_event_get_user_data(e), NULL);
 }
@@ -4423,10 +4447,10 @@ static lv_obj_t *build_wifi(void) {
     if (ws == 3) sscanf(d, "%63[^|]|%39s", cur, ip);
     if (ws == 3) snprintf(t, sizeof t, "Connected to %s  " LV_SYMBOL_BULLET "  %s", cur, ip);
     else if (ws == 2) snprintf(t, sizeof t, "Connecting to %s ...", d);
-    else if (ws == -1) snprintf(t, sizeof t, "%s", d);
+    else if (ws == -1 || ws == 4) snprintf(t, sizeof t, "%s", d);
     else if (ws == 0) snprintf(t, sizeof t, "Off");
     else { wifi_load(); snprintf(t, sizeof t, "%s", nnets ? "Not connected" : "Starting ..."); }
-    wrap_text(c, t, &lv_font_montserrat_20, ws == -1 ? C_RED : ws == 3 ? C_GREEN : C_MUTED);
+    wrap_text(c, t, &lv_font_montserrat_20, ws == -1 || ws == 4 ? C_RED : ws == 3 ? C_GREEN : C_MUTED);
     if (ws == 3) {
         static char forget[64];
         snprintf(forget, sizeof forget, "%s", cur);
@@ -4440,7 +4464,8 @@ static lv_obj_t *build_wifi(void) {
         lv_obj_t *nh = row(n, 12);
         text(nh, "Networks", &lv_font_montserrat_28, C_TEXT);
         spacer(nh);
-        lv_obj_add_event_cb(small_button(nh, LV_SYMBOL_REFRESH " Scan", C_ACCENT), wifi_scan_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(small_button(nh, wifi_scanning() ? "Scanning ..." : LV_SYMBOL_REFRESH " Scan", C_ACCENT),
+                            wifi_scan_cb, LV_EVENT_CLICKED, NULL);
         if (!nnets) wrap_text(n, "Scanning ...", &lv_font_montserrat_20, C_MUTED);
         for (int i = 0; i < nnets; i++) {
             const wifi_net *w = &NETS[i];
@@ -4469,7 +4494,7 @@ static lv_obj_t *build_wifi(void) {
     return s;
 }
 
-static lv_obj_t *wifi_ta;
+static lv_obj_t *wifi_ta, *wifi_msg;
 static void wifi_show_cb(lv_event_t *e) {
     if (wifi_ta) lv_textarea_set_password_mode(wifi_ta, !lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
@@ -4477,7 +4502,7 @@ static void wifi_join_cb(lv_event_t *e) {
     (void)e;
     if (wifi_pick < 0 || wifi_pick >= nnets || !wifi_ta) return;
     const char *pw = lv_textarea_get_text(wifi_ta);
-    if (strlen(pw) < 8) return;
+    if (strlen(pw) < 8) { if (wifi_msg) lv_label_set_text(wifi_msg, "At least 8 characters"); return; }
     wifi_run("connect", NETS[wifi_pick].ssid, pw);
     wifi_ta = NULL;
     lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
@@ -4501,6 +4526,8 @@ static lv_obj_t *build_wifi_pass(void) {
     lv_obj_set_style_text_font(cb, &lv_font_montserrat_20, 0);
     lv_obj_set_style_text_color(cb, lv_color_hex(C_MUTED), 0);
     lv_obj_add_event_cb(cb, wifi_show_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    spacer(sr);
+    wifi_msg = text(sr, "", &lv_font_montserrat_20, C_RED);
     lv_obj_add_event_cb(button(s, LV_SYMBOL_OK "  Connect", C_ACCENT, 0xffffff, 80), wifi_join_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *kb = lv_keyboard_create(s);
     lv_obj_set_size(kb, LV_PCT(100), 420);
@@ -5148,6 +5175,45 @@ int rb_ui_power_up(bool vol_down, bool vol_up) {
     if (!menu) { sel_boot = default_boot(); return current = SCR_BOOTING; }
     return current = SCR_BOOTMENU;
 }
+
+/* ---------- keys: Volume Up / Down move between the controls in screen order, Power presses ---------- */
+static lv_group_t *keys;
+static int keys_collect(lv_obj_t *o, bool top) {
+    if (lv_obj_is_hidden(o)) return 0;
+    bool kb = lv_obj_check_type(o, &lv_keyboard_class) || lv_obj_check_type(o, &lv_textarea_class);   /* touch */
+    bool widget = lv_obj_check_type(o, &lv_button_class) || lv_obj_check_type(o, &lv_switch_class) ||
+                  lv_obj_check_type(o, &lv_checkbox_class) || lv_obj_check_type(o, &lv_slider_class);
+    int n = 0;
+    if (!top && !kb && lv_obj_is_clickable(o) && (widget || lv_obj_get_event_count(o) > 0)) {
+        lv_group_add_obj(keys, o);
+        lv_obj_set_style_outline_width(o, 4, LV_STATE_FOCUS_KEY);
+        lv_obj_set_style_outline_color(o, lv_color_hex(C_ACCENT), LV_STATE_FOCUS_KEY);
+        lv_obj_set_style_outline_pad(o, -4, LV_STATE_FOCUS_KEY);   /* inside the edge: a card cannot clip it */
+        n++;
+    }
+    if (kb) return n;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) n += keys_collect(lv_obj_get_child(o, i), false);
+    return n;
+}
+static void keys_fill(lv_obj_t *scr) {
+    if (!keys) return;
+    lv_group_remove_all_objs(keys);
+    keys_collect(scr, true);
+    /* the boot menu: its rows come first; the default one has the focus */
+    if (current == SCR_BOOTMENU && default_boot() > 0)
+        for (int k = 0; k < default_boot(); k++) lv_group_focus_next(keys);
+}
+
+/* The first key on a screen only shows where the focus is (it was not drawn): it moves and presses nothing */
+bool rb_ui_key_first(void) {
+    lv_obj_t *f = keys ? lv_group_get_focused(keys) : NULL;
+    if (!f || lv_obj_has_state(f, LV_STATE_FOCUS_KEY)) return false;
+    lv_obj_add_state(f, LV_STATE_FOCUS_KEY);
+    lv_obj_scroll_to_view_recursive(f, LV_ANIM_ON);
+    lv_display_trigger_activity(NULL);
+    return true;
+}
+void rb_ui_keys(lv_group_t *g) { keys = g; keys_fill(lv_screen_active()); }   /* after the first screen */
 
 lv_obj_t *rb_ui_build(int i) {
     npicks = 0;

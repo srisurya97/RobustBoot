@@ -35,7 +35,7 @@ boot_kver() {
     [ -n "$ks" ] && [ "$ks" -gt 0 ] || return
     $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | head -c $ks > /tmp/rbm.k
     if [ "$($BB od -An -tx1 -N2 /tmp/rbm.k | tr -d ' ')" = 1f8b ]; then $BB gunzip -c /tmp/rbm.k 2>/dev/null; else cat /tmp/rbm.k; fi |
-        strings 2>/dev/null | sed -n 's/^Linux version \([^ ]*\).*/\1/p' | head -1
+        $BB grep -a -o -m1 'Linux version [^ ]*' | sed 's/^Linux version //'   # grep stops at the first: 10x faster than strings
     rm -f /tmp/rbm.k
 }
 boot_cmdline() { $BB dd if=$1 bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
@@ -134,13 +134,14 @@ c=$($BB readlink -f $BYNAME/cache 2>/dev/null)
 [ -n "$c" ] && echo "fs_cache=$c|$(fs_of $c)|"
 
 # ---- what boot holds, where RobustBoot runs from ----
-case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) echo "booted_from=boot partition" ;; *) echo "booted_from=recovery partition" ;; esac
+case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) echo "booted_from=boot partition" ;; *) echo "booted_from=recovery" ;; esac
 bi=$BYNAME/boot
+bk=$(boot_kver $bi)   # once: it unpacks the kernel
 if boot_cmdline $bi | grep -q "rb.slot=boot"; then
     echo "boot_holds=robustboot|RobustBoot"
 else
     os=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")
-    echo "boot_holds=os|$os|$(boot_kver $bi)|$(boot_bytes $bi)"
+    echo "boot_holds=os|$os|$bk|$(boot_bytes $bi)"
     echo "bootimg=${OS_ID:-os}|$bi"
     echo "bootuses=${OS_ID:-os}|$OS_PARTS"
 fi
@@ -161,7 +162,7 @@ echo "recovery_name=RobustBoot"
 echo "lock=0"
 echo "lock_timeout=60"
 echo "magisk=none|not checked"
-echo "boot_kernel=$(boot_kver $bi)"
+echo "boot_kernel=$bk"
 
 # ---- snapshots (backups): RobustBoot-backup/<id>/SHA256SUMS on every storage ----
 last=""

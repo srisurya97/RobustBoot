@@ -7,7 +7,8 @@
 #   rb-wifi.sh connect <ssid> [password]   join (and save) a network, then get an address
 #   rb-wifi.sh forget <ssid>       remove a saved network
 #   rb-wifi.sh status              refresh /tmp/rb-wifi.state
-# State: /tmp/rb-wifi.state, one line: off | starting | on | connecting <ssid> | connected <ssid>|<ip> | fail <why>
+# State: /tmp/rb-wifi.state, one line: off | starting | on | connecting <ssid> | connected <ssid>|<ip>
+#        | nojoin <why> (on, that network not joined) | fail <why> (Wi-Fi could not start)
 # Saved networks: /cache/robustboot/wifi/wpa.conf (mode 600; it holds the passwords, like Android's own).
 # How the chip starts comes from the device profile (WIFI_* in /rb/device.env):
 #   WIFI_DRIVER=pronto   Qualcomm WCNSS (pronto): firmware from the modem partition, calibration (NV) from persist,
@@ -20,12 +21,13 @@ ST=/tmp/rb-wifi.state
 CONF_DIR=/cache/robustboot/wifi
 CONF=$CONF_DIR/wpa.conf
 CTRL=/tmp/rb-wpa
-LOG=/tmp/rb-wifi.log
+LOG=/tmp/rb-wifi.log; WLOG=/tmp/rb-wpa.log   # wpa_supplicant's own events (-f)
 FW=/tmp/rb-fw
 BYNAME=${BYNAME:-/dev/block/by-name}
 
 state() { echo "$*" > $ST.new; mv $ST.new $ST; echo "state: $*" >> $LOG; }
 fail() { state "fail $*"; exit 1; }
+nojoin() { state "nojoin $*"; exit 1; }   # Wi-Fi stays on: only this network was not joined
 cli() { $B/wpa_cli -p $CTRL -i $IF "$@" 2>>$LOG; }
 up() { [ -e /sys/class/net/$IF ]; }
 wpa_running() { [ -S $CTRL/$IF ] && cli ping 2>/dev/null | grep -q PONG; }
@@ -79,7 +81,7 @@ op_on() {
     mkdir -p $CONF_DIR $CTRL; chmod 700 $CONF_DIR
     [ -f $CONF ] || printf 'ctrl_interface=%s\nupdate_config=1\nap_scan=1\n' $CTRL > $CONF
     chmod 600 $CONF
-    $B/wpa_supplicant -B -i $IF -D nl80211 -c $CONF -C $CTRL >> $LOG 2>&1 || fail "wpa_supplicant did not start"
+    $B/wpa_supplicant -B -i $IF -D nl80211 -c $CONF -C $CTRL -f $WLOG >> $LOG 2>&1 || fail "wpa_supplicant did not start"
     i=0; while ! wpa_running && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
     wpa_running || fail "wpa_supplicant does not answer"
     state on
@@ -137,20 +139,21 @@ quote() { printf '"%s"' "$1"; }
 op_connect() {
     ssid=$1; pass=$2
     wpa_running || op_on
-    wpa_running || exit 1
+    wpa_running || exit 1   # op_on wrote why
     state "connecting $ssid"
     id=$(net_id "$ssid")
     if [ -z "$id" ] || [ -n "$pass" ]; then
         [ -n "$id" ] && cli remove_network $id >/dev/null
         id=$(cli add_network | tail -1)
-        cli set_network $id ssid "$(quote "$ssid")" | grep -q OK || fail "bad network name"
+        cli set_network $id ssid "$(quote "$ssid")" | grep -q OK || nojoin "bad network name"
         if [ -n "$pass" ]; then
-            [ ${#pass} -ge 8 ] || fail "a WPA password has at least 8 characters"
-            cli set_network $id psk "$(quote "$pass")" | grep -q OK || fail "the password was not accepted"
+            [ ${#pass} -ge 8 ] || nojoin "a WPA password has at least 8 characters"
+            cli set_network $id psk "$(quote "$pass")" | grep -q OK || nojoin "the password was not accepted"
         else
             cli set_network $id key_mgmt NONE >/dev/null
         fi
     fi
+    n0=$(wc -l < $WLOG 2>/dev/null || echo 0)   # its events from here on are this attempt's
     cli select_network $id >/dev/null
     i=0; while [ $i -lt 40 ]; do
         s=$(cli status | sed -n 's/^wpa_state=//p')
@@ -159,12 +162,12 @@ op_connect() {
     done
     if [ "$s" != COMPLETED ]; then
         cli enable_network all >/dev/null
-        case "$(tail -n 30 $LOG; cli status)" in *WRONG_KEY*|*4-Way*) fail "wrong password for $ssid" ;; esac
-        fail "could not join $ssid"
+        case "$(tail -n +$((n0 + 1)) $WLOG)" in *WRONG_KEY*|*"may be incorrect"*) nojoin "wrong password" ;; esac
+        nojoin "could not join $ssid"
     fi
     cli enable_network all >/dev/null   # select_network disabled the others: saved ones stay saved and usable
     cli save_config >/dev/null
-    dhcp || fail "joined $ssid but got no address (DHCP)"
+    dhcp || nojoin "joined $ssid but got no address (DHCP)"
     op_status
 }
 
