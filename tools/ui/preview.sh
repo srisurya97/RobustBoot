@@ -20,9 +20,11 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "last_backup=Backup $(basename "$BK" | cut -c1-10) verified"
   echo "os_name=${OS:-Android}"; echo "recovery_name=TWRP (recovery partition)"
   echo "sd_info=SD card (/sdcard1): a verified copy of the last backup is already there"
-  echo "battery=78"; echo "time=14:32"; echo "adb_wifi=on"; echo "usb=adb"            # demo
-  echo "wifi_ip=192.168.1.11"; echo "adb_port=5555"; echo "wifi_ssid=Connected to Home Wi-Fi"   # demo
-  echo "adb_key_name=This computer (RSA 2048)"; echo "adb_key_fp=SHA256 3a:9f:51:07 ... c4:e2 (demo)"
+  echo "battery=78"; echo "time=14:32"                                                  # demo
+  # adb as the phone would report it (live on the phone; demo here): USB on, wireless on, two computers
+  echo "adb_usb=connected"; echo "adb_tcp_port=5555"; echo "adb_secure=0"; echo "adb_port=5555"
+  echo "wifi_ip=192.168.1.11"; echo "adb_peer=192.168.1.20:50412"; echo "adb_peer=192.168.1.34:41877"   # demo
+  echo "adb_blocked=192.168.1.52"                                                       # demo
   echo "usb_ip=10.15.19.1"; echo "boot_store=3 stored, LineageOS active"; echo "pstore=Last boot's log saved"
   echo "demo_done=6"
   # partitions in backup order: backup-first, the rest, skipped last

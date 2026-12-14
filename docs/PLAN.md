@@ -91,6 +91,16 @@ Rules:
 - [ ] **Boot-image store:** `/cache/robustboot/images/` (or the SD card) holds named `boot.img`s (lineage, hybris-test, ...). "Install to BOOT and reboot", with a hash check.
 
 ### M4 Remote access
+- [x] 2026-12-14 **ADB screen** (core/rb-ui/src/adb.c, moves into rbd): USB adb is the default and always on
+  (rb-ui switches `sys.usb.config` back to adb if something turned it off; no switch for it in the UI). Wireless
+  is off until switched on (`service.adb.tcp.port`, adbd restart). Live list of connected computers from adbd's
+  sockets in /proc. Disconnect = SOCK_DESTROY of that connection + an iptables REJECT rule (chain `rb_adb`) so the
+  redial is refused; Allow removes the rule. Verified on santoni over an `adb forward` (localhost blocks cover
+  127.0.0.1 and ::1). Not yet tested over real Wi-Fi (no wlan0 in the TWRP build).
+- [ ] A computer with IPv4 and IPv6 on the same Wi-Fi can come back on the other address: block by MAC
+  (`-m mac --mac-source`, needs CONFIG_NETFILTER_XT_MATCH_MAC) once Wi-Fi works and it can be tested.
+- [ ] rb-ui must be started by init as its own service: started from `adb shell` it sits in adbd's cgroup, and
+  init kills that cgroup when adbd restarts (wireless on/off).
 - [ ] **adb authentication:** build with `ro.adb.secure=1` and put the Mac's adb public key in `/adb_keys` in the ramdisk. Over USB, allow a fallback if the key is missing (a "trust USB" setting).
 - [ ] **Wireless adb.** Start-up sequence (from the ROM's init files ✅):
   1. mount `modem` (vfat) → firmware `wcnss.mdt/.bNN` (`/vendor/firmware_mnt/image`)
@@ -146,4 +156,6 @@ Rules:
 - [ ] rbd daemon + `robustboot` CLI (write guard lives here)
 - [x] 2026-12-14 rb-ui runs on santoni (TWRP build 2 RAM-booted, TWRP's UI service stopped): display + touch + navigation
   work; phone framebuffer captures are byte-identical to the Mac previews. Next: rbd + real data, keys, power/blanking
+- [x] 2026-12-14 UI: Backup and Restore are one screen with a Backup | Restore switch (restore: identity opt-in,
+  protected never written); "Wireless ADB" became "ADB"; "Partitions" became "Partitions & filesystem"
 - [ ] rb-decrypt (later)

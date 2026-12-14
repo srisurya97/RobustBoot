@@ -29,6 +29,7 @@ boot image, because they depend on no libraries on the device.
 - partitions and devices: util-linux (blkid, lsblk, sfdisk, fdisk, wipefs, losetup, mount, umount, findmnt, blkdiscard, partx), gptfdisk (sgdisk)
 - archives and compression: zstd, xz, lz4, bzip2, libarchive (bsdtar, bsdcpio, bsdcat, bsdunzip)
 - base: busybox
+- network: iptables 1.8.13, legacy x_tables only (`xtables-legacy-multi`, called as `xtables-legacy-multi iptables|ip6tables ...`). Set `XTABLES_LOCKFILE` (default `/run/xtables.lock`; Android has no `/run`)
 
 **Phase 2:** ntfs-3g/ntfsprogs, dropbear, wpa_supplicant + iw (for wireless adb), squashfs-tools, Android sparse (simg2img/img2simg), ddrescue, strace.
 
@@ -60,3 +61,6 @@ These exact invocations are tested against rb-tools (test section 5) before TWRP
 - e2fsprogs 1.47's built-in ext4 default (with `orphan_file`, a *compat* feature) does mount on 4.19, because old
   kernels ignore compat features. The 4.19 profile stays anyway: older e2fsck on the phone or in other recoveries
   may refuse `orphan_file`, and RobustBoot images must work with every tool that might touch them.
+- iptables (added 2026-12-14): rbd's adb block list needs a real firewall. adb clients redial a dropped network
+  device about twice a second, so cutting connections from a poll loop let 2 of 5 retries in; a REJECT rule let
+  0 of 10 in. Legacy x_tables, because 4.19 kernels have it built in and nftables would add libmnl + libnftnl.

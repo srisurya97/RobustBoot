@@ -12,3 +12,4 @@ exfatprogs    1.4.5        https://github.com/exfatprogs/exfatprogs/releases/dow
 gptfdisk      1.0.10       https://downloads.sourceforge.net/project/gptfdisk/gptfdisk/1.0.10/gptfdisk-1.0.10.tar.gz                      2abed61bc6d2b9ec498973c0440b8b804b7a72d7144069b5a9209b2ad693a282
 libarchive    3.8.11       https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz                    a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2
 busybox       1.38.0       https://busybox.net/downloads/busybox-1.38.0.tar.bz2                                                           34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2
+iptables      1.8.13       https://www.netfilter.org/pub/iptables/iptables-1.8.13.tar.xz                                                 1afcd33da9e8f913ace6a2126788162e207e26f5d5e29c6573c0e581ffc58b99

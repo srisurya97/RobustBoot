@@ -1,5 +1,7 @@
-/* ui.c: RobustBoot screens (LVGL). Everything shown comes from the model (model.h); nothing here knows a device. */
+/* ui.c: RobustBoot screens (LVGL). Everything shown comes from the model (model.h) or, for adb, from the
+ * live adb state (adb.h); nothing here knows a device. */
 #include "ui.h"
+#include "adb.h"
 #include "model.h"
 #include <stdio.h>
 #include <string.h>
@@ -20,17 +22,21 @@
 #define PAD 24
 
 static rb_model *M;
-static bool interactive;
+static bool live;              /* on the phone: real adb state and real adb actions. Previews: model only */
+static rb_adb_state ADB;
 
 /* ---------- navigation (touch) ---------- */
-enum { SCR_HOME, SCR_BACKUP, SCR_BACKUP_RUNNING, SCR_RESTORE_CONFIRM, SCR_WIRELESS, SCR_REBOOT };
+/* The order here is the order of SCREENS[] at the bottom */
+enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_BACKUP_RUNNING, SCR_RESTORE_CONFIRM, SCR_ADB, SCR_REBOOT };
+static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
  * tap's own event leaves LVGL's input handling pointing at a deleted object (taps then stop working), so the
  * switch is scheduled to run right after the event has finished. */
 static void go_now(void *p) {
     lv_obj_t *old = lv_screen_active();
-    lv_screen_load(rb_ui_build((int)(intptr_t)p));
+    current = (int)(intptr_t)p;
+    lv_screen_load(rb_ui_build(current));
     if (old) lv_obj_delete(old);
 }
 
@@ -43,6 +49,9 @@ static void on_tap(lv_obj_t *o, int target) {
     lv_obj_set_clickable(o, true);
     lv_obj_add_event_cb(o, go_cb, LV_EVENT_CLICKED, (void *)(intptr_t)target);
 }
+
+/* Run fn(arg) after the current event, on the phone only: previews never act */
+static void on_action(lv_obj_t *o, lv_event_code_t ev, lv_async_cb_t fn, int arg);
 
 /* ---------- building blocks ---------- */
 
@@ -70,6 +79,16 @@ static lv_obj_t *row(lv_obj_t *parent, int gap) {
     lv_obj_remove_style_all(o);
     lv_obj_set_clickable(o, false);
     lv_obj_set_scrollable(o, false);
+    lv_obj_set_size(o, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(o, gap, 0);
+    return o;
+}
+
+/* A full-width coloured strip that lays its children out in a row */
+static lv_obj_t *row_box(lv_obj_t *parent, uint32_t bg, int radius, int gap) {
+    lv_obj_t *o = box(parent, bg, radius);
     lv_obj_set_size(o, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(o, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(o, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -137,7 +156,7 @@ static lv_obj_t *screen_base(void) {
     return s;
 }
 
-/* Status bar: title on the left; Wi-Fi, battery, clock on the right */
+/* Status bar: title on the left; adb, battery, clock on the right */
 static void status_bar(lv_obj_t *s, const char *title, bool back) {
     lv_obj_t *r = row(s, 14);
     lv_obj_set_height(r, 64);
@@ -148,8 +167,8 @@ static void status_bar(lv_obj_t *s, const char *title, bool back) {
     }
     text(r, title, &lv_font_montserrat_36, C_TEXT);
     spacer(r);
-    if (!strcmp(rb_get("adb_wifi", "off"), "on")) text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, C_GREEN);
-    if (!strcmp(rb_get("usb", ""), "adb")) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);
+    if (ADB.tcp_port) text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ADB.npeers ? C_GREEN : C_MUTED);
+    if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);
     int bat = rb_get_int("battery", 0);
     char b[48];
     snprintf(b, sizeof b, "%s %d%%", bat > 75 ? LV_SYMBOL_BATTERY_FULL : bat > 50 ? LV_SYMBOL_BATTERY_3
@@ -169,18 +188,47 @@ static const char *cls_badge(rb_part_class c, uint32_t *color) {
 
 /* ---------- Home ---------- */
 
-static void tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, uint32_t sym_color, int target) {
+static lv_obj_t *tile_base(lv_obj_t *grid, int w, int h, int target) {
     lv_obj_t *t = column(box(grid, C_CARD, 22), 6);
-    lv_obj_set_size(t, (W - 2 * PAD - 16) / 2, 176);
+    lv_obj_set_size(t, w, h);
     lv_obj_set_style_pad_all(t, 20, 0);
     lv_obj_set_clickable(t, true);
+    on_tap(t, target);
+    return t;
+}
+
+static void tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, uint32_t sym_color, int target) {
+    lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 190, target);
     text(t, sym, &lv_font_montserrat_36, sym_color);
     spacer(t);
-    text(t, title, &lv_font_montserrat_28, C_TEXT);
+    wrap_text(t, title, &lv_font_montserrat_28, C_TEXT);
     lv_obj_t *l = text(t, sub, &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(l, LV_PCT(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-    on_tap(t, target);
+}
+
+/* The main job gets the full width */
+static void wide_tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, int target) {
+    lv_obj_t *t = tile_base(grid, LV_PCT(100), LV_SIZE_CONTENT, target);
+    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(t, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(t, 20, 0);
+    lv_obj_set_style_pad_ver(t, 26, 0);
+    text(t, sym, &lv_font_montserrat_48, C_ACCENT);
+    lv_obj_t *c = column(box(t, C_CARD, 0), 4);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    text(c, title, &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    text(t, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+}
+
+static void adb_summary(char *out, int len) {
+    char wifi[48];
+    if (!ADB.tcp_port) snprintf(wifi, sizeof wifi, "Wi-Fi off");
+    else if (ADB.npeers) snprintf(wifi, sizeof wifi, "%d connected", ADB.npeers);
+    else snprintf(wifi, sizeof wifi, "Wi-Fi on :%d", ADB.tcp_port);
+    snprintf(out, len, "USB %s  " LV_SYMBOL_BULLET "  %s", ADB.usb_adb ? "on" : "OFF", wifi);
 }
 
 static lv_obj_t *build_home(void) {
@@ -207,16 +255,15 @@ static lv_obj_t *build_home(void) {
 
     int protected_n = 0;
     for (int i = 0; i < M->nparts; i++) protected_n += M->parts[i].cls == RB_PART_PROTECTED;
-    char sub[96], adb[96], parts[96];
-    snprintf(sub, sizeof sub, "%d partitions, raw + sha256", M->nparts);
-    snprintf(adb, sizeof adb, "%s:%s", rb_get("wifi_ip", "off"), rb_get("adb_port", ""));
+    char br[128], adb[96], parts[96];
+    snprintf(br, sizeof br, "%d partitions, raw + sha256. Restores are checked before and after writing.", M->nparts);
+    adb_summary(adb, sizeof adb);
     snprintf(parts, sizeof parts, "%d locked by the guard", protected_n);
 
-    tile(grid, LV_SYMBOL_SAVE, "Backup", sub, C_ACCENT, SCR_BACKUP);
-    tile(grid, LV_SYMBOL_UPLOAD, "Restore", "Verified before writing", C_ACCENT, SCR_RESTORE_CONFIRM);
+    wide_tile(grid, LV_SYMBOL_SAVE, "Backup & Restore", br, SCR_BACKUP);
+    tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
     tile(grid, LV_SYMBOL_LIST, "Boot images", rb_get("boot_store", "none stored"), C_ACCENT, -1);
-    tile(grid, LV_SYMBOL_WIFI, "Wireless ADB", adb, C_GREEN, SCR_WIRELESS);
-    tile(grid, LV_SYMBOL_DRIVE, "Partitions", parts, C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, -1);
     tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT, -1);
     tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT, -1);
     tile(grid, LV_SYMBOL_POWER, "Reboot", "System, bootloader ...", C_AMBER, SCR_REBOOT);
@@ -228,61 +275,104 @@ static lv_obj_t *build_home(void) {
     return s;
 }
 
-/* ---------- Backup: choose ---------- */
+/* ---------- Backup & Restore ---------- */
 
-static void part_row(lv_obj_t *list, const rb_part *p, bool checkbox, const char *right_override, uint32_t right_color) {
+/* Two-way switch at the top of the screen: the inactive half takes you to the other mode */
+static void segmented(lv_obj_t *parent, bool restore) {
+    lv_obj_t *seg = row_box(parent, C_CARD, 18, 6);
+    lv_obj_set_style_pad_all(seg, 6, 0);
+    const char *names[2] = {LV_SYMBOL_SAVE "  Backup", LV_SYMBOL_UPLOAD "  Restore"};
+    for (int k = 0; k < 2; k++) {
+        bool on = (k == 1) == restore;
+        lv_obj_t *b = button(seg, names[k], on ? C_ACCENT : C_CARD, on ? 0xffffff : C_MUTED, 68);
+        lv_obj_set_flex_grow(b, 1);
+        lv_obj_set_width(b, 1);
+        if (!on) on_tap(b, k ? SCR_RESTORE : SCR_BACKUP);
+    }
+}
+
+static void part_row(lv_obj_t *list, const rb_part *p, bool checkbox, bool restore, const char *right_override,
+                     uint32_t right_color) {
     lv_obj_t *r = row(list, 12);
     lv_obj_set_style_pad_ver(r, 8, 0);
     if (checkbox) {
         lv_obj_t *cb = lv_checkbox_create(r);
         lv_checkbox_set_text(cb, "");
-        if (p->cls != RB_PART_SKIP) lv_obj_set_checked(cb, true);
+        /* backup: everything but skipped. restore: the guard never writes protected partitions, and identity
+         * ones are opt-in (each needs its own confirmation) */
+        bool on = restore ? p->cls == RB_PART_NORMAL : p->cls != RB_PART_SKIP;
+        if (on) lv_obj_set_checked(cb, true);
+        if (restore && p->cls == RB_PART_PROTECTED) lv_obj_add_state(cb, LV_STATE_DISABLED);
     }
-    text(r, p->name, &lv_font_montserrat_24, p->cls == RB_PART_SKIP ? C_MUTED : C_TEXT);
+    bool dim = p->cls == RB_PART_SKIP || (restore && p->cls == RB_PART_PROTECTED);
+    text(r, p->name, &lv_font_montserrat_24, dim ? C_MUTED : C_TEXT);
     uint32_t bc;
     const char *badge = cls_badge(p->cls, &bc);
     if (badge) chip(r, badge, bc);
     spacer(r);
     char sz[32];
     rb_human_size(p->bytes, sz, sizeof sz);
+    if (restore && p->cls == RB_PART_PROTECTED) { right_override = LV_SYMBOL_CLOSE " never written"; right_color = C_MUTED; }
     text(r, right_override ? right_override : sz, &lv_font_montserrat_20, right_override ? right_color : C_MUTED);
 }
 
 static lv_obj_t *build_part_screen(bool restore) {
     lv_obj_t *s = screen_base();
-    status_bar(s, restore ? "Restore" : "Backup", true);
+    status_bar(s, "Backup & Restore", true);
+    segmented(s, restore);
 
     lv_obj_t *dest = card(s);
-    text(dest, restore ? "Restore from" : "Save to", &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *opts = row(dest, 12);
-    lv_obj_t *a = button(opts, LV_SYMBOL_SD_CARD "  SD card", C_ACCENT, 0xffffff, 72);
-    lv_obj_set_flex_grow(a, 1);
-    lv_obj_t *b = button(opts, LV_SYMBOL_USB "  Computer", C_CARD2, C_TEXT, 72);
-    lv_obj_set_flex_grow(b, 1);
-    wrap_text(dest, rb_get("sd_info", ""), &lv_font_montserrat_20, C_MUTED);
+    if (!restore) {
+        text(dest, "Save to", &lv_font_montserrat_20, C_MUTED);
+        lv_obj_t *opts = row(dest, 12);
+        lv_obj_t *a = button(opts, LV_SYMBOL_SD_CARD "  SD card", C_ACCENT, 0xffffff, 72);
+        lv_obj_set_flex_grow(a, 1);
+        lv_obj_t *b = button(opts, LV_SYMBOL_USB "  Computer", C_CARD2, C_TEXT, 72);
+        lv_obj_set_flex_grow(b, 1);
+        wrap_text(dest, rb_get("sd_info", ""), &lv_font_montserrat_20, C_MUTED);
+    } else {
+        text(dest, "Restore from", &lv_font_montserrat_20, C_MUTED);
+        lv_obj_t *pick = row_box(dest, C_CARD2, 16, 14);
+        lv_obj_set_style_pad_all(pick, 18, 0);
+        text(pick, LV_SYMBOL_SD_CARD, &lv_font_montserrat_28, C_ACCENT);
+        lv_obj_t *pc = column(box(pick, C_CARD2, 0), 2);
+        lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(pc, 1);
+        text(pc, rb_get("last_backup", "No backup found"), &lv_font_montserrat_24, C_TEXT);
+        text(pc, "SD card  " LV_SYMBOL_BULLET "  made on this phone", &lv_font_montserrat_20, C_MUTED);
+        text(pick, "Change", &lv_font_montserrat_20, C_ACCENT);
+    }
 
     uint64_t total = 0;
-    int n = 0, skipped = 0;
+    int n = 0, skipped = 0, held = 0;
     for (int i = 0; i < M->nparts; i++) {
-        if (M->parts[i].cls == RB_PART_SKIP) { skipped++; continue; }
+        rb_part_class c = M->parts[i].cls;
+        if (c == RB_PART_SKIP) { skipped++; continue; }
+        if (restore && c != RB_PART_NORMAL) { held++; continue; }
         total += M->parts[i].bytes;
         n++;
     }
     char tot[32], sum[160];
     rb_human_size(total, tot, sizeof tot);
-    snprintf(sum, sizeof sum, "%d partitions  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %d skipped", n, tot, skipped);
+    if (restore)
+        snprintf(sum, sizeof sum, "%d selected  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %d held back", n, tot, held);
+    else
+        snprintf(sum, sizeof sum, "%d partitions  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %d skipped", n, tot, skipped);
 
     lv_obj_t *lc = card(s);
     lv_obj_set_flex_grow(lc, 1);
     lv_obj_set_height(lc, 1);
     text(lc, sum, &lv_font_montserrat_24, C_TEXT);
-    wrap_text(lc, "Identity partitions go first. Every image is hashed on the phone before and after the copy.",
+    wrap_text(lc, restore ? "Each image is checked against the backup's sha256 before writing, and the partition is "
+                            "read back after. Identity partitions are opt-in; protected ones are never written."
+                          : "Identity partitions go first. Every image is hashed on the phone before and after the copy.",
               &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *list = column(box(lc, C_CARD, 0), 0);
     lv_obj_set_width(list, LV_PCT(100));
     lv_obj_set_flex_grow(list, 1);
     lv_obj_set_scrollable(list, true);
-    for (int i = 0; i < M->nparts; i++) part_row(list, &M->parts[i], true, NULL, 0);
+    for (int i = 0; i < M->nparts; i++)
+        if (!(restore && M->parts[i].cls == RB_PART_SKIP)) part_row(list, &M->parts[i], true, restore, NULL, 0);
 
     lv_obj_t *go = button(s, restore ? LV_SYMBOL_UPLOAD "  Restore selected" : LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96);
     on_tap(go, restore ? SCR_RESTORE_CONFIRM : SCR_BACKUP_RUNNING);   /* demo: shows the next screen, does nothing */
@@ -290,6 +380,7 @@ static lv_obj_t *build_part_screen(bool restore) {
 }
 
 static lv_obj_t *build_backup(void) { return build_part_screen(false); }
+static lv_obj_t *build_restore(void) { return build_part_screen(true); }
 
 /* ---------- Backup: running ---------- */
 
@@ -336,7 +427,7 @@ static lv_obj_t *build_backup_running(void) {
     k = 0;
     for (int i = 0; i < M->nparts && k < done; i++) {
         if (M->parts[i].cls == RB_PART_SKIP) continue;
-        part_row(list, &M->parts[i], false, LV_SYMBOL_OK " verified", C_GREEN);
+        part_row(list, &M->parts[i], false, false, LV_SYMBOL_OK " verified", C_GREEN);
         k++;
     }
 
@@ -397,57 +488,159 @@ static lv_obj_t *build_restore_confirm(void) {
     lv_obj_set_style_pad_all(sl, -6, LV_PART_KNOB);   /* knob inside the track, not larger than it */
     lv_obj_t *sll = text(sl, "Slide to restore  " LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
     lv_obj_center(sll);
-    on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), SCR_HOME);
+    on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), SCR_RESTORE);
     return s;
 }
 
-/* ---------- Wireless ADB ---------- */
+/* ---------- ADB ---------- */
+/* USB adb is always on: it is how a computer reaches a phone that does not boot, so it is the default and
+ * this screen offers no switch for it. Wireless adb is off until switched on here. */
 
-static lv_obj_t *build_wireless(void) {
+static void act_wireless(void *p) { rb_adb_set_wireless((int)(intptr_t)p); }
+
+static void adb_tick(lv_timer_t *t);
+
+/* Disconnect = block the address and cut it (see adb.h for why a plain disconnect does not last) */
+static void act_disconnect(void *p) {
+    int i = (int)(intptr_t)p;
+    for (int k = 0; k < ADB.npeers; k++)
+        if (i < 0 || i == k) rb_adb_block(ADB.peers[k].addr);
+    adb_tick(NULL);   /* cuts them now and redraws */
+}
+
+static void act_allow(void *p) {
+    int i = (int)(intptr_t)p;
+    if (i >= 0 && i < ADB.nblocked) rb_adb_allow(ADB.blocked[i]);
+    adb_tick(NULL);
+}
+
+typedef struct { lv_async_cb_t fn; int arg; } action;
+static action actions[2 + RB_ADB_MAX_PEERS + RB_ADB_MAX_BLOCKED];
+static int nactions;
+
+static void action_cb(lv_event_t *e) {
+    action *a = lv_event_get_user_data(e);
+    if (a->fn == act_wireless) {   /* the switch: on or off is the switch's new state */
+        lv_obj_t *sw = lv_event_get_target(e);
+        a->arg = lv_obj_has_state(sw, LV_STATE_CHECKED) ? rb_get_int("adb_port", 5555) : 0;
+    }
+    lv_async_call(a->fn, (void *)(intptr_t)a->arg);
+}
+
+static void on_action(lv_obj_t *o, lv_event_code_t ev, lv_async_cb_t fn, int arg) {
+    if (!live || nactions >= (int)(sizeof actions / sizeof actions[0])) return;
+    actions[nactions] = (action){fn, arg};
+    lv_obj_add_event_cb(o, action_cb, ev, &actions[nactions++]);
+}
+
+static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg) {
+    lv_obj_t *b = box(parent, C_CARD2, 14);
+    lv_obj_set_size(b, LV_SIZE_CONTENT, 60);
+    lv_obj_set_style_pad_hor(b, 20, 0);
+    lv_obj_set_clickable(b, true);
+    lv_obj_set_ext_click_area(b, 8);
+    lv_obj_center(text(b, s, &lv_font_montserrat_20, fg));
+    return b;
+}
+
+static lv_obj_t *build_adb(void) {
+    nactions = 0;
     lv_obj_t *s = screen_base();
-    status_bar(s, "Wireless ADB", true);
+    status_bar(s, "ADB", true);
+    char t[160];
 
-    lv_obj_t *c = card(s);
-    lv_obj_t *r = row(c, 12);
-    text(r, "Wireless ADB", &lv_font_montserrat_28, C_TEXT);
-    spacer(r);
-    lv_obj_t *sw = lv_switch_create(r);
+    /* USB */
+    lv_obj_t *u = card(s);
+    lv_obj_t *ur = row(u, 12);
+    text(ur, LV_SYMBOL_USB, &lv_font_montserrat_28, ADB.usb_adb ? C_GREEN : C_RED);
+    text(ur, "USB", &lv_font_montserrat_28, C_TEXT);
+    spacer(ur);
+    chip(ur, ADB.usb_adb ? LV_SYMBOL_OK " Always on" : LV_SYMBOL_WARNING " Off", ADB.usb_adb ? C_GREEN : C_RED);
+    text(u, ADB.usb_cable ? "A computer is connected by cable" : "No computer on the cable", &lv_font_montserrat_24,
+         ADB.usb_cable ? C_TEXT : C_MUTED);
+    wrap_text(u, "On from the first second of every boot, so a phone that does not start can still be reached.",
+              &lv_font_montserrat_20, C_MUTED);
+
+    /* Wireless */
+    lv_obj_t *w = card(s);
+    lv_obj_t *wr = row(w, 12);
+    text(wr, LV_SYMBOL_WIFI, &lv_font_montserrat_28, ADB.tcp_port ? C_GREEN : C_MUTED);
+    text(wr, "Wireless", &lv_font_montserrat_28, C_TEXT);
+    spacer(wr);
+    lv_obj_t *sw = lv_switch_create(wr);
     lv_obj_set_size(sw, 96, 52);
-    lv_obj_set_checked(sw, true);
+    lv_obj_set_ext_click_area(sw, 12);
+    if (ADB.tcp_port) lv_obj_set_checked(sw, true);
     lv_obj_set_style_bg_color(sw, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
-    text(c, rb_get("wifi_ssid", ""), &lv_font_montserrat_20, C_MUTED);
-    char addr[96], cmd[128];
-    snprintf(addr, sizeof addr, "%s:%s", rb_get("wifi_ip", "-"), rb_get("adb_port", "5555"));
-    text(c, addr, &lv_font_montserrat_48, C_TEXT);
-    snprintf(cmd, sizeof cmd, "adb connect %s", addr);
-    lv_obj_t *code = box(c, C_BG, 12);
-    lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(code, 16, 0);
-    text(code, cmd, &lv_font_montserrat_24, C_ACCENT);
+    on_action(sw, LV_EVENT_VALUE_CHANGED, act_wireless, 0);
 
+    if (!ADB.tcp_port) {
+        wrap_text(w, "Off. Switch on to let computers on the same Wi-Fi connect. Turning it on or off restarts adb, "
+                     "and USB reconnects by itself.", &lv_font_montserrat_20, C_MUTED);
+    } else {
+        if (ADB.wifi_ip[0]) snprintf(t, sizeof t, "%s:%d", ADB.wifi_ip, ADB.tcp_port);
+        else snprintf(t, sizeof t, "port %d", ADB.tcp_port);
+        text(w, t, &lv_font_montserrat_36, C_TEXT);
+        lv_obj_t *code = box(w, C_BG, 12);
+        lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_all(code, 16, 0);
+        if (ADB.wifi_ip[0]) snprintf(t, sizeof t, "adb connect %s:%d", ADB.wifi_ip, ADB.tcp_port);
+        else snprintf(t, sizeof t, "adb forward tcp:%d tcp:%d\nadb connect 127.0.0.1:%d", ADB.tcp_port, ADB.tcp_port, ADB.tcp_port);
+        wrap_text(code, t, &lv_font_montserrat_24, C_ACCENT);
+        if (!ADB.wifi_ip[0])
+            wrap_text(w, "Wi-Fi is not connected. adb is listening; a computer on the cable can reach it with the "
+                         "commands above.", &lv_font_montserrat_20, C_MUTED);
+        if (!ADB.secure) {
+            lv_obj_t *wa = row(w, 12);
+            text(wa, LV_SYMBOL_WARNING, &lv_font_montserrat_24, C_AMBER);
+            wrap_text(wa, "No key check (ro.adb.secure=0): anyone who can reach this port gets a root shell. "
+                          "Switch off when done.", &lv_font_montserrat_20, C_AMBER);
+            lv_obj_set_flex_grow(lv_obj_get_child(wa, 1), 1);
+        }
+    }
+
+    /* Who is connected over the network, live */
     lv_obj_t *k = card(s);
     lv_obj_t *kr = row(k, 12);
-    text(kr, "Authorized computers", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "Connected computers  (%d)", ADB.npeers);
+    text(kr, t, &lv_font_montserrat_28, C_TEXT);
     spacer(kr);
-    chip(kr, LV_SYMBOL_OK " auth required", C_GREEN);
-    wrap_text(k, "Only computers whose adb key is listed here can connect (ro.adb.secure=1). "
-                 "Add one over USB once, or with a pairing code.", &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *kk = row(k, 12);
-    text(kk, LV_SYMBOL_KEYBOARD, &lv_font_montserrat_24, C_TEXT);
-    lv_obj_t *kc = column(box(kk, C_CARD, 0), 2);
-    lv_obj_set_size(kc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_grow(kc, 1);
-    text(kc, rb_get("adb_key_name", "-"), &lv_font_montserrat_24, C_TEXT);
-    text(kc, rb_get("adb_key_fp", ""), &lv_font_montserrat_20, C_MUTED);
-    text(kk, LV_SYMBOL_TRASH, &lv_font_montserrat_24, C_RED);
-    button(k, LV_SYMBOL_PLUS "  Pair with code", C_CARD2, C_TEXT, 76);
+    if (live) chip(kr, LV_SYMBOL_REFRESH " live", C_GREEN);
+    if (!ADB.npeers)
+        wrap_text(k, ADB.tcp_port ? "Nobody is connected over the network." : "None. USB sessions are not listed here.",
+                  &lv_font_montserrat_20, C_MUTED);
+    for (int i = 0; i < ADB.npeers; i++) {
+        const rb_adb_peer *p = &ADB.peers[i];
+        lv_obj_t *pr = row(k, 14);
+        lv_obj_set_style_pad_ver(pr, 4, 0);
+        bool local = !strcmp(p->addr, "127.0.0.1") || !strcmp(p->addr, "::1");
+        text(pr, local ? LV_SYMBOL_USB : LV_SYMBOL_WIFI, &lv_font_montserrat_24, C_GREEN);
+        lv_obj_t *pc = column(box(pr, C_CARD, 0), 2);
+        lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(pc, 1);
+        snprintf(t, sizeof t, "%s:%d", p->addr, p->port);
+        text(pc, t, &lv_font_montserrat_24, C_TEXT);
+        text(pc, local ? "Through the cable (adb forward)" : "Over the network", &lv_font_montserrat_20, C_MUTED);
+        on_action(small_button(pr, "Disconnect", C_RED), LV_EVENT_CLICKED, act_disconnect, i);
+    }
+    if (ADB.npeers > 1)
+        on_action(button(k, LV_SYMBOL_CLOSE "  Disconnect all", C_CARD2, C_RED, 72), LV_EVENT_CLICKED, act_disconnect, -1);
 
-    lv_obj_t *u = card(s);
-    text(u, "USB network (fallback)", &lv_font_montserrat_28, C_TEXT);
-    char ssh[96];
-    snprintf(ssh, sizeof ssh, "ssh root@%s", rb_get("usb_ip", "-"));
-    text(u, ssh, &lv_font_montserrat_24, C_ACCENT);
-    wrap_text(u, "Works even when Wi-Fi does not: the phone appears as a USB network adapter.", &lv_font_montserrat_20, C_MUTED);
+    if (ADB.nblocked) {
+        lv_obj_t *b = card(s);
+        snprintf(t, sizeof t, "Blocked  (%d)", ADB.nblocked);
+        text(b, t, &lv_font_montserrat_28, C_TEXT);
+        wrap_text(b, "Their connections are refused, so they cannot simply redial. Allow lets one back in; "
+                     "switching Wireless off clears the list.", &lv_font_montserrat_20, C_MUTED);
+        for (int i = 0; i < ADB.nblocked; i++) {
+            lv_obj_t *br = row(b, 14);
+            text(br, LV_SYMBOL_CLOSE, &lv_font_montserrat_24, C_RED);
+            bool lo = !strcmp(ADB.blocked[i], "127.0.0.1") || !strcmp(ADB.blocked[i], "::1");
+            lv_obj_t *l = text(br, lo ? "localhost (adb forward)" : ADB.blocked[i], &lv_font_montserrat_24, C_TEXT);
+            lv_obj_set_flex_grow(l, 1);
+            on_action(small_button(br, "Allow", C_GREEN), LV_EVENT_CLICKED, act_allow, i);
+        }
+    }
     return s;
 }
 
@@ -485,16 +678,38 @@ static lv_obj_t *build_reboot(void) {
 /* ---------- registry ---------- */
 
 typedef struct { const char *name; lv_obj_t *(*build)(void); } screen_def;
-static const screen_def SCREENS[] = {
+static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"home", build_home},
     {"backup", build_backup},
+    {"restore", build_restore},
     {"backup-running", build_backup_running},
     {"restore-confirm", build_restore_confirm},
-    {"wireless-adb", build_wireless},
+    {"adb", build_adb},
     {"reboot", build_reboot},
 };
 
-void rb_ui_init(rb_model *m, bool touch) { M = m; interactive = touch; (void)interactive; }
+/* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
+ * or left, wireless switched, cable plugged). Only screens that show adb state are redrawn. */
+static void adb_tick(lv_timer_t *t) {
+    (void)t;
+    if (!live) return;
+    rb_adb_state now;
+    if (rb_adb_read(&now) || rb_adb_same(&now, &ADB)) return;
+    ADB = now;
+    if (current == SCR_ADB || current == SCR_HOME) lv_async_call(go_now, (void *)(intptr_t)current);
+}
+
+void rb_ui_init(rb_model *m, bool on_phone) {
+    M = m;
+    live = on_phone;
+    if (live) {
+        rb_adb_ensure_usb();
+        rb_adb_read(&ADB);
+        lv_timer_create(adb_tick, 500, NULL);
+    } else {
+        rb_adb_from_model(&ADB);
+    }
+}
 int rb_ui_count(void) { return (int)(sizeof SCREENS / sizeof SCREENS[0]); }
 const char *rb_ui_name(int i) { return SCREENS[i].name; }
 lv_obj_t *rb_ui_build(int i) { return SCREENS[i].build(); }

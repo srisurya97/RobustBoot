@@ -136,6 +136,13 @@ r_libarchive(){ fetch libarchive
   LTMAKE >/dev/null
   put bsdtar bsdcpio bsdcat bsdunzip; licenses libarchive; }
 
+# Legacy (x_tables) iptables only: the 4.19 kernels RobustBoot runs on have it, nftables would need libmnl+libnftnl.
+# One program; call it as "xtables-legacy-multi iptables ..." or "... ip6tables ...". Used by rbd to block adb peers.
+r_iptables(){ fetch iptables
+  ./configure -q --prefix=/usr --disable-shared --enable-static --disable-nftables --disable-libipq --disable-devel CC="$SCC"
+  LTMAKE >/dev/null
+  put iptables/xtables-legacy-multi; licenses iptables; }
+
 r_busybox(){ fetch busybox
   make defconfig >/dev/null
   sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
@@ -174,7 +181,7 @@ write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
 EOF
 }
 
-ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive busybox"
+ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables busybox"
 : > "$DIST/sha256-seen.txt"
 for r in ${ONLY:-$ALL}; do
   log "$r $(ver "$r")"

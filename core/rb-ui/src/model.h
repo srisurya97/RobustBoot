@@ -1,6 +1,6 @@
 /* model.h: what rb-ui shows. rb-ui never decides anything about the phone itself: rbd (or, for previews,
  * tools/ui/preview.sh) supplies a model as text lines:
- *   key=value                      e.g. device_name=..., battery=78, adb_wifi=on
+ *   key=value                      e.g. device_name=..., battery=78; a key may repeat (adb_peer=...)
  *   part=<name> <bytes> <class>    class: protected | identity | normal | skip
  */
 #ifndef RB_MODEL_H
@@ -25,6 +25,7 @@ typedef struct {
 int rb_model_load(rb_model *m, const char *path);   /* 0 on success */
 const char *rb_get(const char *key, const char *fallback);
 int rb_get_int(const char *key, int fallback);
+const char *rb_get_n(const char *key, int n);   /* n-th value of a repeated key, NULL past the end */
 void rb_human_size(uint64_t bytes, char *out, int len);
 
 #endif

@@ -53,6 +53,12 @@ const char *rb_get(const char *key, const char *fallback) {
     return fallback;
 }
 
+const char *rb_get_n(const char *key, int n) {
+    for (int i = 0; i < nkv; i++)
+        if (!strcmp(keys[i], key) && n-- == 0) return vals[i];
+    return NULL;
+}
+
 int rb_get_int(const char *key, int fallback) {
     const char *v = rb_get(key, NULL);
     return v ? atoi(v) : fallback;
