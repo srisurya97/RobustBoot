@@ -23,6 +23,15 @@ case $PROFILE in
 esac
 
 cd "$SRC/kernel"
+# Device patches (devices/<id>/kernel/patches/*.patch), RobustBoot profile only: the rom profile must stay a
+# byte-exact rebuild of the phone's kernel. Applied to the shared source tree and taken out again on exit.
+PATCHES=()
+if [ "$PROFILE" = robustboot ] && [ -d "$DEVICE_DIR/kernel/patches" ]; then
+  for p in "$DEVICE_DIR"/kernel/patches/*.patch; do [ -f "$p" ] && PATCHES+=("$p"); done
+fi
+unpatch(){ local i; for ((i=${#PATCHES[@]}-1; i>=0; i--)); do git apply -R "${PATCHES[$i]}" 2>/dev/null || true; done; }
+trap unpatch EXIT
+for p in "${PATCHES[@]}"; do echo "patch: ${p##*/}"; git apply "$p" || rb_die "patch does not apply: ${p##*/}"; done
 # shellcheck disable=SC2206  # KERNEL_TOOLCHAIN is a list of make variables
 MAKE=(make -j"$JOBS" O="$OUT" ARCH="$ARCH" $KERNEL_TOOLCHAIN KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)
 
@@ -40,9 +49,13 @@ if [ "$PROFILE" = robustboot ]; then
 fi
 scripts/kconfig/merge_config.sh -m -O "$OUT" "$OUT/.config" "${paths[@]}" >/dev/null
 "${MAKE[@]}" olddefconfig
-"${MAKE[@]}" "$KERNEL_TARGET" 2>&1 | tee "$OUT/build.log" | grep -E "error|warning: (unused|.*implicit)|Error|^  (LD|OBJCOPY|GZIP|CAT)  .*(vmlinux|Image)" || true
 IMG=$OUT/arch/$ARCH/boot/$KERNEL_TARGET
-[ -f "$IMG" ] || { echo "BUILD FAILED, see $OUT/build.log"; tail -40 "$OUT/build.log"; exit 1; }
+rm -f "$IMG"   # a failed build must not leave the previous build's image to be picked up
+set +e
+"${MAKE[@]}" "$KERNEL_TARGET" 2>&1 | tee "$OUT/build.log" | grep -E "error|warning: (unused|.*implicit)|Error|^  (LD|OBJCOPY|GZIP|CAT)  .*(vmlinux|Image)"
+rc=${PIPESTATUS[0]}
+set -e
+[ "$rc" = 0 ] && [ -f "$IMG" ] || { echo "BUILD FAILED (make exit $rc), see $OUT/build.log"; tail -40 "$OUT/build.log"; exit 1; }
 
 mkdir -p "$DIST"
 cp "$IMG" "$OUT/.config" "$OUT/build.log" "$DIST/"

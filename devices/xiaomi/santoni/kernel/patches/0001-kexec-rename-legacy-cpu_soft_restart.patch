@@ -1,0 +1,46 @@
+kexec: rename the unused 3.x-era cpu_soft_restart (RobustBoot profile only)
+
+Qualcomm's tree still carries the old arm64 cpu_soft_restart(phys_addr_t, unsigned long) in
+arch/arm64/mm/proc.S, declared in asm/proc-fns.h. Nothing calls it. Upstream's kexec code
+(arch/arm64/kernel/cpu-reset.h) defines its own static inline cpu_soft_restart with four arguments,
+so CONFIG_KEXEC=y fails to compile:
+  cpu-reset.h: static declaration of 'cpu_soft_restart' follows non-static declaration
+  machine_kexec.c: too many arguments to function call, expected 2, have 4
+Renaming the leftover lets the upstream one win.
+
+diff --git a/arch/arm64/include/asm/proc-fns.h b/arch/arm64/include/asm/proc-fns.h
+index 9da52c2c6..097f1cc10 100644
+--- a/arch/arm64/include/asm/proc-fns.h
++++ b/arch/arm64/include/asm/proc-fns.h
+@@ -32,7 +32,7 @@ extern void cpu_cache_off(void);
+ extern void cpu_do_idle(void);
+ extern void cpu_do_switch_mm(unsigned long pgd_phys, struct mm_struct *mm);
+ extern void cpu_reset(unsigned long addr) __attribute__((noreturn));
+-void cpu_soft_restart(phys_addr_t cpu_reset,
++void cpu_soft_restart_legacy(phys_addr_t cpu_reset,
+ 		unsigned long addr) __attribute__((noreturn));
+ extern void cpu_do_suspend(struct cpu_suspend_ctx *ptr);
+ extern u64 cpu_do_resume(phys_addr_t ptr, u64 idmap_ttbr);
+diff --git a/arch/arm64/mm/proc.S b/arch/arm64/mm/proc.S
+index d40c37bf2..f166728cd 100644
+--- a/arch/arm64/mm/proc.S
++++ b/arch/arm64/mm/proc.S
+@@ -86,7 +86,7 @@ ENTRY(cpu_reset)
+ 	ret	x0
+ ENDPROC(cpu_reset)
+ 
+-ENTRY(cpu_soft_restart)
++ENTRY(cpu_soft_restart_legacy)
+ 	/* Save address of cpu_reset() and reset address */
+ 	mov	x19, x0
+ 	mov	x20, x1
+@@ -99,7 +99,7 @@ ENTRY(cpu_soft_restart)
+ 
+ 	mov	x0, x20
+ 	ret	x19
+-ENDPROC(cpu_soft_restart)
++ENDPROC(cpu_soft_restart_legacy)
+ 
+ /*
+  *	cpu_do_idle()
+0

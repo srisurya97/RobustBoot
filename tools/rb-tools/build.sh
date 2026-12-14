@@ -143,6 +143,12 @@ r_iptables(){ fetch iptables
   LTMAKE >/dev/null
   put iptables/xtables-legacy-multi; licenses iptables; }
 
+# kexec: the boot menu starts the chosen system's kernel directly. No zlib/lzma: kernels are unpacked first.
+r_kexectools(){ fetch kexectools
+  ./configure -q --prefix=/usr --without-zlib --without-lzma --without-xen CC="$SCC"
+  make -j"$JOBS" >/dev/null
+  put build/sbin/kexec; licenses kexectools; }
+
 r_busybox(){ fetch busybox
   make defconfig >/dev/null
   sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
@@ -181,7 +187,7 @@ write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
 EOF
 }
 
-ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables busybox"
+ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools busybox"
 : > "$DIST/sha256-seen.txt"
 for r in ${ONLY:-$ALL}; do
   log "$r $(ver "$r")"

@@ -29,6 +29,7 @@ boot image, because they depend on no libraries on the device.
 - partitions and devices: util-linux (blkid, lsblk, sfdisk, fdisk, wipefs, losetup, mount, umount, findmnt, blkdiscard, partx), gptfdisk (sgdisk)
 - archives and compression: zstd, xz, lz4, bzip2, libarchive (bsdtar, bsdcpio, bsdcat, bsdunzip)
 - base: busybox
+- boot: kexec-tools 2.0.32 (`kexec`), built without zlib/lzma: load an uncompressed `Image`
 - network: iptables 1.8.13, legacy x_tables only (`xtables-legacy-multi`, called as `xtables-legacy-multi iptables|ip6tables ...`). Set `XTABLES_LOCKFILE` (default `/run/xtables.lock`; Android has no `/run`)
 
 **Phase 2:** ntfs-3g/ntfsprogs, dropbear, wpa_supplicant + iw (for wireless adb), squashfs-tools, Android sparse (simg2img/img2simg), ddrescue, strace.

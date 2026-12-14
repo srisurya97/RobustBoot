@@ -35,7 +35,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -274,6 +274,11 @@ static void tool_button(lv_obj_t *strip, const char *sym, const char *label, uin
 }
 
 static void modules_summary(char *out, int len);
+static int load_boots(void);
+static int default_boot(void);
+typedef struct { char id[24], name[48], kind[12], kernel[64], where[96], flags[32]; } boot_entry;
+static boot_entry BOOTS[8];
+static int nboots;
 static bool magisk_installed(void);
 
 static void adb_summary(char *out, int len) {
@@ -333,7 +338,12 @@ static lv_obj_t *build_home(void) {
     tile(grid, LV_SYMBOL_TRASH, "Wipe", "Factory reset, cache, data", C_RED, SCR_WIPE);
     tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, SCR_STORAGE);
     if (magisk) tile(grid, LV_SYMBOL_GPS, "Modules", mods, C_ACCENT, SCR_MODULES);   /* Magisk's modules, once it is installed */
-    tile(grid, LV_SYMBOL_LIST, "Boot", rb_get("boot_store", "none stored"), C_ACCENT, SCR_BOOT);
+    char boots[96];
+    load_boots();
+    if (nboots) snprintf(boots, sizeof boots, "%d system%s  " LV_SYMBOL_BULLET "  %s", nboots, nboots == 1 ? "" : "s",
+                         BOOTS[default_boot()].name);
+    else snprintf(boots, sizeof boots, "Boot menu");
+    tile(grid, LV_SYMBOL_LIST, "Boot", boots, C_ACCENT, SCR_BOOT);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
     if (!magisk) lv_obj_set_width(lv_obj_get_child(grid, -1), LV_PCT(100));
     lv_obj_t *strip = row(s, 12);
@@ -1461,49 +1471,220 @@ static lv_obj_t *build_part_sheet(void) {
     return s;
 }
 
-/* ---------- Boot (TWRP: Flash Current TWRP, Install Kernel, Install Recovery Ramdisk) ---------- */
+/* ---------- Boot menu (multi-boot) ----------
+ * RobustBoot lives in the boot partition, so the bootloader always starts it first. At power-up it shows the
+ * boot menu (when more than one system is set up), then starts the chosen system's kernel directly (kexec).
+ * Each system is a boot entry: a stored boot image and its name. The model lists them:
+ *   bootentry=<id>|<name>|<kind: android|linux>|<kernel version>|<where it is stored>|<flags: default>
+ *   bootmenu_show=multi|always|key   bootmenu_wait=<s>   bootmenu_remember=0|1   booted_from=<where RobustBoot came from> */
+
+static int sel_boot = -1, menu_left;
+static lv_obj_t *menu_count_label, *menu_bar;
+static int menu_wait;
+static lv_timer_t *menu_timer;
+
+static int load_boots(void) {
+    nboots = 0;
+    const char *v;
+    for (int k = 0; (v = rb_get_n("bootentry", k)) && nboots < 8; k++) {
+        boot_entry *b = &BOOTS[nboots];
+        memset(b, 0, sizeof *b);
+        if (sscanf(v, "%23[^|]|%47[^|]|%11[^|]|%63[^|]|%95[^|]|%31[^|]", b->id, b->name, b->kind, b->kernel, b->where,
+                   b->flags) >= 5) nboots++;
+    }
+    return nboots;
+}
+
+static int default_boot(void) {
+    for (int i = 0; i < nboots; i++) if (strstr(BOOTS[i].flags, "default")) return i;
+    return nboots ? 0 : -1;
+}
+
+static const char *show_when(void) {
+    const char *w = rb_get("bootmenu_show", "multi");
+    return !strcmp(w, "always") ? "Every power-up" : !strcmp(w, "key") ? "Only with Volume Up held"
+                                                                        : "When there is more than one system";
+}
+
+static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
+    const boot_entry *b = &BOOTS[i];
+    bool def = i == default_boot();
+    lv_obj_t *r = row_box(parent, big ? C_CARD : C_CARD, 18, 16);
+    lv_obj_set_style_pad_all(r, big ? 22 : 12, 0);
+    if (big && i == sel_boot) {
+        lv_obj_set_style_border_width(r, 3, 0);
+        lv_obj_set_style_border_color(r, lv_color_hex(C_ACCENT), 0);
+    }
+    text(r, !strcmp(b->kind, "android") ? LV_SYMBOL_HOME : LV_SYMBOL_PLAY, big ? &lv_font_montserrat_36 : &lv_font_montserrat_28,
+         def ? C_GREEN : C_ACCENT);
+    lv_obj_t *c = column(box(r, C_CARD, 0), 4);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    lv_obj_set_width(c, 1);
+    text(c, b->name, big ? &lv_font_montserrat_28 : &lv_font_montserrat_24, C_TEXT);
+    char t[200];
+    snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  %s", b->where);
+    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+    snprintf(t, sizeof t, "kernel %s", b->kernel);
+    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+    if (def) chip(r, "default", C_GREEN);
+    if (target >= 0) on_pick(r, target, &sel_boot, i);
+}
 
 static lv_obj_t *build_boot(void) {
     lv_obj_t *s = scroll_screen("Boot", SCR_HOME);
+    load_boots();
+    /* What is running right now, and where it came from */
     lv_obj_t *c = card(s);
-    text(c, "Boot partition now", &lv_font_montserrat_20, C_MUTED);
-    text(c, rb_get("os_name", "Android"), &lv_font_montserrat_28, C_TEXT);
+    text(c, "Running now", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *nr = row(c, 12);
+    text(nr, LV_SYMBOL_SETTINGS, &lv_font_montserrat_28, C_ACCENT);
+    text(nr, "RobustBoot", &lv_font_montserrat_28, C_TEXT);
     char t[200];
-    snprintf(t, sizeof t, "kernel %s", rb_get("boot_kernel", "?"));
+    snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  started from the %s  " LV_SYMBOL_BULLET "  kernel %s",
+             rb_get("booted_from", "boot partition"), rb_get("kernel", "?"));
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *br = row(c, 12);
-    lv_obj_t *b1 = button(br, LV_SYMBOL_SAVE "  Store a copy", C_CARD2, C_TEXT, 68);
-    lv_obj_set_flex_grow(b1, 1);
-    lv_obj_t *b2 = button(br, LV_SYMBOL_REFRESH "  Replace kernel", C_CARD2, C_TEXT, 68);
-    lv_obj_set_flex_grow(b2, 1);
 
-    lv_obj_t *st = card(s);
-    text(st, "Stored boot images", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(st, "Switch the phone between systems (LineageOS, a Sailfish test build) by putting one of these in boot.",
+    lv_obj_t *m = card(s);
+    lv_obj_t *mh = row(m, 12);
+    text(mh, "Systems in the boot menu", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(m, "Tap one to start it now. The green one starts by itself at power-up.", &lv_font_montserrat_20, C_MUTED);
+    for (int i = 0; i < nboots; i++) boot_row(m, i, false, SCR_BOOTING);
+    if (!nboots) wrap_text(m, "None yet: add a boot image.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *ar = row(m, 12);
+    lv_obj_t *add = button(ar, LV_SYMBOL_PLUS "  Add a system", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(add, 1);
+    on_tap(add, SCR_FILES);
+    lv_obj_t *show = button(ar, LV_SYMBOL_LIST "  Show the menu", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(show, 1);
+    on_tap(show, SCR_BOOTMENU);
+
+    lv_obj_t *p = card(s);
+    text(p, "At power-up", &lv_font_montserrat_28, C_TEXT);
+    value_row(p, "Show the menu", show_when());
+    snprintf(t, sizeof t, "%d s", rb_get_int("bootmenu_wait", 5));
+    value_row(p, "Then start the default after", t);
+    toggle_row(p, "Remember the last choice", "The system you pick becomes the default", rb_get_int("bootmenu_remember", 1));
+    wrap_text(p, "Hold Volume Up while powering on to get the menu anyway, or Volume Down for RobustBoot itself.",
               &lv_font_montserrat_20, C_MUTED);
-    const char *v;
-    for (int k = 0; (v = rb_get_n("bootimg", k)); k++) {
-        char name[64] = "", sub[96] = "", state[16] = "";
-        sscanf(v, "%63[^|]|%95[^|]|%15[^|]", name, sub, state);
-        bool active = !strcmp(state, "active");
-        lv_obj_t *r = row(st, 14);
-        lv_obj_set_style_pad_ver(r, 6, 0);
-        text(r, LV_SYMBOL_LIST, &lv_font_montserrat_24, active ? C_GREEN : C_ACCENT);
-        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
-        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_flex_grow(col, 1);
-        text(col, name, &lv_font_montserrat_24, C_TEXT);
-        text(col, sub, &lv_font_montserrat_20, C_MUTED);
-        if (active) chip(r, "in boot", C_GREEN);
-        else small_button(r, "Use", C_ACCENT);
-    }
 
     lv_obj_t *rc = card(s);
     text(rc, "Recovery partition", &lv_font_montserrat_28, C_TEXT);
     snprintf(t, sizeof t, "Now: %s", rb_get("recovery_name", "?"));
     text(rc, t, &lv_font_montserrat_20, C_MUTED);
-    button(rc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot as recovery", C_ACCENT, 0xffffff, 76);
-    wrap_text(rc, "The current recovery is stored first, so it can be put back.", &lv_font_montserrat_20, C_MUTED);
+    button(rc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot as recovery", C_CARD2, C_TEXT, 72);
+    return s;
+}
+
+/* The menu at power-up. The countdown starts the default; any touch stops it. */
+static void menu_stop(lv_event_t *e) {
+    (void)e;
+    if (menu_timer) { lv_timer_delete(menu_timer); menu_timer = NULL; }
+    if (menu_count_label) lv_label_set_text(menu_count_label, "Waiting for your choice");
+}
+
+static void menu_gone(lv_event_t *e) {
+    (void)e;
+    if (menu_timer) { lv_timer_delete(menu_timer); menu_timer = NULL; }
+    menu_count_label = NULL;
+    menu_bar = NULL;
+}
+
+static void menu_tick(lv_timer_t *timer) {
+    (void)timer;
+    if (!menu_count_label) return;
+    if (--menu_left <= 0) {
+        lv_timer_delete(menu_timer);
+        menu_timer = NULL;
+        sel_boot = default_boot();
+        lv_async_call(go_now, (void *)(intptr_t)SCR_BOOTING);
+        return;
+    }
+    char t[96];
+    snprintf(t, sizeof t, "Starting %s in %d s  " LV_SYMBOL_BULLET "  touch to wait", BOOTS[default_boot()].name, menu_left);
+    lv_label_set_text(menu_count_label, t);
+    if (menu_bar && menu_wait > 0) lv_bar_set_value(menu_bar, menu_left * 100 / menu_wait, LV_ANIM_ON);
+}
+
+static lv_obj_t *build_bootmenu(void) {
+    lv_obj_t *s = screen_base();
+    load_boots();
+    if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
+    lv_obj_t *h = row(s, 12);
+    lv_obj_set_style_pad_top(h, 10, 0);
+    text(h, "Start which system?", &lv_font_montserrat_36, C_TEXT);
+    spacer(h);
+    text(h, rb_get("time", ""), &lv_font_montserrat_24, C_MUTED);
+
+    for (int i = 0; i < nboots; i++) boot_row(s, i, true, SCR_BOOTING);
+
+    lv_obj_t *cd = card(s);
+    menu_left = rb_get_int("bootmenu_wait", 5);
+    char t[96];
+    int d = default_boot();
+    snprintf(t, sizeof t, "Starting %s in %d s  " LV_SYMBOL_BULLET "  touch to wait", d >= 0 ? BOOTS[d].name : "?", menu_left);
+    menu_count_label = text(cd, t, &lv_font_montserrat_24, C_TEXT);
+    menu_wait = menu_left;
+    menu_bar = bar(cd, 100, C_GREEN, 10);
+    toggle_row(cd, "Remember this choice", NULL, rb_get_int("bootmenu_remember", 1));
+
+    spacer(s);
+    lv_obj_t *br = row(s, 12);
+    lv_obj_t *rb = button(br, LV_SYMBOL_SETTINGS "  RobustBoot", C_CARD, C_TEXT, 84);
+    lv_obj_set_flex_grow(rb, 1);
+    on_tap(rb, SCR_HOME);
+    lv_obj_t *po = button(br, LV_SYMBOL_POWER "  Power off", C_CARD, C_AMBER, 84);
+    lv_obj_set_flex_grow(po, 1);
+    lv_obj_t *hint = text(s, "Volume keys move, Power starts", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(hint, LV_PCT(100));
+    lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
+
+    if (live && d >= 0) {   /* previews stay still; the phone counts down */
+        menu_timer = lv_timer_create(menu_tick, 1000, NULL);
+        lv_obj_add_event_cb(s, menu_stop, LV_EVENT_PRESSED, NULL);
+        lv_obj_add_event_cb(s, menu_gone, LV_EVENT_DELETE, NULL);
+    }
+    return s;
+}
+
+/* Handing over to the chosen system */
+static lv_obj_t *build_booting(void) {
+    lv_obj_t *s = screen_base();
+    load_boots();
+    if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
+    if (sel_boot < 0) return build_boot();
+    const boot_entry *b = &BOOTS[sel_boot];
+    spacer(s);
+    lv_obj_t *col = column(box(s, C_BG, 0), 6);
+    lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_t *sp = lv_spinner_create(col);
+    lv_obj_set_size(sp, 120, 120);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(sp, 10, LV_PART_INDICATOR);
+    lv_obj_set_style_arc_width(sp, 10, LV_PART_MAIN);
+    lv_obj_set_style_arc_color(sp, lv_color_hex(C_CARD2), LV_PART_MAIN);
+    lv_obj_set_style_margin_bottom(sp, 24, 0);
+    char t[200];
+    snprintf(t, sizeof t, "Starting %s", b->name);
+    text(col, t, &lv_font_montserrat_36, C_TEXT);
+    snprintf(t, sizeof t, "from %s", b->where);
+    text(col, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *c = card(s);
+    const char *steps[4] = {"Boot image read, sha256 checked", "Kernel unpacked", "This phone's device tree passed on",
+                            "Handing over (kexec)"};
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *r = row(c, 12);
+        text(r, i < 3 ? LV_SYMBOL_OK : LV_SYMBOL_RIGHT, &lv_font_montserrat_24, i < 3 ? C_GREEN : C_ACCENT);
+        text(r, steps[i], &lv_font_montserrat_24, C_TEXT);
+    }
+    if (strstr(b->flags, "default") == NULL && rb_get_int("bootmenu_remember", 1))
+        text(c, LV_SYMBOL_SAVE "  Saved as the default", &lv_font_montserrat_20, C_GREEN);
+    spacer(s);
+    lv_obj_t *n = text(s, "Demo build: nothing is started", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(n, LV_PCT(100));
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    on_tap(button(s, "Back", C_CARD, C_MUTED, 72), SCR_BOOT);
     return s;
 }
 
@@ -1990,6 +2171,8 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"settings", build_settings},
     {"install-from", build_install_from},
     {"modules", build_modules},
+    {"boot-menu", build_bootmenu},
+    {"booting", build_booting},
 };
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected

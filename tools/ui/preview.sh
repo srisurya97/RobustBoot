@@ -26,12 +26,18 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "adb_usb=connected"; echo "adb_tcp_port=5555"; echo "adb_secure=0"; echo "adb_port=5555"
   echo "wifi_ip=192.168.1.11"; echo "adb_peer=192.168.1.20:50412"; echo "adb_peer=192.168.1.34:41877"   # demo
   echo "adb_blocked=192.168.1.52"                                                       # demo
-  echo "usb_ip=10.15.19.1"; echo "boot_store=3 stored, LineageOS active"; echo "pstore=Last boot's log saved"
+  echo "usb_ip=10.15.19.1"; echo "pstore=Last boot's log saved"
   echo "demo_done=6"; echo "byname=$BYNAME"; echo "timezone=$(date +%Z)"
   echo "boot_kernel=$(sed -n 's/^\[ro.kernel.version\]: \[\(.*\)\]/\1/p' "$BK/meta/getprop.txt" 2>/dev/null | head -1)"
-  echo "bootimg=${OS:-Android}|from the backup of $(basename "$BK" | cut -c1-10)|active"          # demo
-  echo "bootimg=Sailfish test|hybris kernel, 22 MiB|stored"                                     # demo
-  echo "bootimg=RobustBoot|this environment, 31 MiB|stored"                                     # demo
+  # Boot menu. The LineageOS entry's kernel version is read from the backed-up boot.img; where the entries are
+  # stored, and the Sailfish entry, are demo.
+  LKV=$(python3 -c 'import sys,struct,zlib
+b=open(sys.argv[1],"rb").read(); ks=struct.unpack("<I",b[8:12])[0]; ps=struct.unpack("<I",b[36:40])[0]
+k=zlib.decompressobj(31).decompress(b[ps:ps+ks]); i=k.find(b"Linux version ")
+print(k[i+14:k.index(b" ",i+14)].decode())' "$BK/boot.img" 2>/dev/null || echo "?")
+  echo "bootentry=lineage|${OS:-Android}|android|$LKV|SD card: RobustBoot/boot/lineage|default"      # demo location
+  echo "bootentry=sailfish|Sailfish OS (test)|linux|4.19.325 hybris|SD card: RobustBoot/boot/sailfish|"   # demo
+  echo "bootmenu_show=multi"; echo "bootmenu_wait=5"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
   # the partition sheet's example (cache): device from the backup's GPT table, filesystem from its image's superblock
   CDEV=$(awk '$2=="cache"{print $1}' "$BK/meta/gpt-table.txt")
   CFS=$(python3 -c 'import sys

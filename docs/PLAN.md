@@ -81,7 +81,9 @@ Rules:
 
 ### M2 RobustBoot v0.1: start-up and identity
 - [ ] Rename: `ro.robustboot.version`, splash and title screen. Keep the TWRP credits and license.
-- [ ] Boot test from RAM (`fastboot boot`). Check: display, touch, USB adb, decryption of /data, mounting super.
+- [~] Boot test from RAM (`fastboot boot`). Check: display, touch, USB adb, decryption of /data, mounting super.
+  - 2026-12-14: the RobustBoot kernel (with TWRP's ramdisk, `tools/host/bootimg.py swap-kernel`) boots: display,
+    touch, USB adb ✅. /data decryption and super: not yet checked.
 - [ ] Charger mode: if started with `androidboot.mode=charger` (from the `boot` partition), show charging and nothing else.
 
 ### M3 Safety features
@@ -154,7 +156,13 @@ Rules:
 - [ ] Update the backup. Write the README and the release notes.
 
 ### Later / experimental
-- kexec boot menu (needs `KEXEC=y`; often unreliable on Qualcomm 4.19 because the display and other chips aren't reset properly)
+- [x] 2026-12-14 **kexec works on santoni** (docs/BOOT-MENU.md): RobustBoot kernel → LineageOS kernel, Android
+  fully up (boot_completed, modem, Wi-Fi, display). Needed a kernel patch (devices/xiaomi/santoni/kernel/patches)
+  and `kexec` in rb-tools (2.0.32).
+- [x] 2026-12-14 Boot menu screens: power-up menu (countdown, touch to wait, remember choice), starting screen,
+  Boot screen (running now + where from, systems, power-up settings). Home's Boot tile shows systems + default.
+- [ ] rbd: boot entries on SD/cache (entry.prop, sha256), menu.prop, kexec start, "trying" marker for crash
+  fallback, charger mode, Volume Up/Down at power-up; "Add a system" from a boot.img.
 - twrp-14.1 base (no MSM8937 tree exists yet)
 - Then: the Sailfish port (hybris-22.2), using RobustBoot as the safety net
 
