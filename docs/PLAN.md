@@ -102,7 +102,16 @@ Rules:
   (identity) and do-not-touch (protected) partitions only through Advanced: backup ticks them, restore leaves
   identity unticked and keeps protected locked by the write guard. Destinations: SD card, internal storage,
   computer. "Boot images" became "Boot". ADB: the USB cable is listed with the other connected computers.
-- [ ] Internal storage as a destination needs /data unlocked (rb-decrypt) on an encrypted LineageOS /data.
+- [x] 2026-12-14 **File manager** under "Partitions & filesystem" (core/rb-ui/src/storage.c): Storage tab with
+  internal / SD / USB from the profile's STORAGE_* mount points, live mount state and free space (statvfs);
+  Browse (folders first, sizes, Up); a file's sheet: .zip -> Install, .img -> Flash to a partition (ordinary
+  partitions only, too-small ones greyed, target guessed from the name), Copy/Move/Delete; Format with a
+  filesystem choice (exFAT/FAT32/ext4/f2fs for SD, f2fs/ext4 for internal) and a slide. Partitions tab lists
+  all partitions with their class. Browsing is real on the phone (SD card); install/flash/format/copy/move/
+  delete are screens only until rbd does them.
+- [ ] rbd: zip install (update-binary, signature shown first), flash with size check + read-back, format with
+  the 4.19 profiles (docs/RB-TOOLS.md), copy/move/delete. Flashing `system`/`cust` must go through super
+  (lp metadata), not raw. needs /data unlocked (rb-decrypt) on an encrypted LineageOS /data.
 - [ ] Snapshot model from rbd: scan SD card, /data/media and the computer for RBF manifests (preview uses demo rows).
 - [ ] A computer with IPv4 and IPv6 on the same Wi-Fi can come back on the other address: block by MAC
   (`-m mac --mac-source`, needs CONFIG_NETFILTER_XT_MATCH_MAC) once Wi-Fi works and it can be tested.

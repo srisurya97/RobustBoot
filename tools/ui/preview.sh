@@ -44,5 +44,21 @@ SID=$(basename "$BK" | cut -c1-10)
   echo "snapshot=$SID|SD card|$NB|$NN|verified|$NA"                                       # demo
   echo "snapshot=2026-12-10|Internal storage|$NB|$NN|verified|0"                          # demo
 } >> "$MODEL"
+# Storage. The preview browses a demo folder tree (names only, empty sparse files); the phone model uses the
+# device profile's mount points, and rb-ui reads those live.
+D=$OUTDIR/demo; rm -rf "$D"; mkdir -p "$D"/sd/{DCIM,Download,Pictures,RobustBoot-backup/$SID,TWRP}
+mk(){ : > "$1"; truncate -s "$2" "$1"; }
+mk "$D/sd/Download/lineage-22.2-20261201-nightly-${DEVICE_CODENAME}-signed.zip" 1180M
+mk "$D/sd/Download/MindTheGapps-15.0.0-arm64.zip" 160M
+mk "$D/sd/Download/boot-hybris.img" 22M
+mk "$D/sd/Download/twrp-3.7.1-${DEVICE_CODENAME}.img" 31M
+mk "$D/sd/Download/notes.txt" 2K
+grep -v '^storage=' "$MODEL" > "$OUTDIR/model-phone.txt"
+{ echo "storage=Internal storage|/out/demo/internal|internal"      # demo: not there = locked, as on the phone
+  echo "storage=SD card|/out/demo/sd|sd|vfat"                      # demo
+  echo "storage=USB drive|/out/demo/usb|usb"; } >> "$MODEL"
+{ [ -n "${STORAGE_INTERNAL:-}" ] && echo "storage=Internal storage|$STORAGE_INTERNAL|internal"
+  [ -n "${STORAGE_SD:-}" ] && echo "storage=SD card|$STORAGE_SD|sd"
+  [ -n "${STORAGE_USB:-}" ] && echo "storage=USB drive|$STORAGE_USB|usb"; true; } >> "$OUTDIR/model-phone.txt"
 docker run --rm -v rb-tools-work:/work -v "$RB_ROOT:/rb:ro" -v "$OUTDIR:/out" -e MODEL=/out/model.txt -e SNAPSHOT=/out \
   -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" robustboot-rbtools:1 bash /rb/core/rb-ui/build.sh
