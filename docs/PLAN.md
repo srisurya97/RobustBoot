@@ -169,6 +169,10 @@ Rules:
 - [x] 2026-12-14 Boot items, generic: New boot item (typed name, partition picker with a live disk map of the
   eMMC / SD / USB, format / resize / free space / as is, per-item loss warnings); Install lists boot items.
   Install to boot describes the features. Replaces the fixed "eMMC or SD" choice.
+- [x] 2026-12-14 Critical/do-not-touch partitions hidden everywhere outside Backup & Restore > Advanced (rb_hidden);
+  multi-boot gate with the install request and reassurance; Partitions and systems; install checkpoints (size read
+  from the zip on the phone, partition, resize, snapshot, acknowledgement); lock screen (PIN, timeout) in Settings.
+- [ ] rbd: lock PIN hash storage; 30 s wait after 5 wrong PINs.
 - [ ] rbd: boot items (entry.prop + bootuses from the system's fstab), prepare the partition (sgdisk, mkfs) after a
   partition-table snapshot; rename and delete items.
 - [ ] rbd: install/uninstall RobustBoot in boot (save + verify, write + read back, roll back); kexec cmdline =

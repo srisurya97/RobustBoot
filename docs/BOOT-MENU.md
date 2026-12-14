@@ -151,3 +151,41 @@ system goes back (the default is preselected).
 Other systems' entries and partitions are kept (option "Keep the saved boot images"); they cannot be started until
 RobustBoot is installed again.
 
+## Rules that apply everywhere
+
+- **Critical and do-not-touch partitions are never shown or offered** outside Backup & Restore > Advanced: the guard's
+  `protected` (bootloader, firmware) and `identity` (IMEI, calibration, keys) classes. One function (`rb_hidden`)
+  filters every list: Partitions, the partition sheet, Flash image, the boot item picker, Partitions and systems. On
+  the disk map they are grey and cannot be tapped. On santoni that is 36 of 49 partitions.
+- **Multi-boot asks for RobustBoot in boot first.** While boot still holds a system's own image, the Boot screen,
+  New boot item and the install checkpoints show "Multi-boot needs RobustBoot in boot", why, and that installing it
+  breaks nothing (the system's boot image is kept byte for byte and starts as before; a failed step puts boot back;
+  uninstall at any time). The system in boot is still listed as the first boot item ("starts directly").
+- **Partitions and systems** (Boot screen): every disk to scale, what each boot item uses with sizes, boot and
+  recovery, what no boot item uses, free space, and how many partitions are not shown.
+
+## Checkpoints before installing into a new boot item
+
+Install shows "Check before installing" instead of the slider when the target is a new boot item:
+1. **Size**: what the zip needs, read from the zip on the phone (read-only). Android zips: the
+   `dynamic_partitions_op_list` (`resize <partition> <bytes>`) plus at least 2 GiB for its data; other zips: their
+   unpacked size. Too small: the install is blocked, only "Change the size or partition" is offered. The partition
+   picker shows the same check next to the size.
+2. **Partition**: disk, name, size, filesystem, which boot item uses it; never a critical one.
+3. **Resize / format**: before and after sizes, that it is formatted, what the other system loses.
+4. **Snapshot first**: the partition table and boot items.
+5. **Acknowledgement**: "I copied off what I need from <partition>" must be ticked before the slider works.
+
+## How an Android zip decides partition sizes (measured on the LineageOS 22.2 zip)
+
+- The **physical partitions** (GPT: system 3 GiB, cust 512 MiB, userdata 24.5 GiB, ...) were set by Xiaomi; the zip
+  never changes the GPT.
+- **Inside super** the zip decides: its `dynamic_partitions_op_list` removes all groups, adds group `mi8937_dynpart`
+  (max 3 753 902 080 bytes = system + cust as one super), and resizes system 1.01 GiB, vendor 275 MiB, product
+  1.70 GiB, odm 4 MiB, system_ext 466 MiB: 3.45 GiB in all.
+- **userdata** is whatever the GPT gives it; the zip does not size or format it (a factory reset formats it).
+
+So a second Android needs its own space for those logical partitions (an image of a super) plus its own data and
+metadata; rbd has to map them with device-mapper so the zip and the system find them. A Linux system needs one root
+partition. This is why the size check reads the zip.
+
