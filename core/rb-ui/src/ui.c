@@ -281,6 +281,14 @@ static boot_entry BOOTS[8];
 static int nboots;
 static bool magisk_installed(void);
 
+/* The system whose data is in userdata: the first Android entry of the boot menu. Nothing about the OS is built
+ * into RobustBoot; the name comes from the entries (read from the system's own build.prop when it is added). */
+static const char *data_os(void) {
+    load_boots();
+    for (int i = 0; i < nboots; i++) if (!strcmp(BOOTS[i].kind, "android")) return BOOTS[i].name;
+    return "Android";
+}
+
 static void adb_summary(char *out, int len) {
     char wifi[48];
     if (!ADB.tcp_port) snprintf(wifi, sizeof wifi, "Wi-Fi off");
@@ -1147,9 +1155,9 @@ static lv_obj_t *build_format(void) {
 
     static const char *sd_fs[4][2] = {{"exFAT", "Phones and computers; files over 4 GiB"},
                                       {"FAT32", "Works everywhere; files up to 4 GiB"},
-                                      {"ext4", "Linux only (Sailfish)"},
+                                      {"ext4", "Linux only"},
                                       {"f2fs", "Linux only, made for flash memory"}};
-    static const char *int_fs[2][2] = {{"f2fs", "What LineageOS uses"}, {"ext4", "What Sailfish uses"}};
+    static const char *int_fs[2][2] = {{"f2fs", "What Android uses"}, {"ext4", "What Linux systems use"}};
     int nopt = internal ? 2 : 4;
     if (fmt_choice < 0 || fmt_choice >= nopt) fmt_choice = 0;
     lv_obj_t *c = card(s);
@@ -1320,7 +1328,7 @@ static int inst_gib = 8;        /* size of the new system's space */
 static lv_obj_t *build_place(void);
 
 static const char *place_name(char *out, int len) {
-    if (inst_place == 0) snprintf(out, len, "Internal storage, new %d GiB partition", inst_gib);
+    if (inst_place == 0) snprintf(out, len, "Internal eMMC, new %d GiB partition", inst_gib);
     else snprintf(out, len, "SD card, %d GiB ext4 partition", inst_gib);
     return out;
 }
@@ -1411,27 +1419,29 @@ static lv_obj_t *build_place(void) {
 
     /* B: a new partition after a smaller userdata */
     lv_obj_t *ic = card(s);
-    choice_row(ic, inst_place == 0, "Internal storage: a new partition", "Fastest. Taken from the end of userdata",
-               &inst_place, 0, SCR_PLACE);
+    const char *os = data_os();
+    char sub[160];
+    snprintf(sub, sizeof sub, "Shrinks userdata (%s's data) on the eMMC to make a new partition. Fastest", os);
+    choice_row(ic, inst_place == 0, "Resize Android's internal eMMC", sub, &inst_place, 0, SCR_PLACE);
     if (ud) {
         rb_human_size(ud, a, sizeof a);
         rb_human_size(ud > want ? ud - want : 0, b, sizeof b);
-        snprintf(t, sizeof t, "userdata (LineageOS's data) %s " LV_SYMBOL_RIGHT " %s", a, b);
+        snprintf(t, sizeof t, "userdata %s " LV_SYMBOL_RIGHT " %s", a, b);
         text(ic, t, &lv_font_montserrat_20, C_TEXT);
         bar(ic, ud ? (int)((ud - want) * 100 / ud) : 0, C_ACCENT, 14);
     }
     if (inst_place == 0) {
-        wrap_text(ic, LV_SYMBOL_WARNING "  Erases LineageOS's data: apps, settings, and the photos and downloads in "
-                      "internal storage. Copy your files off first; a snapshot of the rest is made before.",
-                  &lv_font_montserrat_20, C_RED);
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Erases %s's data: apps, settings, and the photos and downloads "
+                 "in internal storage. Copy your files off first; a snapshot of the rest is made before.", os);
+        wrap_text(ic, t, &lv_font_montserrat_20, C_RED);
         wrap_text(ic, "Only the end of the partition table changes: userdata gets smaller and the new partition goes "
                       "after it.", &lv_font_montserrat_20, C_MUTED);
     }
 
     /* A: an ext4 partition on the SD card */
     lv_obj_t *sc = card(s);
-    choice_row(sc, inst_place == 1, "SD card: an ext4 partition", "LineageOS and internal storage stay untouched",
-               &inst_place, 1, SCR_PLACE);
+    snprintf(sub, sizeof sub, "An ext4 partition on the card. %s and the eMMC stay untouched", os);
+    choice_row(sc, inst_place == 1, "To the SD card", sub, &inst_place, 1, SCR_PLACE);
     if (sd && sd->mounted) {
         rb_human_size(sd->total, a, sizeof a);
         rb_human_size(sd->avail, b, sizeof b);
@@ -1471,7 +1481,8 @@ static lv_obj_t *build_place(void) {
     lv_obj_set_size(ccol, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(ccol, 1);
     lv_obj_set_width(ccol, 1);
-    text(ccol, "Inside LineageOS's data", &lv_font_montserrat_24, C_MUTED);
+    snprintf(sub, sizeof sub, "Inside %s's data", os);
+    text(ccol, sub, &lv_font_montserrat_24, C_MUTED);
     wrap_text(ccol, "Later: needs Android's encryption keys outside Android", &lv_font_montserrat_20, C_MUTED);
 
     /* Size */
@@ -1487,7 +1498,7 @@ static lv_obj_t *build_place(void) {
     if (inst_gib < 16) on_pick(pl, SCR_PLACE, &inst_gib, inst_gib + 4);
     wrap_text(zc, "Holds the system and its own data. The installer says how much it needs before anything is written.",
               &lv_font_montserrat_20, C_MUTED);
-    bool fits = inst_place == 0 ? ud > want + (8ull << 30)   /* LineageOS keeps at least 8 GiB */
+    bool fits = inst_place == 0 ? ud > want + (8ull << 30)   /* the Android system keeps at least 8 GiB */
                                 : sd && sd->mounted && sd->total >= want + (1ull << 30);
     lv_obj_t *use = button(s, fits ? LV_SYMBOL_OK "  Use this" : "Does not fit: change the size or the place",
                            fits ? C_ACCENT : C_CARD, fits ? 0xffffff : C_MUTED, 84);
@@ -1528,7 +1539,9 @@ static lv_obj_t *build_unlock(void) {
     lv_obj_t *c = card(s);
     lv_obj_t *r = row(c, 12);
     text(r, LV_SYMBOL_EYE_CLOSE, &lv_font_montserrat_28, C_AMBER);
-    text(r, "Enter your LineageOS PIN", &lv_font_montserrat_28, C_TEXT);
+    char pin[80];
+    snprintf(pin, sizeof pin, "Enter your %s PIN", data_os());
+    text(r, pin, &lv_font_montserrat_28, C_TEXT);
     wrap_text(c, "Unlocks /data so backups, internal storage and installs can reach it. Nothing is stored; the "
                  "phone stays encrypted.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *us = row(c, 10);
