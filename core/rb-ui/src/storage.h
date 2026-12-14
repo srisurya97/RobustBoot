@@ -31,4 +31,12 @@ int rb_storage_load(rb_storage *s, int max);                 /* number of storag
 int rb_dir_list(const char *path, rb_entry *e, int max);     /* folders first, then files, by name; -1 if unreadable */
 const char *rb_file_kind(const char *name);                   /* "zip", "img" or "file" */
 
+/* One partition, read-only: its block device, the filesystem found in its superblock (ext4, f2fs, vfat,
+ * erofs; "" = raw data) and where it is mounted ("" = not mounted). byname: the profile's BYNAME dir. */
+typedef struct { char dev[64], fs[12], mnt[128]; } rb_part_info;
+int rb_part_probe(const char *byname, const char *part, rb_part_info *out);
+
+/* The last n lines of the kernel log (read-only). Returns the number of bytes written to out. */
+int rb_kernel_log_tail(char *out, int len, int lines);
+
 #endif

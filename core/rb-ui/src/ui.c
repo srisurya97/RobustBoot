@@ -32,7 +32,8 @@ static int nstor;
 /* The order here is the order of SCREENS[] at the bottom */
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
-       SCR_ADB, SCR_REBOOT };
+       SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -232,7 +233,7 @@ static lv_obj_t *tile_base(lv_obj_t *grid, int w, int h, int target) {
 }
 
 static void tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, uint32_t sym_color, int target) {
-    lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 190, target);
+    lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 162, target);
     text(t, sym, &lv_font_montserrat_36, sym_color);
     spacer(t);
     wrap_text(t, title, &lv_font_montserrat_28, C_TEXT);
@@ -306,10 +307,12 @@ static lv_obj_t *build_home(void) {
 
     wide_tile(grid, LV_SYMBOL_SAVE, "Backup & Restore", br, SCR_BACKUP);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
-    tile(grid, LV_SYMBOL_LIST, "Boot", rb_get("boot_store", "none stored"), C_ACCENT, -1);
     tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, SCR_STORAGE);
-    tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT, -1);
-    tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_TRASH, "Wipe", "Factory reset, cache, data", C_RED, SCR_WIPE);
+    tile(grid, LV_SYMBOL_LIST, "Boot", rb_get("boot_store", "none stored"), C_ACCENT, SCR_BOOT);
+    tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT, SCR_LOGS);
+    tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT, SCR_TERMINAL);
+    tile(grid, LV_SYMBOL_SETTINGS, "Settings", "Install, backup, display", C_ACCENT, SCR_SETTINGS);
     tile(grid, LV_SYMBOL_POWER, "Reboot", "System, bootloader ...", C_AMBER, SCR_REBOOT);
 
     spacer(s);
@@ -517,6 +520,11 @@ static lv_obj_t *build_snapshot(void) {
     for (int i = 0; i < M->nparts; i++)
         if (M->parts[i].cls == RB_PART_NORMAL) part_row(list, &M->parts[i], 1, NULL, 0);
 
+    lv_obj_t *sr = row(s, 12);
+    lv_obj_t *rn = button(sr, LV_SYMBOL_EDIT "  Rename", C_CARD, C_TEXT, 72);
+    lv_obj_set_flex_grow(rn, 1);
+    lv_obj_t *dl = button(sr, LV_SYMBOL_TRASH "  Delete", C_CARD, C_RED, 72);
+    lv_obj_set_flex_grow(dl, 1);
     on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore selected", C_ACCENT, 0xffffff, 96), SCR_RESTORE_CONFIRM);   /* demo */
     return s;
 }
@@ -646,13 +654,17 @@ static void check_row(lv_obj_t *parent, const char *what, const char *detail) {
     wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
 }
 
+static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg);
+
 /* Dangerous actions take a slide, not a tap */
 static void slide_to(lv_obj_t *parent, const char *label) {
     lv_obj_t *sl = lv_slider_create(parent);
     lv_obj_set_size(sl, LV_PCT(100), 76);
     lv_slider_set_range(sl, 0, 100);
     lv_slider_set_value(sl, 8, LV_ANIM_OFF);
-    lv_obj_set_style_bg_color(sl, lv_color_hex(C_BG), LV_PART_MAIN);
+    /* the track must differ from what is behind it: dark inside a dialog, card-coloured on a screen */
+    bool on_screen = lv_obj_get_screen(parent) == parent;
+    lv_obj_set_style_bg_color(sl, lv_color_hex(on_screen ? C_CARD2 : C_BG), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(sl, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(sl, lv_color_hex(C_AMBER), LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(sl, lv_color_hex(0xffffff), LV_PART_KNOB);
@@ -715,7 +727,7 @@ static lv_obj_t *build_adv_confirm(void) {
 static int open_stor = -1, sel_stor = -1, cwd_stor = -1;   /* browse request; format target; where cwd is */
 static char cwd[512];
 static rb_entry ENT[RB_MAX_ENTRIES];
-static int nent, open_entry = -1, sel_entry = -1, fmt_choice = -1, flash_part = -1;
+static int nent, open_entry = -1, sel_entry = -1, fmt_choice = -1, flash_part = -1, sel_part = -1, layout_choice = 0;
 
 static const char *storage_symbol(const char *kind) {
     return !strcmp(kind, "sd") ? LV_SYMBOL_SD_CARD : !strcmp(kind, "usb") ? LV_SYMBOL_USB : LV_SYMBOL_DRIVE;
@@ -768,11 +780,26 @@ static lv_obj_t *build_storage(void) {
                 lv_obj_set_flex_grow(b, 1);
                 on_pick(b, SCR_FILES, &open_stor, k);
             }
+            if (locked) {
+                lv_obj_t *u = button(br, LV_SYMBOL_EYE_OPEN "  Unlock", C_ACCENT, 0xffffff, 68);
+                lv_obj_set_flex_grow(u, 1);
+                on_tap(u, SCR_UNLOCK);
+            }
             lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
             lv_obj_set_flex_grow(f, 1);
             on_pick(f, SCR_FORMAT, &sel_stor, k);
         }
     }
+    lv_obj_t *m = card(s);
+    lv_obj_t *mr = row(m, 12);
+    text(mr, LV_SYMBOL_USB, &lv_font_montserrat_28, C_ACCENT);
+    lv_obj_t *mc = column(box(mr, C_CARD, 0), 2);
+    lv_obj_set_size(mc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(mc, 1);
+    text(mc, "Show files on a computer", &lv_font_montserrat_24, C_TEXT);
+    text(mc, "MTP over the USB cable; adb keeps working", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *msw = lv_switch_create(mr);
+    lv_obj_set_size(msw, 96, 52);
     spacer(s);
     lv_obj_t *h = text(s, "Browse to a .zip to install it, or an .img to flash it", &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(h, LV_PCT(100));
@@ -802,11 +829,19 @@ static lv_obj_t *build_parts(void) {
     snprintf(t, sizeof t, "The write guard locks the %d do-not-touch partitions. Critical ones are written only from "
                           "this phone's own backup.", np);
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *tools = row(c, 10);
+    const char *tn[3] = {"Fix contexts", "Unmap super", "Wipe ..."};
+    for (int k = 0; k < 3; k++) {
+        lv_obj_t *b = small_button(tools, tn[k], k == 2 ? C_RED : C_TEXT);
+        lv_obj_set_flex_grow(b, 1);
+        if (k == 2) on_tap(b, SCR_WIPE);
+    }
     lv_obj_t *list = scroll_list(c);
     for (int i = 0; i < M->nparts; i++) {
         const rb_part *p = &M->parts[i];
         lv_obj_t *r = row(list, 12);
         lv_obj_set_style_pad_ver(r, 8, 0);
+        on_pick(r, SCR_PART_SHEET, &sel_part, i);
         text(r, p->name, &lv_font_montserrat_24, C_TEXT);
         uint32_t col;
         const char *cn = class_name(p->cls, &col);
@@ -870,6 +905,7 @@ static lv_obj_t *build_files(void) {
     lv_obj_t *pl = text(pb, t, &lv_font_montserrat_24, C_TEXT);
     lv_obj_set_flex_grow(pl, 1);
     lv_label_set_long_mode(pl, LV_LABEL_LONG_DOT);
+    small_button(pb, LV_SYMBOL_PLUS " Folder", C_TEXT);
 
     lv_obj_t *c = grow_card(s);
     lv_obj_t *list = scroll_list(c);
@@ -901,7 +937,7 @@ static lv_obj_t *build_files(void) {
         if (e->dir) { nd++; on_pick(r, SCR_FILES, &open_entry, i); }
         else { nf++; on_pick(r, SCR_FILE, &sel_entry, i); }
     }
-    snprintf(t, sizeof t, "%d folders  " LV_SYMBOL_BULLET "  %d files%s", nd, nf,
+    snprintf(t, sizeof t, "%d folder%s  " LV_SYMBOL_BULLET "  %d file%s%s", nd, nd == 1 ? "" : "s", nf, nf == 1 ? "" : "s",
              nent >= RB_MAX_ENTRIES ? "  (first 200 shown)" : "");
     lv_obj_t *f = text(s, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(f, LV_PCT(100));
@@ -954,18 +990,22 @@ static lv_obj_t *build_file(void) {
     text(d, t, &lv_font_montserrat_20, C_MUTED);
 
     if (!strcmp(k, "zip")) {
-        button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84);
+        on_tap(button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
         wrap_text(d, "Runs the package's installer, like TWRP. Its signature and contents are shown before anything "
                      "is written.", &lv_font_montserrat_20, C_MUTED);
     } else if (!strcmp(k, "img")) {
         on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
     }
-    lv_obj_t *r = row(d, 12);
-    const char *names[3] = {LV_SYMBOL_COPY "  Copy", LV_SYMBOL_CUT "  Move", LV_SYMBOL_TRASH "  Delete"};
-    for (int i = 0; i < 3; i++) {
-        lv_obj_t *b = button(r, names[i], C_CARD, i == 2 ? C_RED : C_TEXT, 72);
-        lv_obj_set_flex_grow(b, 1);
-        lv_obj_set_width(b, 1);
+    const char *names[6] = {LV_SYMBOL_COPY " Copy", LV_SYMBOL_CUT " Move", LV_SYMBOL_EDIT " Rename",
+                            LV_SYMBOL_SETTINGS " chmod", LV_SYMBOL_KEYBOARD " Terminal", LV_SYMBOL_TRASH " Delete"};
+    for (int rr = 0; rr < 2; rr++) {
+        lv_obj_t *r = row(d, 12);
+        for (int i = rr * 3; i < rr * 3 + 3; i++) {
+            lv_obj_t *b = button(r, names[i], C_CARD, i == 5 ? C_RED : C_TEXT, 68);
+            lv_obj_set_flex_grow(b, 1);
+            lv_obj_set_width(b, 1);
+            if (i == 4) on_tap(b, SCR_TERMINAL);
+        }
     }
     on_tap(button(d, "Cancel", C_CARD, C_MUTED, 72), SCR_FILES);
     return s;
@@ -1090,11 +1130,455 @@ static lv_obj_t *build_format(void) {
         text(oc, o[1], &lv_font_montserrat_20, C_MUTED);
         on_pick(r, SCR_FORMAT, &fmt_choice, k);
     }
+    if (!internal) {
+        lv_obj_t *lr = row(c, 10);
+        text(lr, "Layout", &lv_font_montserrat_24, C_TEXT);
+        spacer(lr);
+        const char *ln[2] = {"One partition", "+ ext4 for Linux"};
+        for (int k = 0; k < 2; k++) {
+            lv_obj_t *b = small_button(lr, ln[k], k == layout_choice ? C_ACCENT : C_MUTED);
+            if (k == layout_choice) lv_obj_set_style_bg_color(b, lv_color_hex(0x1e3a8a), 0);
+            on_pick(b, SCR_FORMAT, &layout_choice, k);
+        }
+    }
     wrap_text(c, "Made with RobustBoot's own tools and settings that every kernel from 4.19 on can mount.",
               &lv_font_montserrat_20, C_MUTED);
     spacer(s);
     snprintf(t, sizeof t, "Slide to format %s", internal ? "internal storage" : st->name);
     slide_to(s, t);
+    return s;
+}
+
+/* ---------- shared pieces for the screens below ---------- */
+
+static lv_obj_t *section(lv_obj_t *parent, const char *t) {
+    lv_obj_t *l = text(parent, t, &lv_font_montserrat_20, C_ACCENT);
+    lv_obj_set_style_pad_top(l, 6, 0);
+    return l;
+}
+
+static void toggle_row(lv_obj_t *parent, const char *title, const char *sub, bool on) {
+    lv_obj_t *r = row(parent, 12);
+    lv_obj_set_style_pad_ver(r, 6, 0);
+    lv_obj_t *c = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    text(c, title, &lv_font_montserrat_24, C_TEXT);
+    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_set_size(sw, 84, 46);
+    lv_obj_set_ext_click_area(sw, 10);
+    if (on) lv_obj_set_checked(sw, true);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(C_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+}
+
+static void value_row(lv_obj_t *parent, const char *title, const char *value) {
+    lv_obj_t *r = row(parent, 12);
+    lv_obj_set_style_pad_ver(r, 8, 0);
+    text(r, title, &lv_font_montserrat_24, C_TEXT);
+    spacer(r);
+    text(r, value, &lv_font_montserrat_20, C_ACCENT);
+    text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_20, C_MUTED);
+}
+
+static lv_obj_t *scroll_screen(const char *title, int back) {
+    lv_obj_t *s = screen_base();
+    lv_obj_set_scrollable(s, true);
+    lv_obj_set_scroll_dir(s, LV_DIR_VER);
+    status_bar(s, title, back);
+    return s;
+}
+
+static void action_row(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
+                       const char *btn, uint32_t btn_color, int target) {
+    lv_obj_t *r = row(parent, 14);
+    lv_obj_set_style_pad_ver(r, 6, 0);
+    text(r, sym, &lv_font_montserrat_28, color);
+    lv_obj_t *c = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    text(c, title, &lv_font_montserrat_24, C_TEXT);
+    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *b = small_button(r, btn, btn_color);
+    if (target >= 0) on_tap(b, target);
+}
+
+/* A sheet rising from the bottom over a dimmed screen; tapping outside goes to close_to */
+static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
+    lv_obj_t *dim = box(s, 0x000000, 0);
+    lv_obj_set_ignore_layout(dim, true);
+    lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
+    lv_obj_set_size(dim, W, 1280);
+    lv_obj_set_pos(dim, -PAD, -12);
+    on_tap(dim, close_to);
+    lv_obj_t *d = column(box(dim, C_CARD2, 26), 14);
+    lv_obj_set_size(d, W, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(d, 28, 0);
+    lv_obj_set_style_pad_bottom(d, 40, 0);
+    lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, 26);
+    lv_obj_set_clickable(d, true);
+    return d;
+}
+
+/* ---------- Wipe (TWRP: Wipe, Advanced Wipe, Format Data, Wipe Encryption) ---------- */
+
+static lv_obj_t *build_wipe(void) {
+    lv_obj_t *s = scroll_screen("Wipe", SCR_HOME);
+    lv_obj_t *f = card(s);
+    lv_obj_set_style_border_width(f, 2, 0);
+    lv_obj_set_style_border_color(f, lv_color_hex(C_RED), 0);
+    text(f, "Factory reset", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(f, "Removes apps, accounts and settings (data and cache). Keeps photos and files in internal storage, "
+                 "the SD card and every snapshot.", &lv_font_montserrat_20, C_MUTED);
+    on_tap(button(f, LV_SYMBOL_TRASH "  Factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
+
+    lv_obj_t *c = card(s);
+    text(c, "Caches", &lv_font_montserrat_28, C_TEXT);
+    action_row(c, LV_SYMBOL_REFRESH, C_ACCENT, "Cache partition", "/cache: update leftovers and logs", "Wipe", C_RED, -1);
+    action_row(c, LV_SYMBOL_REFRESH, C_ACCENT, "ART cache", "Rebuilt by Android on the next start (slower first boot)",
+               "Wipe", C_RED, -1);
+
+    lv_obj_t *d = card(s);
+    text(d, "Everything in /data", &lv_font_montserrat_28, C_TEXT);
+    int internal = -1;
+    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+    for (int k = 0; k < nstor; k++) if (!strcmp(STOR[k].kind, "internal")) internal = k;
+    action_row(d, LV_SYMBOL_WARNING, C_RED, "Format data",
+               "Also erases internal storage and removes encryption. The fix when /data cannot be unlocked.",
+               "Format", C_RED, -1);
+    if (internal >= 0) on_pick(lv_obj_get_child(lv_obj_get_child(d, 1), 2), SCR_FORMAT, &sel_stor, internal);
+
+    lv_obj_t *a = card(s);
+    action_row(a, LV_SYMBOL_LIST, C_ACCENT, "Choose partitions", "Wipe or repair single partitions in Partitions",
+               "Open", C_TEXT, SCR_PARTS);
+    return s;
+}
+
+static lv_obj_t *build_wipe_confirm(void) {
+    lv_obj_t *s = build_wipe();
+    lv_obj_t *d = sheet_over(s, SCR_WIPE);
+    lv_obj_t *h = row(d, 14);
+    text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_RED);
+    text(h, "Factory reset?", &lv_font_montserrat_36, C_TEXT);
+    section(d, "Erased");
+    wrap_text(d, "Apps and their data, accounts, settings, the ART cache, /cache", &lv_font_montserrat_24, C_TEXT);
+    section(d, "Kept");
+    wrap_text(d, "Internal storage files (photos, downloads), the SD card, snapshots, the system itself",
+              &lv_font_montserrat_24, C_TEXT);
+    char t[160];
+    snprintf(t, sizeof t, LV_SYMBOL_SAVE "  Latest snapshot: %s", nsnaps ? SNAPS[0].id : "none: make one first");
+    text(d, t, &lv_font_montserrat_20, nsnaps ? C_GREEN : C_AMBER);
+    slide_to(d, "Slide to factory reset");
+    on_tap(button(d, "Cancel", C_CARD, C_MUTED, 72), SCR_WIPE);
+    return s;
+}
+
+/* ---------- Install a zip (TWRP: flash_confirm, zip queue, options) ---------- */
+
+static lv_obj_t *build_install(void) {
+    lv_obj_t *s = scroll_screen("Install", SCR_FILES);
+    files_enter();
+    const rb_entry *e = chosen("zip");
+    lv_obj_t *q = card(s);
+    text(q, "Queue", &lv_font_montserrat_28, C_TEXT);
+    if (e) {
+        lv_obj_t *r = row(q, 14);
+        text(r, "1", &lv_font_montserrat_24, C_MUTED);
+        lv_obj_t *nm = wrap_text(r, e->name, &lv_font_montserrat_24, C_TEXT);
+        lv_obj_set_flex_grow(nm, 1);
+        lv_obj_set_width(nm, 1);
+        char sz[32];
+        rb_human_size(e->size, sz, sizeof sz);
+        text(r, sz, &lv_font_montserrat_20, C_MUTED);
+    }
+    lv_obj_t *qr = row(q, 12);
+    lv_obj_t *add = button(qr, LV_SYMBOL_PLUS "  Add zip", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(add, 1);
+    on_tap(add, SCR_FILES);
+    lv_obj_t *clr = button(qr, LV_SYMBOL_CLOSE "  Clear", C_CARD2, C_MUTED, 68);
+    lv_obj_set_flex_grow(clr, 1);
+
+    lv_obj_t *o = card(s);
+    text(o, "Options", &lv_font_montserrat_28, C_TEXT);
+    toggle_row(o, "Verify the signature", "Shows who signed the zip before anything is written", true);
+    toggle_row(o, "Keep RobustBoot as recovery", "Puts it back if the zip replaced the recovery partition", true);
+    toggle_row(o, "Wipe caches afterwards", "/cache and the ART cache", false);
+    toggle_row(o, "Reboot when done", NULL, false);
+    wrap_text(o, "A snapshot of boot and system is offered first, so a bad zip can be undone.", &lv_font_montserrat_20,
+              C_MUTED);
+    slide_to(s, "Slide to install");
+    return s;
+}
+
+/* ---------- ADB sideload ---------- */
+
+static lv_obj_t *build_sideload(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Sideload", SCR_ADB);
+    lv_obj_t *c = card(s);
+    text(c, "Waiting for the computer", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, "Send a zip from the computer; it is installed as it arrives, nothing is stored on the phone.",
+              &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *code = box(c, C_BG, 12);
+    lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(code, 16, 0);
+    text(code, "adb sideload file.zip", &lv_font_montserrat_24, C_ACCENT);
+    lv_obj_t *o = card(s);
+    toggle_row(o, "Verify the signature", NULL, true);
+    toggle_row(o, "Wipe caches afterwards", NULL, false);
+    toggle_row(o, "Keep RobustBoot as recovery", NULL, true);
+    spacer(s);
+    lv_obj_t *n = text(s, "adb shell stops working until the sideload ends", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(n, LV_PCT(100));
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    button(s, LV_SYMBOL_PLAY "  Start sideload", C_ACCENT, 0xffffff, 96);
+    return s;
+}
+
+/* ---------- Unlock /data (TWRP: Decrypt Data, Decrypt Users) ---------- */
+
+static lv_obj_t *build_unlock(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Unlock data", SCR_STORAGE);
+    lv_obj_t *c = card(s);
+    lv_obj_t *r = row(c, 12);
+    text(r, LV_SYMBOL_EYE_CLOSE, &lv_font_montserrat_28, C_AMBER);
+    text(r, "Enter your LineageOS PIN", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, "Unlocks /data so backups, internal storage and installs can reach it. Nothing is stored; the "
+                 "phone stays encrypted.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *us = row(c, 10);
+    chip(us, LV_SYMBOL_OK " Owner (user 0)", C_ACCENT);
+    chip(us, "Other users ...", C_MUTED);
+    lv_obj_t *dots = text(s, LV_SYMBOL_BULLET " " LV_SYMBOL_BULLET " " LV_SYMBOL_BULLET " " LV_SYMBOL_BULLET,
+                          &lv_font_montserrat_48, C_TEXT);
+    lv_obj_set_width(dots, LV_PCT(100));
+    lv_obj_set_style_text_align(dots, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_t *pad = box(s, C_BG, 0);
+    lv_obj_set_size(pad, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(pad, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(pad, 14, 0);
+    lv_obj_set_style_pad_column(pad, 14, 0);
+    const char *keys[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Pattern", "0", LV_SYMBOL_BACKSPACE};
+    for (int k = 0; k < 12; k++) {
+        lv_obj_t *b = button(pad, keys[k], C_CARD, k == 9 ? C_ACCENT : C_TEXT, 104);
+        lv_obj_set_width(b, (W - 2 * PAD - 28) / 3);
+    }
+    button(s, LV_SYMBOL_OK "  Unlock", C_ACCENT, 0xffffff, 90);
+    return s;
+}
+
+/* ---------- One partition (TWRP: Mount, Repair / Resize / Change File System) ---------- */
+
+static lv_obj_t *build_part_sheet(void) {
+    lv_obj_t *s = build_parts();
+    if (sel_part < 0 || sel_part >= M->nparts)
+        for (int i = 0; i < M->nparts && sel_part < 0; i++) if (!strcmp(M->parts[i].name, "cache")) sel_part = i;
+    if (sel_part < 0) return s;
+    const rb_part *p = &M->parts[sel_part];
+    rb_part_info pi;
+    bool known = live && rb_part_probe(rb_get("byname", "/dev/block/by-name"), p->name, &pi) == 0;
+    if (!live) {   /* previews: what the phone reported for this partition, if the model has it */
+        memset(&pi, 0, sizeof pi);
+        char k[64];
+        snprintf(k, sizeof k, "fs_%s", p->name);
+        const char *v = rb_get(k, NULL);
+        if (v) { sscanf(v, "%63[^|]|%11[^|]|%127[^|]", pi.dev, pi.fs, pi.mnt); known = true; }
+    }
+    lv_obj_t *d = sheet_over(s, SCR_PARTS);
+    lv_obj_t *h = row(d, 14);
+    text(h, LV_SYMBOL_DRIVE, &lv_font_montserrat_36, C_ACCENT);
+    text(h, p->name, &lv_font_montserrat_36, C_TEXT);
+    uint32_t col;
+    const char *cn = class_name(p->cls, &col);
+    if (cn) chip(h, cn, col);
+    char t[256], sz[32];
+    rb_human_size(p->bytes, sz, sizeof sz);
+    if (known)
+        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", sz, pi.dev,
+                 pi.fs[0] ? pi.fs : "raw data", pi.mnt[0] ? pi.mnt : "not mounted");
+    else snprintf(t, sizeof t, "%s", sz);
+    wrap_text(d, t, &lv_font_montserrat_20, C_MUTED);
+
+    if (p->cls == RB_PART_PROTECTED) {
+        wrap_text(d, "Do not touch: the write guard blocks writing it. A copy can be made in Backup & Restore " LV_SYMBOL_RIGHT
+                     " Advanced.", &lv_font_montserrat_20, C_RED);
+    } else if (p->cls == RB_PART_IDENTITY) {
+        wrap_text(d, "Critical: holds this phone's identity. Back it up or restore it in Backup & Restore " LV_SYMBOL_RIGHT
+                     " Advanced.", &lv_font_montserrat_20, C_AMBER);
+    } else {
+        bool fs = known && pi.fs[0];
+        const char *a1[3] = {pi.mnt[0] ? LV_SYMBOL_EJECT " Unmount" : LV_SYMBOL_DOWNLOAD " Mount", LV_SYMBOL_REFRESH " Repair",
+                             LV_SYMBOL_SHUFFLE " Resize"};
+        if (fs) {
+            lv_obj_t *r1 = row(d, 12);
+            for (int k = 0; k < 3; k++) {
+                lv_obj_t *b = button(r1, a1[k], C_CARD, C_TEXT, 68);
+                lv_obj_set_flex_grow(b, 1);
+                lv_obj_set_width(b, 1);
+            }
+            if (!strcmp(p->name, "system") || !strcmp(p->name, "vendor"))
+                toggle_row(d, "Mount read-only", "Keeps the system verifiable (dm-verity) unless you need to change it",
+                           true);
+        }
+        lv_obj_t *r2 = row(d, 12);
+        const char *a2[3] = {LV_SYMBOL_SETTINGS " Change fs", LV_SYMBOL_SAVE " Back up", LV_SYMBOL_DRIVE " Flash"};
+        for (int k = fs ? 0 : 1; k < 3; k++) {
+            lv_obj_t *b = button(r2, a2[k], C_CARD, C_TEXT, 68);
+            lv_obj_set_flex_grow(b, 1);
+            lv_obj_set_width(b, 1);
+            if (k == 2) on_tap(b, SCR_FILES);
+        }
+        button(d, LV_SYMBOL_TRASH "  Wipe this partition", C_CARD, C_RED, 72);
+    }
+    on_tap(button(d, "Close", C_CARD, C_MUTED, 68), SCR_PARTS);
+    return s;
+}
+
+/* ---------- Boot (TWRP: Flash Current TWRP, Install Kernel, Install Recovery Ramdisk) ---------- */
+
+static lv_obj_t *build_boot(void) {
+    lv_obj_t *s = scroll_screen("Boot", SCR_HOME);
+    lv_obj_t *c = card(s);
+    text(c, "Boot partition now", &lv_font_montserrat_20, C_MUTED);
+    text(c, rb_get("os_name", "Android"), &lv_font_montserrat_28, C_TEXT);
+    char t[200];
+    snprintf(t, sizeof t, "kernel %s", rb_get("boot_kernel", "?"));
+    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *br = row(c, 12);
+    lv_obj_t *b1 = button(br, LV_SYMBOL_SAVE "  Store a copy", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(b1, 1);
+    lv_obj_t *b2 = button(br, LV_SYMBOL_REFRESH "  Replace kernel", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(b2, 1);
+
+    lv_obj_t *st = card(s);
+    text(st, "Stored boot images", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(st, "Switch the phone between systems (LineageOS, a Sailfish test build) by putting one of these in boot.",
+              &lv_font_montserrat_20, C_MUTED);
+    const char *v;
+    for (int k = 0; (v = rb_get_n("bootimg", k)); k++) {
+        char name[64] = "", sub[96] = "", state[16] = "";
+        sscanf(v, "%63[^|]|%95[^|]|%15[^|]", name, sub, state);
+        bool active = !strcmp(state, "active");
+        lv_obj_t *r = row(st, 14);
+        lv_obj_set_style_pad_ver(r, 6, 0);
+        text(r, LV_SYMBOL_LIST, &lv_font_montserrat_24, active ? C_GREEN : C_ACCENT);
+        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        text(col, name, &lv_font_montserrat_24, C_TEXT);
+        text(col, sub, &lv_font_montserrat_20, C_MUTED);
+        if (active) chip(r, "in boot", C_GREEN);
+        else small_button(r, "Use", C_ACCENT);
+    }
+
+    lv_obj_t *rc = card(s);
+    text(rc, "Recovery partition", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "Now: %s", rb_get("recovery_name", "?"));
+    text(rc, t, &lv_font_montserrat_20, C_MUTED);
+    button(rc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot as recovery", C_ACCENT, 0xffffff, 76);
+    wrap_text(rc, "The current recovery is stored first, so it can be put back.", &lv_font_montserrat_20, C_MUTED);
+    return s;
+}
+
+/* ---------- Logs (TWRP: Copy Log, with kernel log and logcat) ---------- */
+
+static lv_obj_t *build_logs(void) {
+    lv_obj_t *s = scroll_screen("Logs", SCR_HOME);
+    lv_obj_t *p = card(s);
+    lv_obj_t *pr = row(p, 12);
+    text(pr, LV_SYMBOL_WARNING, &lv_font_montserrat_28, C_AMBER);
+    lv_obj_t *pc = column(box(pr, C_CARD, 0), 2);
+    lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(pc, 1);
+    text(pc, "Last boot", &lv_font_montserrat_28, C_TEXT);
+    text(pc, rb_get("pstore", "Nothing saved"), &lv_font_montserrat_20, C_MUTED);
+    small_button(pr, "View", C_ACCENT);
+
+    lv_obj_t *k = card(s);
+    lv_obj_t *kr = row(k, 12);
+    text(kr, "Kernel log", &lv_font_montserrat_28, C_TEXT);
+    spacer(kr);
+    if (live) chip(kr, LV_SYMBOL_REFRESH " live", C_GREEN);
+    lv_obj_t *code = box(k, C_BG, 12);
+    lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(code, 14, 0);
+    static char klog[2400];
+    if (!live || rb_kernel_log_tail(klog, sizeof klog, 22) <= 0)
+        snprintf(klog, sizeof klog, "%s", live ? "(the kernel log cannot be read)" : rb_get("demo_klog", "(on the phone: the newest kernel messages)"));
+    lv_obj_t *kl = wrap_text(code, klog, &lv_font_montserrat_20, C_TEXT);
+    lv_label_set_long_mode(kl, LV_LABEL_LONG_WRAP);
+
+    lv_obj_t *c = card(s);
+    text(c, "Save to the SD card", &lv_font_montserrat_28, C_TEXT);
+    toggle_row(c, "RobustBoot log", NULL, true);
+    toggle_row(c, "Kernel log", NULL, true);
+    toggle_row(c, "Android log (logcat)", NULL, true);
+    toggle_row(c, "Last boot (pstore)", NULL, true);
+    button(c, LV_SYMBOL_SAVE "  Save logs", C_ACCENT, 0xffffff, 76);
+    return s;
+}
+
+/* ---------- Terminal (TWRP: Terminal, "Open Terminal Here") ---------- */
+
+static lv_obj_t *build_terminal(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Terminal", SCR_HOME);
+    lv_obj_t *out = box(s, C_BG, 12);
+    lv_obj_set_width(out, LV_PCT(100));
+    lv_obj_set_flex_grow(out, 1);
+    lv_obj_set_style_pad_all(out, 14, 0);
+    lv_obj_set_style_border_width(out, 1, 0);
+    lv_obj_set_style_border_color(out, lv_color_hex(C_LINE), 0);
+    char t[400];
+    snprintf(t, sizeof t, "RobustBoot shell. rb-tools are on PATH:\nsgdisk, blkid, mkfs.*, fsck.*, bsdtar, zstd ...\n\n%s # ",
+             cwd[0] ? cwd : "/");
+    lv_obj_t *l = wrap_text(out, t, &lv_font_montserrat_20, C_GREEN);
+    (void)l;
+    lv_obj_t *ta = lv_textarea_create(s);
+    lv_obj_set_size(ta, LV_PCT(100), 70);
+    lv_textarea_set_one_line(ta, true);
+    lv_textarea_set_placeholder_text(ta, "command");
+    lv_obj_set_style_text_font(ta, &lv_font_montserrat_24, 0);
+    lv_obj_t *kb = lv_keyboard_create(s);
+    lv_obj_set_size(kb, LV_PCT(100), 420);
+    lv_keyboard_set_textarea(kb, ta);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_24, 0);
+    return s;
+}
+
+/* ---------- Settings (TWRP: Settings, Screen, Vibration, Time zone, Language, backup options) ---------- */
+
+static lv_obj_t *build_settings(void) {
+    lv_obj_t *s = scroll_screen("Settings", SCR_HOME);
+    lv_obj_t *c = card(s);
+    section(c, "INSTALL");
+    toggle_row(c, "Verify zip signatures", NULL, true);
+    toggle_row(c, "Keep RobustBoot as recovery after a ROM", NULL, true);
+    toggle_row(c, "Unmount system before installing", NULL, true);
+    toggle_row(c, "Reboot after installing", NULL, false);
+    section(c, "BACKUP");
+    toggle_row(c, "Compress snapshots (zstd)", "Smaller, a little slower", true);
+    toggle_row(c, "Encrypt snapshots", "With a password; identity partitions hold keys", false);
+    toggle_row(c, "Check free space first", NULL, true);
+    value_row(c, "Folder", "RobustBoot-backup");
+    wrap_text(c, "sha256 is always written and always checked.", &lv_font_montserrat_20, C_MUTED);
+    section(c, "SAFETY");
+    toggle_row(c, "Write guard", "Blocks writes to do-not-touch partitions", true);
+    toggle_row(c, "Dry run", "Every action says what it would do, and does nothing", false);
+    section(c, "DISPLAY");
+    lv_obj_t *br = row(c, 12);
+    text(br, LV_SYMBOL_IMAGE, &lv_font_montserrat_24, C_MUTED);
+    lv_obj_t *sl = lv_slider_create(br);
+    lv_obj_set_flex_grow(sl, 1);
+    lv_slider_set_value(sl, 70, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+    value_row(c, "Screen off after", "60 s");
+    toggle_row(c, "Vibrate on touch", NULL, true);
+    section(c, "TIME AND LANGUAGE");
+    toggle_row(c, "24-hour clock", NULL, true);
+    value_row(c, "Time zone", rb_get("timezone", "UTC"));
+    value_row(c, "Language", "English");
+    button(s, LV_SYMBOL_REFRESH "  Restore defaults", C_CARD, C_TEXT, 76);
     return s;
 }
 
@@ -1240,6 +1724,17 @@ static lv_obj_t *build_adb(void) {
     if (ADB.npeers > 1)
         on_action(button(k, LV_SYMBOL_CLOSE "  Disconnect all", C_CARD2, C_RED, 72), LV_EVENT_CLICKED, act_disconnect, -1);
 
+    lv_obj_t *sd = row_box(s, C_CARD, 22, 16);
+    lv_obj_set_style_pad_all(sd, 22, 0);
+    text(sd, LV_SYMBOL_DOWNLOAD, &lv_font_montserrat_28, C_ACCENT);
+    lv_obj_t *sdc = column(box(sd, C_CARD, 0), 2);
+    lv_obj_set_size(sdc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(sdc, 1);
+    text(sdc, "Sideload", &lv_font_montserrat_28, C_TEXT);
+    text(sdc, "Install a zip straight from the computer", &lv_font_montserrat_20, C_MUTED);
+    text(sd, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+    on_tap(sd, SCR_SIDELOAD);
+
     if (ADB.nblocked) {
         lv_obj_t *b = card(s);
         snprintf(t, sizeof t, "Blocked  (%d)", ADB.nblocked);
@@ -1283,9 +1778,16 @@ static lv_obj_t *build_reboot(void) {
     reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT);
     reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", rb_get("recovery_name", "Recovery partition"), C_ACCENT);
     reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT);
+    reboot_item(s, LV_SYMBOL_DRIVE, "Fastboot (userspace)", "fastbootd: flash the logical partitions inside super", C_ACCENT);
     reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT);
     reboot_item(s, LV_SYMBOL_WARNING, "Emergency download (EDL)",
                 "Qualcomm 9008 mode. Only for unbricking with a firehose loader.", C_RED);
+    const char *slot = rb_get("slot", NULL);   /* A/B phones only (BOOT_AB in the device profile) */
+    if (slot) {
+        char t[64];
+        snprintf(t, sizeof t, "Active slot: %s", slot);
+        reboot_item(s, LV_SYMBOL_SHUFFLE, t, "Switch the slot the phone boots next", C_ACCENT);
+    }
     return s;
 }
 
@@ -1310,6 +1812,16 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"format", build_format},
     {"adb", build_adb},
     {"reboot", build_reboot},
+    {"wipe", build_wipe},
+    {"wipe-confirm", build_wipe_confirm},
+    {"install", build_install},
+    {"sideload", build_sideload},
+    {"unlock", build_unlock},
+    {"partition", build_part_sheet},
+    {"boot", build_boot},
+    {"logs", build_logs},
+    {"terminal", build_terminal},
+    {"settings", build_settings},
 };
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected

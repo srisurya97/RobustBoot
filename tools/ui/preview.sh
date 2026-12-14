@@ -27,7 +27,13 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "wifi_ip=192.168.1.11"; echo "adb_peer=192.168.1.20:50412"; echo "adb_peer=192.168.1.34:41877"   # demo
   echo "adb_blocked=192.168.1.52"                                                       # demo
   echo "usb_ip=10.15.19.1"; echo "boot_store=3 stored, LineageOS active"; echo "pstore=Last boot's log saved"
-  echo "demo_done=6"
+  echo "demo_done=6"; echo "byname=$BYNAME"; echo "timezone=$(date +%Z)"
+  echo "boot_kernel=$(sed -n 's/^\[ro.kernel.version\]: \[\(.*\)\]/\1/p' "$BK/meta/getprop.txt" 2>/dev/null | head -1)"
+  echo "bootimg=${OS:-Android}|from the backup of $(basename "$BK" | cut -c1-10)|active"          # demo
+  echo "bootimg=Sailfish test|hybris kernel, 22 MiB|stored"                                     # demo
+  echo "bootimg=RobustBoot|this environment, 31 MiB|stored"                                     # demo
+  echo "fs_cache=/dev/block/mmcblk0p25|ext4|/cache"                                              # as the phone reported it
+  echo "demo_klog=(on the phone: the newest kernel messages, read live)"
   # partitions in backup order: backup-first, the rest, skipped last
   awk '{split($4,a,"="); print $2, a[2]*512}' "$BK/meta/gpt-table.txt" > "$OUTDIR/.parts"
   for p in $(rb_parts backup-first); do awk -v n="$p" '$1==n' "$OUTDIR/.parts"; done > "$OUTDIR/.ordered"

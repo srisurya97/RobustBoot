@@ -109,6 +109,13 @@ Rules:
   filesystem choice (exFAT/FAT32/ext4/f2fs for SD, f2fs/ext4 for internal) and a slide. Partitions tab lists
   all partitions with their class. Browsing is real on the phone (SD card); install/flash/format/copy/move/
   delete are screens only until rbd does them.
+- [x] 2026-12-14 **TWRP parity** (docs/TWRP-PARITY.md, from our TWRP build's own portrait.xml): new screens Wipe
+  (factory reset, caches, format data), Install (queue + options), Sideload, Unlock data (PIN, other users),
+  partition sheet (live device/fs/mount probe; mount, repair, resize, change fs, back up, flash, wipe), Boot
+  (stored images, replace kernel, install RobustBoot as recovery), Logs (live kernel log, save to SD), Terminal,
+  Settings; MTP switch; SD layout; Fix contexts / Unmap super; fastbootd and A/B slot in Reboot; snapshot
+  rename/delete; file rename/chmod/terminal here/new folder.
+- [ ] Terminal: run commands (pty) and show output; file text view/edit.
 - [ ] rbd: zip install (update-binary, signature shown first), flash with size check + read-back, format with
   the 4.19 profiles (docs/RB-TOOLS.md), copy/move/delete. Flashing `system`/`cust` must go through super
   (lp metadata), not raw. needs /data unlocked (rb-decrypt) on an encrypted LineageOS /data.
