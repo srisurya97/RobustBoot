@@ -7,6 +7,7 @@
 #include "modules.h"
 #include "disks.h"
 #include <stdlib.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -2156,12 +2157,16 @@ static lv_obj_t *build_bi_name(void) {
 }
 
 
+static void plan_from_zip(void);
+static void slot_open(lv_event_t *e);
+
 /* ---- the boot item editor ---- */
 static lv_obj_t *build_bi_edit(void) {
     lv_obj_t *s = scroll_screen("New boot item", bi_back);
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     load_boots();
     rb_disks_load(&DK, live);
+    plan_from_zip();
     char t[200];
 
     lv_obj_t *nc = card(s);
@@ -2200,6 +2205,8 @@ static lv_obj_t *build_bi_edit(void) {
         lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_TEXT);
         lv_obj_set_flex_grow(w, 1);
         lv_obj_set_width(w, 1);
+        lv_obj_t *eb = small_button(r, LV_SYMBOL_EDIT, C_ACCENT);
+        lv_obj_add_event_cb(eb, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     if (!nsl) wrap_text(pc, "None yet. Plan them on any disk: new partitions in free space, room made by shrinking "
                             "one, or existing partitions.", &lv_font_montserrat_20, C_MUTED);
@@ -2208,7 +2215,7 @@ static lv_obj_t *build_bi_edit(void) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  A %s system needs a %s partition", bi_kind ? "Linux" : "Android", miss);
         wrap_text(pc, t, &lv_font_montserrat_20, C_AMBER);
     }
-    on_tap(button(pc, LV_SYMBOL_DRIVE "  Plan partitions", C_CARD2, C_TEXT, 68), SCR_BI_DISK);
+    on_tap(button(pc, LV_SYMBOL_DRIVE "  Partitions and disks", C_CARD2, C_TEXT, 68), SCR_BI_DISK);
 
     lv_obj_t *sc = card(s);
     text(sc, "What it starts", &lv_font_montserrat_20, C_MUTED);
@@ -2374,12 +2381,19 @@ static bool suggest(suggestion *g) {
     return true;
 }
 
-static void suggest_apply(lv_event_t *e) {
-    (void)e;
+/* The plan starts from the zip queued in Install: its partitions, sized from the zip, each with Edit. Filled once;
+ * after that the plan is the user's (removing everything does not bring it back). */
+static bool plan_from_zip_done;
+static char plan_zip[120];
+static void plan_from_zip(void) {
+    if (plan_from_zip_done || nsl || shrink_part >= 0) return;
     suggestion g;
     if (!suggest(&g)) return;
+    plan_from_zip_done = true;
+    files_enter();
+    const rb_entry *e = chosen("zip");
+    snprintf(plan_zip, sizeof plan_zip, "%s", e ? e->name : "the zip");
     bi_kind = g.kind;
-    nsl = 0;
     for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i]};
     shrink_part = g.shrink;
     if (g.shrink >= 0) {
@@ -2387,41 +2401,6 @@ static void suggest_apply(lv_event_t *e) {
         shrink_gib = g.shrink_gib;
         shrink_keep = keep_ok(&DK.part[g.shrink], w, sizeof w);
     }
-    bi_part = -1;
-    lv_async_call(go_now, (void *)(intptr_t)SCR_BI_DISK);
-}
-
-static void suggest_card(lv_obj_t *s) {
-    suggestion g;
-    if (!suggest(&g)) return;
-    files_enter();
-    const rb_entry *e = chosen("zip");
-    char t[300], h[200];
-    lv_obj_t *c = card(s);
-    lv_obj_set_style_border_width(c, 2, 0);
-    lv_obj_set_style_border_color(c, lv_color_hex(C_GREEN), 0);
-    text(c, LV_SYMBOL_DOWNLOAD "  Suggested by the zip", &lv_font_montserrat_24, C_TEXT);
-    if (e) wrap_text(c, e->name, &lv_font_montserrat_20, C_MUTED);
-    zip_need(h, sizeof h, NULL);
-    wrap_text(c, h, &lv_font_montserrat_20, C_MUTED);
-    snprintf(t, sizeof t, "%s on the %s: ", g.kind ? "Linux" : "Android", DK.disk[bi_disk].label);
-    for (int i = 0; i < g.n; i++) {
-        size_t l = strlen(t);
-        snprintf(t + l, sizeof t - l, "%snew %s %d GiB", i ? ", " : "", ROLE[g.role[i]], g.gib[i]);
-    }
-    if (g.shrink >= 0) {
-        size_t l = strlen(t);
-        char w[200];
-        snprintf(t + l, sizeof t - l, ". Room: %s shrinks by %d GiB (%s).", pname(&DK.part[g.shrink]), g.shrink_gib,
-                 keep_ok(&DK.part[g.shrink], w, sizeof w) ? "its files are kept" : "erased");
-    } else {
-        size_t l = strlen(t);
-        snprintf(t + l, sizeof t - l, ", in free space.");
-    }
-    wrap_text(c, t, &lv_font_montserrat_20, C_TEXT);
-    lv_obj_t *b = button(c, LV_SYMBOL_OK "  Use this suggestion", C_CARD2, C_GREEN, 64);
-    lv_obj_add_event_cb(b, suggest_apply, LV_EVENT_CLICKED, NULL);
-    wrap_text(c, "It replaces the plan below; every partition can still be changed.", &lv_font_montserrat_20, C_MUTED);
 }
 
 static lv_obj_t *build_bi_disk(void) {
@@ -2450,14 +2429,18 @@ static lv_obj_t *build_bi_disk(void) {
     snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  /dev/block/%s", DK.disk[bi_disk].label, a,
              DK.disk[bi_disk].dev);
     text(mc, t, &lv_font_montserrat_24, C_TEXT);
+    plan_from_zip();
     disk_map(mc, bi_disk, true);
     legend(mc);
-    suggest_card(s);
 
     /* the plan on this disk */
     lv_obj_t *pc = card(s);
     snprintf(t, sizeof t, "Plan for \"%s\"", bi_name);
     text(pc, t, &lv_font_montserrat_28, C_TEXT);
+    if (plan_zip[0]) {
+        snprintf(t, sizeof t, "Sized from %s. Edit any of them.", plan_zip);
+        wrap_text(pc, t, &lv_font_montserrat_20, C_MUTED);
+    }
     if (shrink_part >= 0 && shrink_part < DK.nparts && DK.part[shrink_part].disk == bi_disk) {
         const rb_dpart *p = &DK.part[shrink_part];
         rb_human_size(p->bytes, a, sizeof a);
@@ -2469,7 +2452,7 @@ static lv_obj_t *build_bi_disk(void) {
         lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_AMBER);
         lv_obj_set_flex_grow(w, 1);
         lv_obj_set_width(w, 1);
-        on_pick(r, SCR_BI_DISK, &bi_part, shrink_part);
+        on_pick(small_button(r, LV_SYMBOL_EDIT " Edit", C_ACCENT), SCR_BI_DISK, &bi_part, shrink_part);
     }
     int here = 0;
     for (int i = 0; i < nsl; i++) {
@@ -2484,9 +2467,8 @@ static lv_obj_t *build_bi_disk(void) {
         lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_TEXT);
         lv_obj_set_flex_grow(w, 1);
         lv_obj_set_width(w, 1);
-        text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_20, C_MUTED);
-        lv_obj_set_clickable(r, true);
-        lv_obj_add_event_cb(r, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        lv_obj_t *eb = small_button(r, LV_SYMBOL_EDIT " Edit", C_ACCENT);
+        lv_obj_add_event_cb(eb, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     uint64_t left = disk_left(bi_disk, -1);
     rb_human_size(left, a, sizeof a);
@@ -2995,7 +2977,7 @@ static lv_obj_t *build_inst_review(void) {
     if (!nsl || !e) {
         wrap_text(card(s), "Choose a zip and plan the new boot item's partitions first.", &lv_font_montserrat_24,
                   C_MUTED);
-        if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  Plan partitions (the zip suggests them)", C_CARD2, C_TEXT, 76),
+        if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  Partitions (sized from the zip)", C_CARD2, C_TEXT, 76),
                       SCR_BI_DISK);
         return s;
     }
@@ -3759,7 +3741,19 @@ static lv_obj_t *build_adb(void) {
 
 /* ---------- Reboot ---------- */
 
-static void reboot_item(lv_obj_t *parent, const char *sym, const char *title, const char *sub, uint32_t color) {
+/* Reboot targets go to init's sys.powerctl, like TWRP's own buttons. "twrp": rb-ui exits with 3 and its start script
+ * (rb-ui-start.sh in the recovery image) brings up TWRP's UI. Previews do nothing. */
+static void reboot_cb(lv_event_t *e) {
+    const char *how = lv_event_get_user_data(e);
+    if (!live) return;
+    if (!strcmp(how, "twrp")) exit(3);
+    sync();
+    char cmd[96];
+    snprintf(cmd, sizeof cmd, "setprop sys.powerctl '%s'", how);
+    if (system(cmd)) fprintf(stderr, "rb-ui: %s failed\n", cmd);
+}
+
+static lv_obj_t *reboot_item(lv_obj_t *parent, const char *sym, const char *title, const char *sub, uint32_t color) {
     lv_obj_t *b = box(parent, C_CARD, 20);
     lv_obj_set_size(b, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(b, 22, 0);
@@ -3773,17 +3767,19 @@ static void reboot_item(lv_obj_t *parent, const char *sym, const char *title, co
     lv_obj_set_flex_grow(c, 1);
     text(c, title, &lv_font_montserrat_28, color == C_RED ? C_RED : C_TEXT);
     wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    return b;
 }
+static void reboot_to(lv_obj_t *b, const char *how) { lv_obj_add_event_cb(b, reboot_cb, LV_EVENT_CLICKED, (void *)how); }
 
 static lv_obj_t *build_reboot(void) {
-    lv_obj_t *s = screen_base();
-    status_bar(s, "Reboot", SCR_HOME);
-    reboot_item(s, LV_SYMBOL_HOME, "System", rb_get("os_name", "Android"), C_ACCENT);
-    reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT);
-    reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", rb_get("recovery_name", "Recovery partition"), C_ACCENT);
-    reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT);
+    lv_obj_t *s = scroll_screen("Reboot", SCR_HOME);
+    reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", rb_get("os_name", "Android"), C_ACCENT), "reboot,");
+    reboot_to(reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT), "reboot,recovery");
+    reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "TWRP", "Open TWRP's own screens, in this same recovery", C_ACCENT),
+              "twrp");
+    reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT), "reboot,bootloader");
     reboot_item(s, LV_SYMBOL_DRIVE, "Fastboot (userspace)", "fastbootd: flash the logical partitions inside super", C_ACCENT);
-    reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT);
+    reboot_to(reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT), "shutdown,");
     reboot_item(s, LV_SYMBOL_WARNING, "Emergency download (EDL)",
                 "Qualcomm 9008 mode. Only for unbricking with a firehose loader.", C_RED);
     const char *slot = rb_get("slot", NULL);   /* A/B phones only (BOOT_AB in the device profile) */

@@ -1,0 +1,15 @@
+#!/system/bin/sh
+# Started by robustboot.rc once TWRP's UI runs. Values in @...@ are filled from the device profile (device.env).
+# 1. Let TWRP finish its startup: wait for the SD card mount (at most 10 s; there may be no card), then 2 s more.
+i=0
+while [ $i -lt 20 ] && ! grep -q " @STORAGE_SD@ " /proc/mounts; do sleep 0.5; i=$((i + 1)); done
+sleep 2
+# 2. Take the screen: TWRP's UI and rb-ui share the framebuffer and the touchscreen
+setprop ctl.stop recovery
+sleep 1
+/system/bin/rb-ui --model /rb/model.txt --fb @DISPLAY_DEVICE@ --fb-format @DISPLAY_PIXEL_FORMAT@ \
+    --touch-name "@INPUT_TOUCH_NAME@" > /tmp/rb-ui.log 2>&1
+echo "rb-ui exited with $?" >> /tmp/rb-ui.log
+# 3. rb-ui is gone (Reboot > TWRP, or a crash): TWRP's screens come back, and stay until the next boot
+setprop rb.ui.mode twrp
+setprop ctl.start recovery

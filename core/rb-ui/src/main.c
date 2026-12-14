@@ -1,6 +1,7 @@
 /* rb-ui: RobustBoot's touch UI.
  *   rb-ui --model FILE --snapshot DIR [--width 720 --height 1280]   render every screen to DIR/<screen>.png
- *   rb-ui --model FILE [--fb /dev/graphics/fb0] [--fb-format RGBX_8888|BGRX_8888] [--touch /dev/input/eventN]
+ *   rb-ui --model FILE [--fb /dev/graphics/fb0] [--fb-format RGBX_8888|BGRX_8888] [--touch /dev/input/eventN |
+ *         --touch-name NAME]
  *         run on the phone (DISPLAY_* / touch values come from the device profile)
  */
 #include "lvgl.h"
@@ -53,6 +54,22 @@ static void snap_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
     lv_display_flush_ready(d);
 }
 
+/* The /dev/input/eventN whose device name is `name` (event numbers can change between boots) */
+static const char *find_input(const char *name) {
+    static char path[40];
+    for (int i = 0; i < 32; i++) {
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        char n[128] = "";
+        ioctl(fd, EVIOCGNAME(sizeof n), n);
+        close(fd);
+        if (!strcmp(n, name)) return path;
+    }
+    fprintf(stderr, "rb-ui: no input device named %s\n", name);
+    return NULL;
+}
+
 static uint32_t tick_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -67,6 +84,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--snapshot") && i + 1 < argc) snap = argv[++i];
         else if (!strcmp(argv[i], "--fb") && i + 1 < argc) fb = argv[++i];
         else if (!strcmp(argv[i], "--touch") && i + 1 < argc) touch = argv[++i];
+        else if (!strcmp(argv[i], "--touch-name") && i + 1 < argc) touch = find_input(argv[++i]);
         else if (!strcmp(argv[i], "--fb-format") && i + 1 < argc) fbfmt = argv[++i];
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) w = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--height") && i + 1 < argc) h = atoi(argv[++i]);

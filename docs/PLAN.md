@@ -182,6 +182,10 @@ Rules:
   Linux kind, existing partition for a role, remove, install check. Page updated.
 - [ ] rbd: unlock metadata encryption (rb-decrypt), then F2FS_IOC_RESIZE_FS shrink + GPT entry shrink; test first on
   a scratch f2fs image / the SD card, never on userdata until proven
+- [x] 2026-12-14 Plan starts from the zip (its partitions, each with Edit). RobustBoot recovery image
+  (make-recovery.sh: TWRP + rb-ui service, TWRP as fallback) tested with fastboot boot, then flashed to recovery on
+  santoni. See docs/RECOVERY-IMAGE.md.
+- [ ] rb-ui model built live by rbd (today the image carries a snapshot from the backup)
 - [ ] rbd: lock PIN hash storage; 30 s wait after 5 wrong PINs.
 - [ ] rbd: boot items (entry.prop + bootuses from the system's fstab), prepare the partition (sgdisk, mkfs) after a
   partition-table snapshot; rename and delete items.

@@ -6,10 +6,13 @@
                                           (+ Image and dtbs when the kernel is gzip with appended DTBs)
   bootimg.py swap-kernel <boot.img> <kernel> <out.img>
                                           same header, ramdisk and cmdline; a different kernel
+  bootimg.py ramdisk-add <boot.img> <out.img> <path-in-ramdisk>=<file>[:<octal mode>] ...
+                                          same image with files added to (or replaced in) the ramdisk,
+                                          owned by root; the ramdisk keeps its compression (gzip or lzma)
 
 Writes files only on the computer; nothing here talks to a phone.
 """
-import hashlib, os, struct, sys, zlib
+import gzip, hashlib, lzma, os, struct, sys, zlib
 
 MAGIC = b"ANDROID!"
 HDR = "<8s10I16s512s32s1024s"   # magic, kernel/ramdisk/second size+addr, tags, page, hdr_ver, os_ver, name, cmdline, id, extra
@@ -50,6 +53,80 @@ def build(h, kernel, ramdisk, second):
     return pad(hdr) + pad(kernel) + pad(ramdisk) + (pad(second) if second else b"")
 
 
+def unpack_ramdisk(r):
+    if r[:2] == b"\x1f\x8b":
+        return "gzip", gzip.decompress(r)
+    if r[:3] == b"\x5d\x00\x00":   # legacy .lzma ("alone") stream
+        return "lzma", lzma.decompress(r, format=lzma.FORMAT_ALONE)
+    sys.exit("ramdisk compression not handled (gzip and lzma are)")
+
+
+def pack_ramdisk(kind, data):
+    if kind == "gzip":
+        return gzip.compress(data, 9, mtime=0)
+    return lzma.compress(data, format=lzma.FORMAT_ALONE, preset=9)
+
+
+def cpio_read(data):
+    """newc cpio -> list of (name, mode, body, raw header fields)"""
+    out, o = [], 0
+    while True:
+        if data[o:o + 6] != b"070701":
+            sys.exit(f"bad cpio header at {o}")
+        f = [int(data[o + 6 + 8 * i:o + 14 + 8 * i], 16) for i in range(13)]
+        nlen, size, mode = f[11], f[6], f[1]
+        name = data[o + 110:o + 110 + nlen - 1].decode()
+        o = (o + 110 + nlen + 3) & ~3
+        body = data[o:o + size]
+        o = (o + size + 3) & ~3
+        if name == "TRAILER!!!":
+            return out
+        out.append([name, mode, body, f])
+
+
+def cpio_write(entries):
+    b, ino = bytearray(), 300000
+    for name, mode, body, f in entries + [["TRAILER!!!", 0, b"", None]]:
+        ino += 1
+        nm = name.encode() + b"\0"
+        nlink = 2 if (mode & 0o170000) == 0o040000 else 1
+        mtime = f[5] if f else 0
+        fields = [ino, mode, 0, 0, nlink, mtime, len(body), 0, 0, 0, 0, len(nm), 0]
+        b += b"070701" + b"".join(b"%08x" % v for v in fields) + nm
+        b += b"\0" * ((4 - len(b) % 4) % 4)
+        b += body
+        b += b"\0" * ((4 - len(b) % 4) % 4)
+    return bytes(b)
+
+
+def ramdisk_add(h, specs):
+    kind, data = unpack_ramdisk(h["ramdisk"])
+    ents = cpio_read(data)
+    names = {e[0]: i for i, e in enumerate(ents)}
+    for spec in specs:
+        dest, src = spec.split("=", 1)
+        mode = 0o644
+        if ":" in src:
+            src, m = src.rsplit(":", 1)
+            mode = int(m, 8)
+        dest = dest.lstrip("/")
+        parent = os.path.dirname(dest)   # make missing directories
+        parts = parent.split("/") if parent else []
+        for k in range(1, len(parts) + 1):
+            d = "/".join(parts[:k])
+            if d not in names:
+                names[d] = len(ents)
+                ents.append([d, 0o040755, b"", None])
+        e = [dest, 0o100000 | mode, open(src, "rb").read(), None]
+        if dest in names:
+            ents[names[dest]] = e
+        else:
+            names[dest] = len(ents)
+            ents.append(e)
+        print(f"  {'+' if dest else ''} /{dest} ({len(e[2])} bytes, {oct(mode)})")
+    return pack_ramdisk(kind, cpio_write(ents))
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
@@ -78,6 +155,11 @@ def main():
         kernel = open(sys.argv[3], "rb").read()
         open(sys.argv[4], "wb").write(build(h, kernel, h["ramdisk"], h["second"]))
         print("wrote", sys.argv[4])
+    elif cmd == "ramdisk-add":
+        out = sys.argv[3]
+        rd = ramdisk_add(h, sys.argv[4:])
+        open(out, "wb").write(build(h, h["kernel"], rd, h["second"]))
+        print("wrote", out)
     else:
         sys.exit(__doc__)
 

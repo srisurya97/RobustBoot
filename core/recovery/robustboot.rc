@@ -1,0 +1,17 @@
+# RobustBoot in a TWRP-based recovery image: RobustBoot's touch UI (rb-ui) takes the screen; TWRP stays in the image.
+# TWRP starts first and does its startup work (mounts, decryption services); then rb-ui-start.sh stops TWRP's UI and
+# runs rb-ui. When rb-ui exits (Reboot > TWRP, or a crash), TWRP's UI is started again.
+# Loaded by init from /system/etc/init (TWRP's init loads every .rc file there).
+
+on init
+    setprop rb.ui.mode robustboot
+
+on property:init.svc.recovery=running && property:rb.ui.mode=robustboot
+    start rb-ui
+
+service rb-ui /system/bin/sh /system/bin/rb-ui-start.sh
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0
