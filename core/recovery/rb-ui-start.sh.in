@@ -1,11 +1,17 @@
 #!/system/bin/sh
+# Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
+[ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
 # Started by robustboot.rc once TWRP's UI runs. Values in @...@ are filled from the device profile (device.env).
 # Started from the boot partition (rb.slot=boot in the command line): power-up, so the boot menu, as fast as possible
 UP=""; case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) UP=--power-up ;; esac
 # 1. Let TWRP do its startup work (mounts, decryption) behind its splash, which is RobustBoot's (twres/splash.xml).
 #    It is done when it loads its own theme (ui.xml): it is stopped right then, before it draws a screen of its own.
 #    At most 20 s; at power-up only /cache matters (boot items and settings), so at most 5 s for that.
-ST=/tmp/rb-start.status; LG=/tmp/recovery.log
+ST=/tmp/rb-start.status; LG=/tmp/recovery.log; SL=/tmp/rb-start.log
+slog() { read -r up _ < /proc/uptime; echo "[$up] $*" >> $SL; }   # the splash shows the newest lines
+export RB_START=1
+read -r up _ < /proc/uptime; echo "[$up] kernel and TWRP base started" > $SL
+echo "5 starting" > $ST
 i=0
 if [ -n "$UP" ]; then
     while [ $i -lt 50 ] && ! grep -q " /cache " /proc/mounts; do sleep 0.1; i=$((i + 1)); done
@@ -14,22 +20,27 @@ else
 fi
 # 2. Take the screen (TWRP's UI and rb-ui share the framebuffer and the touchscreen), and show the splash at once
 setprop ctl.stop recovery
-echo "starting" > $ST
+slog "TWRP's startup done (mounts, decryption); its UI stopped"
+echo "15 starting RobustBoot" > $ST
+# Faster: every core online and a governor that rises at once (recovery starts with 2 cores, "conservative")
+for c in /sys/devices/system/cpu/cpu[0-9]*; do echo 1 > $c/online 2>/dev/null; done
+for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo ondemand > $g 2>/dev/null; done
+slog "CPU: $(cat /sys/devices/system/cpu/online) online, ondemand"
 S="--fb @DISPLAY_DEVICE@ --fb-format @DISPLAY_PIXEL_FORMAT@"
 /system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
 SPLASH=$!
 # 3. What TWRP may not have mounted yet: /cache, and the SD card (the MMC disk whose type is SD; its first partition)
 B=/rb/bin
 if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
-    mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache
+    mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
 fi
 if ! grep -q " @STORAGE_SD@ " /proc/mounts; then
-    echo "looking for the SD card" > $ST
+    echo "20 looking for the SD card" > $ST
     for d in /sys/block/mmcblk*; do
         [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
         n=$(basename $d); p=/dev/block/${n}p1; [ -e $p ] || p=/dev/block/$n
         t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
-        case $t in vfat|exfat|ext4|f2fs) mkdir -p @STORAGE_SD@; mount -t $t $p @STORAGE_SD@ ;; esac
+        case $t in vfat|exfat|ext4|f2fs) mkdir -p @STORAGE_SD@; mount -t $t $p @STORAGE_SD@ && slog "SD card: $p ($t) on @STORAGE_SD@" ;; esac
     done
 fi
 # 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
@@ -38,7 +49,11 @@ fi
 n=0
 while [ $n -lt 5 ]; do
     sh /system/bin/rb-model.sh > /tmp/rb-model.txt 2>/tmp/rb-model.err || cp /rb/model.txt /tmp/rb-model.txt
-    [ -n "$SPLASH" ] && { kill $SPLASH; wait $SPLASH 2>/dev/null; SPLASH=""; }
+    if [ -n "$SPLASH" ]; then
+        slog "ready"; echo "100 ready" > $ST; sleep 0.4   # the bar reaches the end before the home screen
+        kill $SPLASH; wait $SPLASH 2>/dev/null; SPLASH=""
+    fi
+    unset RB_START
     /system/bin/rb-ui --model /tmp/rb-model.txt $S --touch-name "@INPUT_TOUCH_NAME@" $UP >> /tmp/rb-ui.log 2>&1
     echo "rb-ui exited with $?" >> /tmp/rb-ui.log
     UP=""; n=$((n + 1)); sleep 1

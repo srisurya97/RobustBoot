@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
+[ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
 # Start a system from its boot image (header v0) with kexec: the boot menu's "start". RAM only; writes nothing.
 #   rb-kexec-boot.sh <boot image: a file or a partition>        (LOAD_ONLY=1: stop after loading, for tests)
 # Progress goes to /tmp/rb-boot.status, one line per step ("ok <step>" or "fail <reason>"); rb-ui shows it.

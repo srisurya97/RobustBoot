@@ -124,6 +124,10 @@ def ramdisk_add(h, specs):
             names[dest] = len(ents)
             ents.append(e)
         print(f"  {'+' if dest else ''} /{dest} ({len(e[2])} bytes, {oct(mode)})")
+    # RAMDISK_COMPRESSION=gzip|lzma: another compression than the base image's. The kernel unpacks it at every start:
+    # lzma took 7.4 s for 19 MB on santoni, gzip a fraction of that.
+    kind = os.environ.get("RAMDISK_COMPRESSION") or kind
+    print(f"  ramdisk: {kind}")
     return pack_ramdisk(kind, cpio_write(ents))
 
 

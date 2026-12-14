@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
+[ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
 # Wi-Fi in RobustBoot: the chip started the way its OS starts it, wpa_supplicant (rb-tools) for joining, busybox
 # udhcpc for an address. rb-ui runs each command in the background and reads the state files.
 #   rb-wifi.sh on                  start the chip and wpa_supplicant (saved networks join by themselves)

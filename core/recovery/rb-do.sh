@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
+[ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
 # RobustBoot's actions: everything that writes. rb-ui runs one command at a time and shows its progress.
 #   rb-do.sh flash   <image file> <partition>          write a raw image, then read it back and compare sha256
 #   rb-do.sh format  <partition|/dev/block/X> <ext4|f2fs|vfat|exfat> [label]

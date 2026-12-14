@@ -4686,12 +4686,27 @@ static lv_obj_t *build_about(void) {
 
 /* The splash: RobustBoot starting (rb-ui --splash, until the model is built), and as a picture in TWRP's own splash
  * (made from this screen's preview), so the first thing on the screen is RobustBoot. Status: /tmp/rb-start.status */
-static lv_obj_t *splash_status;
+static lv_obj_t *splash_status, *splash_bar, *splash_pct, *splash_log;
+static char splash_seen[160];
 static void splash_tick(lv_timer_t *t) {
     (void)t;
-    char l[120];
-    if (splash_status && !rb_read_line("/tmp/rb-start.status", l, sizeof l) && l[0] &&
-        strcmp(l, lv_label_get_text(splash_status))) lv_label_set_text(splash_status, l);
+    char l[160];
+    /* "<percent> <what>" (rb-ui-start.sh, rb-model.sh at start) */
+    if (splash_status && !rb_read_line("/tmp/rb-start.status", l, sizeof l) && l[0] && strcmp(l, splash_seen)) {
+        snprintf(splash_seen, sizeof splash_seen, "%s", l);
+        char *sp = strchr(l, ' ');
+        int pct = atoi(l);
+        if (sp && pct > 0) {
+            lv_label_set_text(splash_status, sp + 1);
+            lv_bar_set_value(splash_bar, pct, LV_ANIM_ON);
+            lv_label_set_text_fmt(splash_pct, "%d%%", pct);
+        } else lv_label_set_text(splash_status, l);
+    }
+    if (splash_log) {
+        static char buf[1200];
+        log_tail("/tmp/rb-start.log", 0, 6, buf, sizeof buf);
+        if (strcmp(buf, lv_label_get_text(splash_log))) lv_label_set_text(splash_log, buf);
+    }
 }
 static lv_obj_t *build_splash(void) {
     lv_obj_t *s = brand_base();
@@ -4711,6 +4726,25 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_style_bg_color(sq, lv_color_hex(B_NAME), 0);
     lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
     splash_status = btext(st, "starting", &rb_font_mono_24, B_MONO, false);
+    lv_obj_t *br = lv_obj_create(mid);   /* the progress: a thin bar and the percent */
+    lv_obj_remove_style_all(br);
+    lv_obj_set_size(br, W * 3 / 5, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(br, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(br, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(br, 16, 0);
+    splash_bar = lv_bar_create(br);
+    lv_obj_set_height(splash_bar, 4);
+    lv_obj_set_flex_grow(splash_bar, 1);
+    lv_obj_set_style_bg_color(splash_bar, lv_color_hex(0x1a2630), 0);
+    lv_obj_set_style_bg_opa(splash_bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(splash_bar, lv_color_hex(B_NAME), LV_PART_INDICATOR);
+    lv_obj_set_style_radius(splash_bar, 2, 0);
+    lv_obj_set_style_radius(splash_bar, 2, LV_PART_INDICATOR);
+    lv_obj_set_style_anim_duration(splash_bar, 600, 0);
+    lv_bar_set_value(splash_bar, 5, LV_ANIM_OFF);
+    splash_pct = btext(br, "5%", &rb_font_mono_18, B_LABEL, false);
+    lv_obj_set_width(splash_pct, 56);
+    lv_obj_set_style_text_align(splash_pct, LV_TEXT_ALIGN_RIGHT, 0);
 
     lv_obj_t *foot = bcol(s, 8);
     lv_obj_set_style_pad_hor(foot, 26, 0);
@@ -4722,7 +4756,13 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_flex_align(vb, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     btext(vb, "version " RB_VERSION, &rb_font_reg_28, B_LABEL, false);
     btext(vb, "built by srisurya", &rb_font_reg_28, B_LABEL, false);
-    if (live) lv_timer_create(splash_tick, 250, NULL);
+    /* the start log: what is being done, the newest lines (above the footer) */
+    /* empty in the preview: its picture is TWRP's splash, shown before anything has been logged */
+    splash_log = btext(foot, "", &rb_font_mono_18, 0x4a5560, false);
+    lv_obj_set_width(splash_log, LV_PCT(100));
+    lv_obj_move_to_index(splash_log, 0);
+    lv_obj_set_style_pad_bottom(splash_log, 22, 0);
+    if (live) lv_timer_create(splash_tick, 200, NULL);
     return s;
 }
 

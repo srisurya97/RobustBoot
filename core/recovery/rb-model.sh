@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
+[ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
 # Builds rb-ui's model from the phone as it is now (run at start and after every action):
 #   rb-model.sh > /tmp/rb-model.txt
 # Device facts come from /rb/device.env and /rb/partitions.conf (copied from devices/<id>/ into the image).
@@ -9,8 +11,12 @@ BB=$B/busybox
 # text tools are called hundreds of times here: busybox's come first.
 BBDIR=/tmp/rb-bb
 [ -d $BBDIR ] || { mkdir -p $BBDIR
-    for a in cat tr sed awk grep cut sort head tail wc basename dirname ls od readlink stat uniq; do ln -sf $BB $BBDIR/$a; done; }
+    for a in cat tr sed awk grep cut sort head tail wc basename dirname ls od readlink stat uniq; do $BB ln -sf $BB $BBDIR/$a; done; }
 PATH=$BBDIR:$PATH
+# At start (RB_START=1, from rb-ui-start.sh) the splash shows progress: "<percent> <what>" in /tmp/rb-start.status,
+# and a line per finding in /tmp/rb-start.log, with the seconds since power-on
+stage() { [ -n "$RB_START" ] && echo "$*" > /tmp/rb-start.status; }
+slog() { [ -n "$RB_START" ] || return 0; read -r up _ < /proc/uptime; echo "[$up] $*" >> /tmp/rb-start.log; }
 . /rb/device.env
 PCONF=/rb/partitions.conf
 ITEMS=/cache/robustboot/items
@@ -99,9 +105,10 @@ os_detect() {
 os_detect
 
 # ---- the device ----
-echo "reading the device" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
+stage 30 reading the device
 echo "# rb-ui model, built on the phone by rb-model.sh $(date '+%F %T')"
 echo "device_name=$DEVICE_NAME"
+slog "$DEVICE_NAME ($DEVICE_CODENAME), kernel $(uname -r)"
 echo "codename=$DEVICE_CODENAME"
 echo "kernel=$(uname -r)"
 echo "guard=on"
@@ -119,7 +126,7 @@ done
 mkdir -p /tmp/rb-sideload; echo "storage=From a computer|/tmp/rb-sideload|pc"   # adb push target (RAM)
 
 # ---- disks and partitions ----
-echo "reading the partitions" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
+stage 40 reading the partitions
 for dsk in /sys/block/mmcblk* /sys/block/sd*; do
     [ -e $dsk ] || continue
     n=$(basename $dsk)
@@ -131,6 +138,7 @@ for dsk in /sys/block/mmcblk* /sys/block/sd*; do
     *) label="USB drive" ;;
     esac
     echo "disk=$n|$label|$bytes"
+    slog "$label: $n, $(( $(cat $dsk/size) / 2097152 )) GiB, $(ls -d $dsk/${n}p* $dsk/${n}[0-9]* 2>/dev/null | wc -l) partitions"
     for p in $dsk/${n}p* $dsk/${n}[0-9]*; do
         [ -e $p/partition ] || continue
         pn=$(basename $p)
@@ -159,7 +167,7 @@ c=$($BB readlink -f $BYNAME/cache 2>/dev/null)
 [ -n "$c" ] && echo "fs_cache=$c|$(fs_of $c)|"
 
 # ---- what boot holds, where RobustBoot runs from ----
-echo "reading the boot image" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
+stage 65 reading the boot image
 case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) echo "booted_from=boot partition" ;; *) echo "booted_from=recovery" ;; esac
 bi=$BYNAME/boot
 bk=$(boot_kver $bi)   # once: it unpacks the kernel
@@ -189,9 +197,10 @@ echo "lock=0"
 echo "lock_timeout=60"
 echo "magisk=none|not checked"
 echo "boot_kernel=$bk"
+slog "boot: $(boot_cmdline $bi | grep -q rb.slot=boot && echo RobustBoot || echo "$(get_set os_name "${OS_NAME_DEFAULT:-Android}"), kernel $bk")"
 
 # ---- snapshots (backups): RobustBoot-backup/<id>/SHA256SUMS on every storage ----
-echo "looking for snapshots" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
+stage 85 looking for snapshots
 last=""
 for w in "SD card:$STORAGE_SD" "Internal storage:$STORAGE_INTERNAL" "USB drive:$STORAGE_USB"; do
     wn=${w%%:*}; root=${w#*:}
@@ -210,3 +219,4 @@ for w in "SD card:$STORAGE_SD" "Internal storage:$STORAGE_INTERNAL" "USB drive:$
     done
 done
 [ -n "$last" ] && echo "last_backup=Backup $last" || echo "last_backup=No backup yet"
+slog "snapshots: ${last:-none}"
