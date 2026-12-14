@@ -88,17 +88,16 @@ mkmods(){ rm -rf "$1"; mod "$1" hosts "Systemless Hosts" v1.0 Magisk "Makes /sys
 mkmods "$D/magisk"
 mkmods "$OUTDIR/phone-magisk-demo"
 grep -v '^storage=' "$MODEL" > "$OUTDIR/model-phone.txt"
-{ echo "magisk=installed|Magisk 27.0 in boot (demo)"; echo "magisk_modules=/out/demo/magisk"; echo "magisk_demo=1"
-  echo "addons_dir=/rb/core/addons|Built in"; } >> "$MODEL"
-{ echo "magisk=$MAGISK"; echo "addons_dir=/tmp/rb-addons|Built in"; } >> "$OUTDIR/model-phone.txt"
-# the same phone model with demo modules (pushed to /tmp/rb-demo-magisk), to show the module list on a phone without Magisk
-{ grep -v '^magisk=' "$OUTDIR/model-phone.txt"; echo "magisk=installed|Magisk 27.0 in boot (demo: this phone has none)"
-  echo "magisk_modules=/tmp/rb-demo-magisk"; echo "magisk_demo=1"; } > "$OUTDIR/model-phone-magisk-demo.txt"
+{ echo "magisk=installed|Magisk 27.0 in boot (demo)"; echo "magisk_modules=/out/demo/magisk"; echo "magisk_demo=1"; } >> "$MODEL"
+echo "magisk=$MAGISK" >> "$OUTDIR/model-phone.txt"
 { echo "storage=Internal storage|/out/demo/internal|internal"      # demo: not there = locked, as on the phone
   echo "storage=SD card|/out/demo/sd|sd|vfat"                      # demo
   echo "storage=USB drive|/out/demo/usb|usb"; } >> "$MODEL"
 { [ -n "${STORAGE_INTERNAL:-}" ] && echo "storage=Internal storage|$STORAGE_INTERNAL|internal"
   [ -n "${STORAGE_SD:-}" ] && echo "storage=SD card|$STORAGE_SD|sd"
   [ -n "${STORAGE_USB:-}" ] && echo "storage=USB drive|$STORAGE_USB|usb"; true; } >> "$OUTDIR/model-phone.txt"
+# the same phone model with demo modules (pushed to /tmp/rb-demo-magisk), to show the module list on a phone without Magisk
+{ grep -v '^magisk=' "$OUTDIR/model-phone.txt"; echo "magisk=installed|Magisk 27.0 in boot (demo: this phone has none)"
+  echo "magisk_modules=/tmp/rb-demo-magisk"; echo "magisk_demo=1"; } > "$OUTDIR/model-phone-magisk-demo.txt"
 docker run --rm -v rb-tools-work:/work -v "$RB_ROOT:/rb:ro" -v "$OUTDIR:/out" -e MODEL=/out/model.txt -e SNAPSHOT=/out \
   -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" robustboot-rbtools:1 bash /rb/core/rb-ui/build.sh

@@ -103,8 +103,8 @@ rbd · **planned** = in docs/PLAN.md · **n/a** = does not apply, with the reaso
 | Restore defaults | Settings → Restore defaults | screen |
 
 ## Modules
-TWRP has no module screen (OrangeFox adds a Magisk manager). RobustBoot: Home → Modules, Magisk modules
-(on/off, remove, install, disable all for bootloops) and RobustBoot add-ons. See docs/MODULES.md.
+TWRP has no module screen (OrangeFox adds a Magisk manager). RobustBoot: Home → Modules, shown once Magisk is
+installed: Magisk modules on/off, remove, install, disable all for bootloops. See docs/MODULES.md.
 
 ## RobustBoot only (TWRP has no equivalent)
 Write guard and partition classes, snapshot manifests with sha256, critical partitions only through Advanced,

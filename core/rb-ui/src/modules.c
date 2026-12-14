@@ -1,4 +1,4 @@
-/* modules.c: Magisk modules and RobustBoot add-ons, read-only (see modules.h) */
+/* modules.c: Magisk modules, read-only (see modules.h) */
 #include "modules.h"
 #include <dirent.h>
 #include <stdio.h>
@@ -75,37 +75,5 @@ int rb_magisk_list(const char *dir, rb_module *m, int max) {
     }
     closedir(d);
     qsort(m, n, sizeof *m, by_module_name);
-    return n;
-}
-
-static int by_addon_name(const void *a, const void *b) {
-    return strcasecmp(((const rb_addon *)a)->name, ((const rb_addon *)b)->name);
-}
-
-int rb_addon_list(const char *dir, const char *source, rb_addon *a, int n, int max) {
-    DIR *d = opendir(dir);
-    if (!d) return n;
-    int first = n;
-    struct dirent *e;
-    while ((e = readdir(d)) && n < max) {
-        if (e->d_name[0] == '.') continue;
-        rb_addon *x = &a[n];
-        memset(x, 0, sizeof *x);
-        snprintf(x->dir, sizeof x->dir, "%s/%s", dir, e->d_name);
-        char prop[320], api[8] = "";
-        snprintf(prop, sizeof prop, "%s/addon.prop", x->dir);
-        if (rb_prop_get(prop, "id", x->id, sizeof x->id)) continue;   /* not an add-on */
-        if (rb_prop_get(prop, "name", x->name, sizeof x->name)) snprintf(x->name, sizeof x->name, "%s", x->id);
-        rb_prop_get(prop, "version", x->version, sizeof x->version);
-        rb_prop_get(prop, "author", x->author, sizeof x->author);
-        rb_prop_get(prop, "description", x->desc, sizeof x->desc);
-        rb_prop_get(prop, "icon", x->icon, sizeof x->icon);
-        rb_prop_get(prop, "api", api, sizeof api);
-        x->api = atoi(api);
-        snprintf(x->source, sizeof x->source, "%s", source);
-        n++;
-    }
-    closedir(d);
-    qsort(a + first, n - first, sizeof *a, by_addon_name);
     return n;
 }

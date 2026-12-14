@@ -35,7 +35,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_ADDONS, SCR_ADDON };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -274,6 +274,7 @@ static void tool_button(lv_obj_t *strip, const char *sym, const char *label, uin
 }
 
 static void modules_summary(char *out, int len);
+static bool magisk_installed(void);
 
 static void adb_summary(char *out, int len) {
     char wifi[48];
@@ -325,14 +326,16 @@ static lv_obj_t *build_home(void) {
     /* Organised by how often a job comes up: the safety net first, then the jobs a recovery is for, then
      * tools in a strip. Every TWRP main-menu entry is one tap away. */
     char mods[96];
-    modules_summary(mods, sizeof mods);
+    bool magisk = magisk_installed();
+    if (magisk) modules_summary(mods, sizeof mods);
     wide_tile(grid, LV_SYMBOL_SAVE, "Backup & Restore", br, SCR_BACKUP);
     tile(grid, LV_SYMBOL_DOWNLOAD, "Install", "Zip, image, sideload", C_GREEN, SCR_INSTALL_FROM);
     tile(grid, LV_SYMBOL_TRASH, "Wipe", "Factory reset, cache, data", C_RED, SCR_WIPE);
     tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, SCR_STORAGE);
-    tile(grid, LV_SYMBOL_GPS, "Modules", mods, C_ACCENT, SCR_MODULES);
+    if (magisk) tile(grid, LV_SYMBOL_GPS, "Modules", mods, C_ACCENT, SCR_MODULES);   /* Magisk's modules, once it is installed */
     tile(grid, LV_SYMBOL_LIST, "Boot", rb_get("boot_store", "none stored"), C_ACCENT, SCR_BOOT);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
+    if (!magisk) lv_obj_set_width(lv_obj_get_child(grid, -1), LV_PCT(100));
     lv_obj_t *strip = row(s, 12);
     tool_button(strip, LV_SYMBOL_FILE, "Logs", C_ACCENT, SCR_LOGS);
     tool_button(strip, LV_SYMBOL_KEYBOARD, "Terminal", C_ACCENT, SCR_TERMINAL);
@@ -1643,10 +1646,9 @@ static lv_obj_t *build_install_from(void) {
     const char *kinds[][2] = {
         {LV_SYMBOL_DOWNLOAD, "ROMs, GApps and other installer zips"},
         {LV_SYMBOL_GPS, "Magisk, and Magisk modules (recognised inside the zip)"},
-        {LV_SYMBOL_PLUS, "RobustBoot add-ons"},
         {LV_SYMBOL_DRIVE, ".img files, flashed to a partition you choose"},
     };
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         lv_obj_t *r = row(k, 14);
         text(r, kinds[i][0], &lv_font_montserrat_24, C_ACCENT);
         lv_obj_t *l = wrap_text(r, kinds[i][1], &lv_font_montserrat_20, C_MUTED);
@@ -1656,42 +1658,24 @@ static lv_obj_t *build_install_from(void) {
     return s;
 }
 
-/* ---------- Modules: Magisk modules and RobustBoot add-ons ---------- */
+/* ---------- Modules: shown once Magisk is installed ---------- */
 
 static rb_module MODS[RB_MAX_MODULES];
 static int nmods;   /* -1: the modules folder cannot be read */
-static rb_addon ADDONS[RB_MAX_MODULES];
-static int naddons, sel_addon = -1;
-
 static void load_modules(void) {
     nmods = rb_magisk_list(rb_get("magisk_modules", "/data/adb/modules"), MODS, RB_MAX_MODULES);
-    naddons = 0;
-    const char *v;
-    for (int k = 0; (v = rb_get_n("addons_dir", k)); k++) {   /* addons_dir=<dir>|<shown as> */
-        char dir[256] = "", src[32] = "Built in";
-        sscanf(v, "%255[^|]|%31[^|]", dir, src);
-        naddons = rb_addon_list(dir, src, ADDONS, naddons, RB_MAX_MODULES);
-    }
 }
 
 static bool magisk_installed(void) { return !strncmp(rb_get("magisk", "none"), "installed", 9); }
 
 static void modules_summary(char *out, int len) {
     load_modules();
-    char m[48];
-    if (!magisk_installed()) snprintf(m, sizeof m, "No Magisk");
-    else if (nmods < 0) snprintf(m, sizeof m, "Magisk");
-    else snprintf(m, sizeof m, "%d Magisk", nmods);
-    snprintf(out, len, "%s  " LV_SYMBOL_BULLET "  %d add-on%s", m, naddons, naddons == 1 ? "" : "s");
-}
-
-static void modules_tabs(lv_obj_t *s, int active) {
-    switch2(s, LV_SYMBOL_GPS "  Magisk", LV_SYMBOL_PLUS "  Add-ons", active, SCR_MODULES, SCR_ADDONS);
+    if (nmods < 0) snprintf(out, len, "Magisk  " LV_SYMBOL_BULLET "  unlock /data to list");
+    else snprintf(out, len, "Magisk  " LV_SYMBOL_BULLET "  %d module%s", nmods, nmods == 1 ? "" : "s");
 }
 
 static lv_obj_t *build_modules(void) {
     lv_obj_t *s = scroll_screen("Modules", SCR_HOME);
-    modules_tabs(s, 0);
     load_modules();
     /* Magisk itself lives in the boot image (magiskinit in its ramdisk) */
     lv_obj_t *c = card(s);
@@ -1761,156 +1745,6 @@ static lv_obj_t *build_modules(void) {
     lv_obj_set_flex_grow(off, 1);
     wrap_text(m, "Phone stuck at the boot logo after a module? Disable all, reboot, then switch them back on one by one.",
               &lv_font_montserrat_20, C_MUTED);
-    return s;
-}
-
-static const char *addon_symbol(const char *icon) {
-    static const struct { const char *n, *s; } map[] = {
-        {"battery", LV_SYMBOL_BATTERY_FULL}, {"power", LV_SYMBOL_POWER}, {"drive", LV_SYMBOL_DRIVE},
-        {"settings", LV_SYMBOL_SETTINGS}, {"download", LV_SYMBOL_DOWNLOAD}, {"list", LV_SYMBOL_LIST},
-        {"file", LV_SYMBOL_FILE}, {"image", LV_SYMBOL_IMAGE}, {"wifi", LV_SYMBOL_WIFI}, {"usb", LV_SYMBOL_USB},
-        {"warning", LV_SYMBOL_WARNING}, {"home", LV_SYMBOL_HOME}, {"refresh", LV_SYMBOL_REFRESH},
-    };
-    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcmp(icon, map[i].n)) return map[i].s;
-    return LV_SYMBOL_PLUS;
-}
-
-static lv_obj_t *build_addons(void) {
-    lv_obj_t *s = scroll_screen("Modules", SCR_HOME);
-    modules_tabs(s, 1);
-    load_modules();
-    lv_obj_t *c = card(s);
-    text(c, "RobustBoot add-ons", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, "New features without a new RobustBoot: a folder with addon.prop and screen.txt. Add-on actions run "
-                 "under the write guard like everything else.", &lv_font_montserrat_20, C_MUTED);
-    for (int i = 0; i < naddons; i++) {
-        const rb_addon *a = &ADDONS[i];
-        lv_obj_t *r = row(c, 14);
-        lv_obj_set_style_pad_ver(r, 10, 0);
-        text(r, addon_symbol(a->icon), &lv_font_montserrat_36, C_ACCENT);
-        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
-        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_flex_grow(col, 1);
-        lv_obj_set_width(col, 1);
-        text(col, a->name, &lv_font_montserrat_24, C_TEXT);
-        char t[160];
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", a->version, a->author, a->source);
-        text(col, t, &lv_font_montserrat_20, C_MUTED);
-        wrap_text(col, a->desc, &lv_font_montserrat_20, C_MUTED);
-        text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
-        on_pick(r, SCR_ADDON, &sel_addon, i);
-    }
-    if (!naddons) wrap_text(c, "None found.", &lv_font_montserrat_20, C_MUTED);
-    on_tap(button(s, LV_SYMBOL_PLUS "  Add from storage", C_CARD, C_TEXT, 76), SCR_INSTALL_FROM);
-    return s;
-}
-
-/* One add-on's screen, drawn from its screen.txt. Values come from files (/sys ...) and are re-read every
- * second while the screen is open. */
-#define RB_MAX_LIVE 24
-static struct { lv_obj_t *label; char path[200], unit[12]; double div; } LIVE[RB_MAX_LIVE];
-static int nlive;
-
-static void live_value(int i) {
-    char raw[64], out[80];
-    if (rb_read_line(LIVE[i].path, raw, sizeof raw)) { lv_label_set_text(LIVE[i].label, "not available"); return; }
-    if (LIVE[i].div > 0) {
-        snprintf(out, sizeof out, "%.2f", atof(raw) / LIVE[i].div);
-        char *e = out + strlen(out) - 1;   /* 4.30 -> 4.3, 33.00 -> 33 */
-        while (*e == '0') *e-- = 0;
-        if (*e == '.') *e = 0;
-    } else snprintf(out, sizeof out, "%s", raw);
-    if (LIVE[i].unit[0]) { strncat(out, " ", sizeof out - strlen(out) - 1); strncat(out, LIVE[i].unit, sizeof out - strlen(out) - 1); }
-    lv_label_set_text(LIVE[i].label, out);
-}
-
-static void addon_tick(lv_timer_t *t) {
-    (void)t;
-    if (current != SCR_ADDON) return;
-    for (int i = 0; i < nlive; i++) live_value(i);
-}
-
-/* split "a|b|c" into at most n fields, in place */
-static int fields(char *line, char **f, int n) {
-    int k = 0;
-    f[k++] = line;
-    for (char *p = line; *p && k < n; p++) if (*p == '|') { *p = 0; f[k++] = p + 1; }
-    for (int i = k; i < n; i++) f[i] = "";
-    return k;
-}
-
-static lv_obj_t *build_addon(void) {
-    nlive = 0;
-    load_modules();
-    if (sel_addon < 0 || sel_addon >= naddons) sel_addon = naddons ? 0 : -1;
-    if (sel_addon < 0) return build_addons();
-    const rb_addon *a = &ADDONS[sel_addon];
-    lv_obj_t *s = scroll_screen(a->name, SCR_ADDONS);
-    if (a->api > 1) {
-        wrap_text(card(s), "This add-on needs a newer RobustBoot.", &lv_font_montserrat_24, C_AMBER);
-        return s;
-    }
-    char path[320], line[400];
-    snprintf(path, sizeof path, "%s/screen.txt", a->dir);
-    FILE *f = fopen(path, "r");
-    if (!f) { wrap_text(card(s), "screen.txt is missing.", &lv_font_montserrat_24, C_RED); return s; }
-    lv_obj_t *c = NULL;
-    int n = 0;
-    while (fgets(line, sizeof line, f)) {
-        n++;
-        line[strcspn(line, "\r\n")] = 0;
-        if (!line[0] || line[0] == '#') continue;
-        char *arg = strchr(line, ' ');
-        if (arg) *arg++ = 0; else arg = "";
-        char *fl[4];
-        if (!strcmp(line, "card")) {
-            c = card(s);
-            if (*arg) text(c, arg, &lv_font_montserrat_28, C_TEXT);
-            continue;
-        }
-        if (!c) c = card(s);
-        if (!strcmp(line, "text")) {
-            wrap_text(c, arg, &lv_font_montserrat_20, C_MUTED);
-        } else if (!strcmp(line, "value")) {           /* value Label|file:/path|unit|divide-by */
-            fields(arg, fl, 4);
-            lv_obj_t *r = row(c, 12);
-            text(r, fl[0], &lv_font_montserrat_24, C_TEXT);
-            spacer(r);
-            lv_obj_t *v = text(r, "", &lv_font_montserrat_24, C_ACCENT);
-            if (!strncmp(fl[1], "file:", 5) && nlive < RB_MAX_LIVE) {
-                LIVE[nlive].label = v;
-                snprintf(LIVE[nlive].path, sizeof LIVE[nlive].path, "%s", fl[1] + 5);
-                snprintf(LIVE[nlive].unit, sizeof LIVE[nlive].unit, "%s", fl[2]);
-                LIVE[nlive].div = atof(fl[3]);
-                live_value(nlive++);
-            } else lv_label_set_text(v, fl[1]);
-        } else if (!strcmp(line, "toggle")) {          /* toggle Label|sub|file:/path=on-value */
-            fields(arg, fl, 3);
-            bool on = false;
-            char *eq = strrchr(fl[2], '=');
-            if (!strncmp(fl[2], "file:", 5) && eq) {
-                *eq = 0;
-                char raw[64];
-                on = !rb_read_line(fl[2] + 5, raw, sizeof raw) && !strcmp(raw, eq + 1);
-            }
-            toggle_row(c, fl[0], fl[1][0] ? fl[1] : NULL, on);
-        } else if (!strcmp(line, "button")) {          /* button Label|action|danger */
-            fields(arg, fl, 3);
-            bool danger = !strcmp(fl[2], "danger");
-            button(c, fl[0], danger ? C_CARD2 : C_ACCENT, danger ? C_RED : 0xffffff, 72);
-        } else {
-            char t[96];
-            snprintf(t, sizeof t, "screen.txt line %d: \"%s\" is not known", n, line);
-            text(c, t, &lv_font_montserrat_20, C_RED);
-        }
-    }
-    fclose(f);
-    char t[160];
-    snprintf(t, sizeof t, "%s %s  " LV_SYMBOL_BULLET "  %s%s", a->id, a->version, a->source,
-             nlive ? "  " LV_SYMBOL_BULLET "  values read live" : "");
-    lv_obj_t *foot = text(s, t, &lv_font_montserrat_20, C_MUTED);
-    lv_obj_set_width(foot, LV_PCT(100));
-    lv_obj_set_style_text_align(foot, LV_TEXT_ALIGN_CENTER, 0);
     return s;
 }
 
@@ -2156,8 +1990,6 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"settings", build_settings},
     {"install-from", build_install_from},
     {"modules", build_modules},
-    {"addons", build_addons},
-    {"addon", build_addon},
 };
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
@@ -2175,7 +2007,6 @@ void rb_ui_init(rb_model *m, bool on_phone) {
     M = m;
     live = on_phone;
     load_snapshots();
-    lv_timer_create(addon_tick, 1000, NULL);
     if (live) {
         rb_adb_ensure_usb();
         rb_adb_read(&ADB);

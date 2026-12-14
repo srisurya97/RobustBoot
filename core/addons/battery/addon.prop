@@ -1,7 +1,0 @@
-id=battery
-name=Battery
-version=1.0
-author=RobustBoot
-description=Charge, health and wear, read from the kernel's power_supply class
-icon=battery
-api=1

@@ -1,7 +1,0 @@
-id=system-info
-name=System
-version=1.0
-author=RobustBoot
-description=Kernel, uptime and CPUs of the running RobustBoot
-icon=list
-api=1
