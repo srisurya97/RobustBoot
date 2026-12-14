@@ -5,6 +5,7 @@
 #include "model.h"
 #include "storage.h"
 #include "modules.h"
+#include "disks.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -35,7 +36,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_PLACE, SCR_RB_INSTALL, SCR_RB_UNINSTALL };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -384,7 +385,7 @@ static lv_obj_t *build_home(void) {
     if (magisk) tile(grid, LV_SYMBOL_GPS, "Modules", mods, C_ACCENT, SCR_MODULES);   /* Magisk's modules, once it is installed */
     char boots[96];
     load_boots();
-    if (nboots) snprintf(boots, sizeof boots, "%d system%s  " LV_SYMBOL_BULLET "  %s", nboots, nboots == 1 ? "" : "s",
+    if (nboots) snprintf(boots, sizeof boots, "%d boot item%s  " LV_SYMBOL_BULLET "  %s", nboots, nboots == 1 ? "" : "s",
                          BOOTS[default_boot()].name);
     else if (!rb_in_boot()) snprintf(boots, sizeof boots, "%s starts directly", data_os());
     else snprintf(boots, sizeof boots, "Boot menu");
@@ -1359,18 +1360,10 @@ static lv_obj_t *build_wipe_confirm(void) {
 
 /* ---------- Install a zip (TWRP: flash_confirm, zip queue, options) ---------- */
 
-/* Installing: update a system already in the boot menu, or add a new one. A new system needs its own space;
- * where it goes is chosen here (see docs/BOOT-MENU.md, "Installing a system"). */
-static int inst_target = 0;     /* 0: update the default system, 1: a new system */
-static int inst_place = 0;      /* 0: new internal partition (userdata shrinks), 1: SD card ext4 partition */
-static int inst_gib = 8;        /* size of the new system's space */
-static lv_obj_t *build_place(void);
-
-static const char *place_name(char *out, int len) {
-    if (inst_place == 0) snprintf(out, len, "Internal eMMC, new %d GiB partition", inst_gib);
-    else snprintf(out, len, "SD card, %d GiB ext4 partition", inst_gib);
-    return out;
-}
+/* Installing: into a boot item that exists (an update), or into a new boot item made in the boot item editor */
+static int inst_target = 0;     /* index into BOOTS */
+static bool bi_just_saved;
+static int bi_back = SCR_BOOT;  /* where the boot item editor returns to */
 
 static void choice_row(lv_obj_t *parent, bool on, const char *title, const char *sub, int *dst, int val, int target) {
     lv_obj_t *r = row_box(parent, C_CARD2, 16, 14);
@@ -1413,24 +1406,24 @@ static lv_obj_t *build_install(void) {
     lv_obj_t *tg = card(s);
     text(tg, "Install to", &lv_font_montserrat_28, C_TEXT);
     load_boots();
-    char t[160], pl[96];
-    int d = default_boot();
-    snprintf(t, sizeof t, "%s (update)", d >= 0 ? BOOTS[d].name : "The current system");
-    choice_row(tg, inst_target == 0, t, "Replaces that system; its entry in the boot menu gets the new boot image",
-               &inst_target, 0, SCR_INSTALL);
-    choice_row(tg, inst_target == 1, "A new system", "Gets its own space and its own entry in the boot menu",
-               &inst_target, 1, SCR_INSTALL);
-    if (inst_target == 1) {
-        lv_obj_t *w = row(tg, 12);
-        lv_obj_set_style_pad_ver(w, 6, 0);
-        text(w, "Lives in", &lv_font_montserrat_24, C_TEXT);
-        lv_obj_t *v = wrap_text(w, place_name(pl, sizeof pl), &lv_font_montserrat_20, C_ACCENT);
-        lv_obj_set_flex_grow(v, 1);
-        lv_obj_set_width(v, 1);
-        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
-        text(w, LV_SYMBOL_RIGHT, &lv_font_montserrat_20, C_MUTED);
-        on_tap(w, SCR_PLACE);
+    if (bi_just_saved) { inst_target = nboots - 1; bi_just_saved = false; }
+    if (inst_target >= nboots) inst_target = 0;
+    char t[160];
+    for (int i = 0; i < nboots; i++) {
+        snprintf(t, sizeof t, "%s%s", BOOTS[i].name, strcmp(BOOTS[i].id, "new") ? " (update)" : "");
+        choice_row(tg, inst_target == i, t, strcmp(BOOTS[i].id, "new") ? "Its boot image in the menu is replaced"
+                                                                       : BOOTS[i].where, &inst_target, i, SCR_INSTALL);
     }
+    lv_obj_t *nb = row_box(tg, C_CARD2, 16, 14);
+    lv_obj_set_style_pad_all(nb, 16, 0);
+    text(nb, LV_SYMBOL_PLUS, &lv_font_montserrat_24, C_ACCENT);
+    lv_obj_t *nc = column(box(nb, C_CARD2, 0), 2);
+    lv_obj_set_size(nc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(nc, 1);
+    lv_obj_set_width(nc, 1);
+    text(nc, "New boot item", &lv_font_montserrat_24, C_TEXT);
+    wrap_text(nc, "Name it and give it its own partition, on any storage", &lv_font_montserrat_20, C_MUTED);
+    on_pick(nb, SCR_BI_EDIT, &bi_back, SCR_INSTALL);
 
     lv_obj_t *o = card(s);
     text(o, "Options", &lv_font_montserrat_28, C_TEXT);
@@ -1442,106 +1435,6 @@ static lv_obj_t *build_install(void) {
     wrap_text(o, "A snapshot of boot and system is offered first, so a bad zip can be undone.", &lv_font_montserrat_20,
               C_MUTED);
     slide_to(s, "Slide to install");
-    return s;
-}
-
-/* Where a new system lives. Sizes in GiB; the internal option takes the space from the end of userdata. */
-static lv_obj_t *build_place(void) {
-    lv_obj_t *s = scroll_screen("Where it lives", SCR_INSTALL);
-    uint64_t ud = 0;
-    for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "userdata")) ud = M->parts[i].bytes;
-    const rb_storage *sd = NULL;
-    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
-    for (int k = 0; k < nstor; k++) if (!strcmp(STOR[k].kind, "sd")) sd = &STOR[k];
-    uint64_t want = (uint64_t)inst_gib << 30;
-    char t[220], a[32], b[32], c2[32];
-
-    /* B: a new partition after a smaller userdata */
-    lv_obj_t *ic = card(s);
-    const char *os = data_os();
-    char sub[160];
-    snprintf(sub, sizeof sub, "Shrinks userdata (%s's data) on the eMMC to make a new partition. Fastest", os);
-    choice_row(ic, inst_place == 0, "Resize Android's internal eMMC", sub, &inst_place, 0, SCR_PLACE);
-    if (ud) {
-        rb_human_size(ud, a, sizeof a);
-        rb_human_size(ud > want ? ud - want : 0, b, sizeof b);
-        snprintf(t, sizeof t, "userdata %s " LV_SYMBOL_RIGHT " %s", a, b);
-        text(ic, t, &lv_font_montserrat_20, C_TEXT);
-        bar(ic, ud ? (int)((ud - want) * 100 / ud) : 0, C_ACCENT, 14);
-    }
-    if (inst_place == 0) {
-        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Erases %s's data: apps, settings, and the photos and downloads "
-                 "in internal storage. Copy your files off first; a snapshot of the rest is made before.", os);
-        wrap_text(ic, t, &lv_font_montserrat_20, C_RED);
-        wrap_text(ic, "Only the end of the partition table changes: userdata gets smaller and the new partition goes "
-                      "after it.", &lv_font_montserrat_20, C_MUTED);
-    }
-
-    /* A: an ext4 partition on the SD card */
-    lv_obj_t *sc = card(s);
-    snprintf(sub, sizeof sub, "An ext4 partition on the card. %s and the eMMC stay untouched", os);
-    choice_row(sc, inst_place == 1, "To the SD card", sub, &inst_place, 1, SCR_PLACE);
-    if (sd && sd->mounted) {
-        rb_human_size(sd->total, a, sizeof a);
-        rb_human_size(sd->avail, b, sizeof b);
-        snprintf(t, sizeof t, "Card: %s, %s free", a, b);
-        text(sc, t, &lv_font_montserrat_20, C_TEXT);
-        if (inst_place == 1) {
-            if (sd->total < want + (1ull << 30)) {
-                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Too small for %d GiB: use a bigger card or a smaller size",
-                         inst_gib);
-                wrap_text(sc, t, &lv_font_montserrat_20, C_RED);
-            } else {
-                rb_human_size(sd->total - want, c2, sizeof c2);
-                snprintf(t, sizeof t, "The card is split: %s stays for your files, %d GiB for the system. Its files "
-                         "are copied off and back.", c2, inst_gib);
-                wrap_text(sc, t, &lv_font_montserrat_20, C_MUTED);
-                uint64_t used = sd->total - sd->avail;
-                if (used > sd->total - want) {
-                    char u[32];
-                    rb_human_size(used, u, sizeof u);
-                    snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Your files (%s) will not fit in the %s left: move some "
-                             "off the card first", u, c2);
-                    wrap_text(sc, t, &lv_font_montserrat_20, C_AMBER);
-                }
-            }
-            wrap_text(sc, "Slower than internal storage. Without the card, the system is not in the menu.",
-                      &lv_font_montserrat_20, C_MUTED);
-        }
-    } else {
-        text(sc, "No SD card in the phone", &lv_font_montserrat_20, C_MUTED);
-    }
-
-    /* C: not yet */
-    lv_obj_t *cc = card(s);
-    lv_obj_t *cr = row(cc, 14);
-    text(cr, " ", &lv_font_montserrat_24, C_MUTED);
-    lv_obj_t *ccol = column(box(cr, C_CARD, 0), 2);
-    lv_obj_set_size(ccol, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_grow(ccol, 1);
-    lv_obj_set_width(ccol, 1);
-    snprintf(sub, sizeof sub, "Inside %s's data", os);
-    text(ccol, sub, &lv_font_montserrat_24, C_MUTED);
-    wrap_text(ccol, "Later: needs Android's encryption keys outside Android", &lv_font_montserrat_20, C_MUTED);
-
-    /* Size */
-    lv_obj_t *zc = card(s);
-    lv_obj_t *zr = row(zc, 12);
-    text(zr, "Size", &lv_font_montserrat_28, C_TEXT);
-    spacer(zr);
-    lv_obj_t *mi = small_button(zr, LV_SYMBOL_MINUS, inst_gib > 4 ? C_TEXT : C_MUTED);
-    if (inst_gib > 4) on_pick(mi, SCR_PLACE, &inst_gib, inst_gib - 4);
-    snprintf(t, sizeof t, "%d GiB", inst_gib);
-    text(zr, t, &lv_font_montserrat_28, C_ACCENT);
-    lv_obj_t *pl = small_button(zr, LV_SYMBOL_PLUS, inst_gib < 16 ? C_TEXT : C_MUTED);
-    if (inst_gib < 16) on_pick(pl, SCR_PLACE, &inst_gib, inst_gib + 4);
-    wrap_text(zc, "Holds the system and its own data. The installer says how much it needs before anything is written.",
-              &lv_font_montserrat_20, C_MUTED);
-    bool fits = inst_place == 0 ? ud > want + (8ull << 30)   /* the Android system keeps at least 8 GiB */
-                                : sd && sd->mounted && sd->total >= want + (1ull << 30);
-    lv_obj_t *use = button(s, fits ? LV_SYMBOL_OK "  Use this" : "Does not fit: change the size or the place",
-                           fits ? C_ACCENT : C_CARD, fits ? 0xffffff : C_MUTED, 84);
-    if (fits) on_tap(use, SCR_INSTALL);
     return s;
 }
 
@@ -1683,6 +1576,7 @@ static lv_obj_t *menu_count_label, *menu_bar;
 static int menu_wait;
 static lv_timer_t *menu_timer;
 
+static void bi_append(void);
 static int load_boots(void) {
     nboots = 0;
     const char *v;
@@ -1692,6 +1586,7 @@ static int load_boots(void) {
         if (sscanf(v, "%23[^|]|%47[^|]|%11[^|]|%63[^|]|%95[^|]|%31[^|]", b->id, b->name, b->kind, b->kernel, b->where,
                    b->flags) >= 5) nboots++;
     }
+    bi_append();
     return nboots;
 }
 
@@ -1725,7 +1620,8 @@ static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
     char t[200];
     snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  %s", b->where);
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
-    snprintf(t, sizeof t, "kernel %s", b->kernel);
+    if (b->kernel[0]) snprintf(t, sizeof t, "kernel %s", b->kernel);
+    else snprintf(t, sizeof t, "Nothing installed yet: install a zip or a boot image into it");
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (def) chip(r, "default", C_GREEN);
     if (target >= 0) on_pick(r, target, &sel_boot, i);
@@ -1779,14 +1675,14 @@ static lv_obj_t *build_boot(void) {
 
     lv_obj_t *m = card(s);
     lv_obj_t *mh = row(m, 12);
-    text(mh, "Systems in the boot menu", &lv_font_montserrat_28, C_TEXT);
+    text(mh, "Boot items", &lv_font_montserrat_28, C_TEXT);
     wrap_text(m, "Tap one to start it now. The green one starts by itself at power-up.", &lv_font_montserrat_20, C_MUTED);
     for (int i = 0; i < nboots; i++) boot_row(m, i, false, SCR_BOOTING);
-    if (!nboots) wrap_text(m, "None yet: add a boot image.", &lv_font_montserrat_20, C_MUTED);
+    if (!nboots) wrap_text(m, "None yet: make a boot item.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *ar = row(m, 12);
-    lv_obj_t *add = button(ar, LV_SYMBOL_PLUS "  Add a system", C_CARD2, C_TEXT, 68);
+    lv_obj_t *add = button(ar, LV_SYMBOL_PLUS "  New boot item", C_CARD2, C_TEXT, 68);
     lv_obj_set_flex_grow(add, 1);
-    on_tap(add, SCR_FILES);
+    on_pick(add, SCR_BI_EDIT, &bi_back, SCR_BOOT);
     lv_obj_t *show = button(ar, LV_SYMBOL_LIST "  Show the menu", C_CARD2, C_TEXT, 68);
     lv_obj_set_flex_grow(show, 1);
     on_tap(show, SCR_BOOTMENU);
@@ -1855,6 +1751,32 @@ static lv_obj_t *build_rb_install(void) {
     boot_os(n, sizeof n, k, sizeof k, &img);
     rb_human_size(part_bytes("boot"), a, sizeof a);
     rb_human_size(img, b2, sizeof b2);
+
+    /* What installing into boot gives */
+    lv_obj_t *f = card(s);
+    text(f, "What you get", &lv_font_montserrat_28, C_TEXT);
+    struct { const char *sym, *what, *detail; } feat[] = {
+        {LV_SYMBOL_LIST, "A boot menu at power-up", "Pick what to start, or let the default start after a countdown"},
+        {LV_SYMBOL_PLUS, "Multi-boot", "Make boot items with your own names. Each gets its own partition on the "
+                                       "eMMC, an SD card or a USB drive, prepared here: format or resize"},
+        {LV_SYMBOL_HOME, "Your system stays", "It is the first boot item and the default"},
+        {LV_SYMBOL_REFRESH, "Safe starts", "A start that fails shows the menu next time. Volume Down at power-up "
+                                           "opens RobustBoot"},
+        {LV_SYMBOL_DOWNLOAD, "Updates without losing it", "Zips install into a boot item; RobustBoot stays in boot"},
+    };
+    for (unsigned i = 0; i < sizeof feat / sizeof feat[0]; i++) {
+        lv_obj_t *r = row(f, 14);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_t *ic = text(r, feat[i].sym, &lv_font_montserrat_24, C_ACCENT);
+        lv_obj_set_width(ic, 32);
+        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+        lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        lv_obj_set_width(col, 1);
+        text(col, feat[i].what, &lv_font_montserrat_24, C_TEXT);
+        wrap_text(col, feat[i].detail, &lv_font_montserrat_20, C_MUTED);
+    }
 
     snprintf(t, sizeof t, "%s will not stop booting", n);
     lv_obj_t *g = safe_card(s, t, "");
@@ -1937,6 +1859,408 @@ static lv_obj_t *build_rb_uninstall(void) {
     lv_obj_t *o = card(s);
     toggle_row(o, "Keep the saved boot images", "So RobustBoot can be installed again with the same menu", true);
     slide_to(s, "Slide to uninstall");
+    return s;
+}
+
+
+/* ---------- Boot items: make one, name it, and prepare its partition ----------
+ * Generic: no OS or partition is assumed. The current system is listed as the first boot item; a new item gets a
+ * name the user types and a partition the user picks on any disk, with what happens to it (format, shrink and add
+ * a new partition after it, a free gap, or use as it is). What each boot item uses comes from the model:
+ *   bootuses=<id>|<partition>:<role>,...   role: sys (the system itself), data, cache, fw (hardware firmware),
+ *                                          meta (encryption metadata)
+ */
+static char bi_name[40] = "My system";
+static int bi_disk = 0, bi_part = -1, bi_act = 0, bi_fs = 0, bi_gib = 8, bi_all = 0;
+static int bi_saved = 0;
+static rb_disks DK;
+static const char *bi_fsname[2] = {"ext4", "f2fs"};
+
+static const char *uses_role(const char *bootid, const char *part) {
+    static char r[8];
+    const char *v;
+    for (int k = 0; (v = rb_get_n("bootuses", k)); k++) {
+        size_t l = strlen(bootid);
+        if (strncmp(v, bootid, l) || v[l] != '|') continue;
+        const char *q = v + l + 1;
+        while (*q) {
+            const char *c = strchr(q, ':');
+            if (!c) break;
+            if ((size_t)(c - q) == strlen(part) && !strncmp(q, part, c - q)) {
+                sscanf(c + 1, "%7[^,]", r);
+                return r;
+            }
+            q = strchr(c, ',');
+            if (!q) break;
+            q++;
+        }
+    }
+    return NULL;
+}
+
+/* Why a partition cannot be used for a boot item, or NULL */
+static const char *locked_why(const rb_dpart *p) {
+    if (p->gap) return NULL;
+    for (int i = 0; i < M->nparts; i++)
+        if (!strcmp(M->parts[i].name, p->name)) {
+            if (M->parts[i].cls == RB_PART_PROTECTED) return "Bootloader and firmware: locked by the guard";
+            if (M->parts[i].cls == RB_PART_IDENTITY) return "Identity (IMEI, calibration, keys): locked";
+        }
+    if (!strcmp(p->name, "boot") || !strcmp(p->name, "recovery")) return "RobustBoot starts from here";
+    for (int i = 0; i < nboots; i++) {
+        const char *r = uses_role(BOOTS[i].id, p->name);
+        if (r && !strcmp(r, "fw")) return "Hardware firmware every system needs";
+        if (r && !strcmp(r, "meta")) return "Encryption metadata of a system";
+    }
+    return NULL;
+}
+
+static bool bi_disk_present(int k) { return k >= 0 && k < DK.ndisks; }
+
+static void bi_where(char *out, int len) {
+    if (bi_part < 0 || bi_part >= DK.nparts) { snprintf(out, len, "Not chosen yet"); return; }
+    const rb_dpart *p = &DK.part[bi_part];
+    char a[32];
+    if (p->gap) {
+        snprintf(out, len, "%s: new %d GiB partition in free space", DK.disk[p->disk].label, bi_gib);
+        return;
+    }
+    rb_human_size(p->bytes, a, sizeof a);
+    if (bi_act == 0) snprintf(out, len, "%s: %s (%s), formatted %s", DK.disk[p->disk].label, p->name[0] ? p->name : p->dev,
+                              a, bi_fsname[bi_fs]);
+    else if (bi_act == 1) snprintf(out, len, "%s: new %d GiB partition after a smaller %s", DK.disk[p->disk].label,
+                                   bi_gib, p->name[0] ? p->name : p->dev);
+    else snprintf(out, len, "%s: %s (%s), as it is", DK.disk[p->disk].label, p->name[0] ? p->name : p->dev, a);
+}
+
+static void bi_append(void) {
+    if (!bi_saved || nboots >= 8) return;
+    boot_entry *b = &BOOTS[nboots++];
+    memset(b, 0, sizeof *b);
+    snprintf(b->id, sizeof b->id, "new");
+    snprintf(b->name, sizeof b->name, "%s", bi_name);
+    snprintf(b->kind, sizeof b->kind, "linux");
+    b->kernel[0] = 0;   /* nothing installed yet */
+    char w[96];
+    bi_where(w, sizeof w);
+    snprintf(b->where, sizeof b->where, "%s", w);
+}
+
+static void bi_save_cb(lv_event_t *e) {
+    (void)e;
+    bi_saved = 1;
+    bi_just_saved = bi_back == SCR_INSTALL;
+    lv_async_call(go_now, (void *)(intptr_t)bi_back);
+}
+
+static lv_obj_t *bi_name_ta;
+static void bi_name_ok(lv_event_t *e) {
+    (void)e;
+    const char *v = bi_name_ta ? lv_textarea_get_text(bi_name_ta) : "";
+    if (v && v[0]) snprintf(bi_name, sizeof bi_name, "%s", v);
+    bi_name_ta = NULL;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BI_EDIT);
+}
+
+static lv_obj_t *build_bi_name(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Name", SCR_BI_EDIT);
+    lv_obj_t *c = card(s);
+    text(c, "Name in the boot menu", &lv_font_montserrat_24, C_TEXT);
+    bi_name_ta = lv_textarea_create(c);
+    lv_obj_set_size(bi_name_ta, LV_PCT(100), 70);
+    lv_textarea_set_one_line(bi_name_ta, true);
+    lv_textarea_set_max_length(bi_name_ta, sizeof bi_name - 1);
+    lv_textarea_set_text(bi_name_ta, bi_name);
+    lv_obj_set_style_text_font(bi_name_ta, &lv_font_montserrat_24, 0);
+    wrap_text(c, "Any name: it is only what the menu shows.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *ok = button(s, LV_SYMBOL_OK "  Done", C_ACCENT, 0xffffff, 76);
+    lv_obj_add_event_cb(ok, bi_name_ok, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *kb = lv_keyboard_create(s);
+    lv_obj_set_size(kb, LV_PCT(100), 420);
+    lv_keyboard_set_textarea(kb, bi_name_ta);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_24, 0);
+    lv_obj_add_event_cb(kb, bi_name_ok, LV_EVENT_READY, NULL);
+    return s;
+}
+
+static lv_obj_t *build_bi_edit(void) {
+    lv_obj_t *s = scroll_screen("New boot item", bi_back);
+    load_boots();
+    rb_disks_load(&DK, live);
+    char t[200];
+
+    lv_obj_t *nc = card(s);
+    text(nc, "Name", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *nr = row(nc, 12);
+    lv_obj_t *nm = wrap_text(nr, bi_name, &lv_font_montserrat_28, C_TEXT);
+    lv_obj_set_flex_grow(nm, 1);
+    lv_obj_set_width(nm, 1);
+    on_tap(small_button(nr, LV_SYMBOL_EDIT " Rename", C_ACCENT), SCR_BI_NAME);
+
+    lv_obj_t *wc = card(s);
+    text(wc, "Its partition", &lv_font_montserrat_20, C_MUTED);
+    bi_where(t, sizeof t);
+    wrap_text(wc, t, &lv_font_montserrat_24, bi_part < 0 ? C_MUTED : C_TEXT);
+    if (bi_part >= 0 && bi_part < DK.nparts && !DK.part[bi_part].gap && bi_act != 2) {
+        const rb_dpart *p = &DK.part[bi_part];
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Everything in %s is erased when this item is installed",
+                 p->name[0] ? p->name : p->dev);
+        wrap_text(wc, t, &lv_font_montserrat_20, C_AMBER);
+    }
+    on_tap(button(wc, bi_part < 0 ? LV_SYMBOL_DRIVE "  Choose a partition" : LV_SYMBOL_DRIVE "  Change",
+                  C_CARD2, C_TEXT, 68), SCR_BI_DISK);
+
+    lv_obj_t *sc = card(s);
+    text(sc, "What it starts", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(sc, "Install a zip into it, or give it a boot image. Both can be done later, from Install.",
+              &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *br = row(sc, 12);
+    lv_obj_t *zb = button(br, LV_SYMBOL_DOWNLOAD "  Zip", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(zb, 1);
+    on_tap(zb, SCR_INSTALL_FROM);
+    lv_obj_t *ib = button(br, LV_SYMBOL_FILE "  Boot image", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(ib, 1);
+    on_tap(ib, SCR_FILES);
+
+    lv_obj_t *oc = card(s);
+    toggle_row(oc, "Make it the default", "Starts by itself at power-up", false);
+
+    bool ready = bi_part >= 0;
+    lv_obj_t *sv = button(s, ready ? LV_SYMBOL_OK "  Save the boot item" : "Choose a partition first",
+                          ready ? C_ACCENT : C_CARD, ready ? 0xffffff : C_MUTED, 84);
+    if (ready) lv_obj_add_event_cb(sv, bi_save_cb, LV_EVENT_CLICKED, NULL);
+    wrap_text(s, "Nothing is written when saving. The partition is prepared when the first zip or image is "
+                 "installed, after a snapshot of the partition table.", &lv_font_montserrat_20, C_MUTED);
+    return s;
+}
+
+/* One horizontal map of a disk: partitions to scale; runs of tiny ones are drawn as one grey piece */
+static uint32_t part_color(const rb_dpart *p, int idx) {
+    if (idx == bi_part) return C_AMBER;
+    if (p->gap) return C_GREEN;
+    if (locked_why(p)) return 0x4b5563;
+    for (int i = 0; i < nboots; i++) if (uses_role(BOOTS[i].id, p->name)) return C_ACCENT;
+    return 0x14b8a6;
+}
+
+static void disk_map(lv_obj_t *parent, int k) {
+    lv_obj_t *m = box(parent, C_BG, 8);
+    lv_obj_set_size(m, LV_PCT(100), 44);
+    lv_obj_set_flex_flow(m, LV_FLEX_FLOW_ROW);
+    lv_obj_set_style_pad_all(m, 0, 0);
+    lv_obj_set_style_pad_column(m, 2, 0);
+    lv_obj_set_style_clip_corner(m, true, 0);
+    const int w = W - 4 * PAD - 8;
+    uint64_t tot = DK.disk[k].bytes ? DK.disk[k].bytes : 1, run = 0;
+    for (int i = 0; i <= DK.nparts; i++) {
+        bool mine = i < DK.nparts && DK.part[i].disk == k;
+        if (i < DK.nparts && !mine) continue;
+        bool tiny = mine && DK.part[i].bytes * w / tot < 6;
+        if (tiny) { run += DK.part[i].bytes; continue; }
+        if (run) {
+            lv_obj_t *g = box(m, 0x4b5563, 0);
+            lv_obj_set_size(g, LV_MAX(4, (int)(run * w / tot)), LV_PCT(100));
+            run = 0;
+        }
+        if (!mine) break;
+        lv_obj_t *seg = box(m, part_color(&DK.part[i], i), 0);
+        lv_obj_set_size(seg, (int)(DK.part[i].bytes * w / tot), LV_PCT(100));
+        if (!locked_why(&DK.part[i])) on_pick(seg, SCR_BI_DISK, &bi_part, i);
+    }
+}
+
+static void legend(lv_obj_t *parent) {
+    lv_obj_t *r = row(parent, 14);
+    lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(r, 6, 0);
+    struct { uint32_t c; const char *t; } L[] = {{C_ACCENT, "Used by a boot item"}, {0x14b8a6, "Other"},
+                                                 {C_GREEN, "Free"}, {0x4b5563, "Locked"}, {C_AMBER, "Chosen"}};
+    for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
+        lv_obj_t *it = row(r, 6);
+        lv_obj_set_width(it, LV_SIZE_CONTENT);
+        lv_obj_t *d = box(it, L[i].c, 4);
+        lv_obj_set_size(d, 16, 16);
+        text(it, L[i].t, &lv_font_montserrat_20, C_MUTED);
+    }
+}
+
+static lv_obj_t *build_bi_disk(void) {
+    lv_obj_t *s = scroll_screen("Choose a partition", SCR_BI_EDIT);
+    load_boots();
+    rb_disks_load(&DK, live);
+    if (!bi_disk_present(bi_disk)) bi_disk = 0;
+    char t[240], a[32], b[32];
+
+    /* which storage */
+    lv_obj_t *dc = row(s, 10);
+    const char *kinds[3] = {"Internal eMMC", "SD card", "USB drive"};
+    for (int kind = 0; kind < 3; kind++) {
+        int k = -1;
+        for (int i = 0; i < DK.ndisks; i++) if (!strcmp(DK.disk[i].label, kinds[kind])) k = i;
+        bool on = k == bi_disk;
+        lv_obj_t *c = button(dc, kinds[kind], on ? C_ACCENT : C_CARD, k < 0 ? C_MUTED : on ? 0xffffff : C_TEXT, 60);
+        lv_obj_set_flex_grow(c, 1);
+        if (k >= 0 && !on) on_pick(c, SCR_BI_DISK, &bi_disk, k);   /* the chosen partition is dropped below */
+    }
+    if (!DK.ndisks) { wrap_text(card(s), "No disks found", &lv_font_montserrat_24, C_MUTED); return s; }
+    if (bi_part >= 0 && (bi_part >= DK.nparts || DK.part[bi_part].disk != bi_disk)) bi_part = -1;
+
+    /* the map and the list */
+    lv_obj_t *mc = card(s);
+    rb_human_size(DK.disk[bi_disk].bytes, a, sizeof a);
+    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  /dev/block/%s", DK.disk[bi_disk].label, a,
+             DK.disk[bi_disk].dev);
+    text(mc, t, &lv_font_montserrat_24, C_TEXT);
+    disk_map(mc, bi_disk);
+    legend(mc);
+    int shown = 0, small = 0;
+    for (int i = 0; i < DK.nparts; i++) {
+        const rb_dpart *p = &DK.part[i];
+        if (p->disk != bi_disk) continue;
+        const char *lk = locked_why(p);
+        if (!bi_all && !p->gap && (p->bytes < (64ull << 20) || (lk && p->bytes < (256ull << 20)))) { small++; continue; }
+        shown++;
+        bool on = i == bi_part;
+        lv_obj_t *r = row_box(mc, on ? C_CARD2 : C_CARD, 12, 12);
+        lv_obj_set_style_pad_all(r, 10, 0);
+        lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
+        lv_obj_set_style_border_color(r, lv_color_hex(C_AMBER), 0);
+        lv_obj_t *dot = box(r, part_color(p, i), 4);
+        lv_obj_set_size(dot, 14, 40);
+        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+        lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        lv_obj_set_width(col, 1);
+        rb_human_size(p->bytes, a, sizeof a);
+        if (p->gap) snprintf(t, sizeof t, "Free space");
+        else snprintf(t, sizeof t, "%s", p->name[0] ? p->name : p->dev);
+        lv_obj_t *nr = row(col, 8);
+        text(nr, t, &lv_font_montserrat_24, lk ? C_MUTED : C_TEXT);
+        spacer(nr);
+        text(nr, a, &lv_font_montserrat_20, C_MUTED);
+        const char *user = NULL;
+        for (int k = 0; k < nboots && !user; k++) if (uses_role(BOOTS[k].id, p->name)) user = BOOTS[k].name;
+        if (lk) snprintf(t, sizeof t, LV_SYMBOL_CLOSE " %s", lk);
+        else if (user) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  used by %s", p->fs, user);
+        else if (p->gap) snprintf(t, sizeof t, "Not in any partition");
+        else snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", p->fs, p->dev);
+        wrap_text(col, t, &lv_font_montserrat_20, lk ? C_MUTED : user ? C_ACCENT : C_MUTED);
+        if (!lk) on_pick(r, SCR_BI_DISK, &bi_part, i);
+    }
+    if (small) {
+        snprintf(t, sizeof t, bi_all ? "Hide the small and locked ones" : "Show all (%d more: small or locked)", small);
+        lv_obj_t *al = button(mc, t, C_CARD2, C_MUTED, 60);
+        on_pick(al, SCR_BI_DISK, &bi_all, !bi_all);
+    } else if (bi_all) {
+        on_pick(button(mc, "Hide the small and locked ones", C_CARD2, C_MUTED, 60), SCR_BI_DISK, &bi_all, 0);
+    }
+    (void)shown;
+
+    if (bi_part < 0) {
+        wrap_text(s, "Tap a partition, or free space, to use it for the new boot item.", &lv_font_montserrat_20,
+                  C_MUTED);
+        return s;
+    }
+
+    /* what to do with the chosen one */
+    const rb_dpart *p = &DK.part[bi_part];
+    const char *pn = p->name[0] ? p->name : p->dev;
+    lv_obj_t *ac = card(s);
+    /* resize: the old partition keeps at least 1 GiB, the new one gets at least 2 GiB */
+    uint64_t maxg = p->gap ? p->bytes >> 30 : (p->bytes >> 30) >= 3 ? (p->bytes >> 30) - 1 : 0;
+    if (p->gap) {
+        bi_act = 1;
+        rb_human_size(p->bytes, a, sizeof a);
+        snprintf(t, sizeof t, "A new partition in the %s of free space. Nothing is erased.", a);
+        text(ac, "Create a partition here", &lv_font_montserrat_28, C_TEXT);
+        wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
+    } else {
+        text(ac, "What to do with it", &lv_font_montserrat_28, C_TEXT);
+        bool usable = (!strcmp(p->fs, "ext4") || !strcmp(p->fs, "f2fs") || !strcmp(p->fs, "empty"));
+        bool used = false;
+        for (int k = 0; k < nboots; k++) used |= uses_role(BOOTS[k].id, p->name) != NULL;
+        static int last = -1;
+        if (last != bi_part) { bi_act = used && maxg >= 2 ? 1 : 0; last = bi_part; }   /* sharing is never the default */
+        if (bi_act == 2 && (!usable || used)) bi_act = 0;
+        if (bi_act == 1 && maxg < 2) bi_act = 0;
+        rb_human_size(p->bytes, a, sizeof a);
+        snprintf(t, sizeof t, "Erases everything in %s (%s)", pn, a);
+        choice_row(ac, bi_act == 0, "Format it", t, &bi_act, 0, SCR_BI_DISK);
+        if (maxg >= 2) {
+            snprintf(t, sizeof t, "%s keeps the rest, the new partition goes after it. %s is formatted at its new "
+                     "size: everything in it is erased", pn, pn);
+            choice_row(ac, bi_act == 1, "Resize it: shrink, and add a partition", t, &bi_act, 1, SCR_BI_DISK);
+        }
+        if (usable && !used)
+            choice_row(ac, bi_act == 2, "Use it as it is", "Nothing is erased", &bi_act, 2, SCR_BI_DISK);
+    }
+    if (bi_act == 1) {
+        if ((uint64_t)bi_gib > maxg) bi_gib = (int)maxg;
+        if (bi_gib < 2) bi_gib = 2;
+        lv_obj_t *zr = row(ac, 12);
+        text(zr, "New partition", &lv_font_montserrat_24, C_TEXT);
+        spacer(zr);
+        int step = maxg > 16 ? 4 : 1;
+        lv_obj_t *mi = small_button(zr, LV_SYMBOL_MINUS, bi_gib - step >= 2 ? C_TEXT : C_MUTED);
+        if (bi_gib - step >= 2) on_pick(mi, SCR_BI_DISK, &bi_gib, bi_gib - step);
+        snprintf(t, sizeof t, "%d GiB", bi_gib);
+        text(zr, t, &lv_font_montserrat_28, C_ACCENT);
+        lv_obj_t *pl = small_button(zr, LV_SYMBOL_PLUS, (uint64_t)(bi_gib + step) <= maxg ? C_TEXT : C_MUTED);
+        if ((uint64_t)(bi_gib + step) <= maxg) on_pick(pl, SCR_BI_DISK, &bi_gib, bi_gib + step);
+        if (!p->gap) {
+            rb_human_size(p->bytes - ((uint64_t)bi_gib << 30), a, sizeof a);
+            rb_human_size(p->bytes, b, sizeof b);
+            snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s, new partition %d GiB", pn, b, a, bi_gib);
+            text(ac, t, &lv_font_montserrat_20, C_MUTED);
+        }
+    }
+    if (bi_act != 2) {
+        lv_obj_t *fr = row(ac, 10);
+        text(fr, "Filesystem", &lv_font_montserrat_24, C_TEXT);
+        spacer(fr);
+        for (int k = 0; k < 2; k++) {
+            lv_obj_t *fb = button(fr, bi_fsname[k], k == bi_fs ? C_ACCENT : C_CARD2, k == bi_fs ? 0xffffff : C_TEXT, 56);
+            lv_obj_set_width(fb, 110);
+            on_pick(fb, SCR_BI_DISK, &bi_fs, k);
+        }
+    }
+
+    /* who loses what */
+    if (!p->gap && bi_act != 2) {
+        lv_obj_t *wc = card(s);
+        lv_obj_set_style_border_width(wc, 2, 0);
+        lv_obj_set_style_border_color(wc, lv_color_hex(C_RED), 0);
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  You lose the data in %s", pn);
+        text(wc, t, &lv_font_montserrat_24, C_RED);
+        int said = 0;
+        for (int k = 0; k < nboots; k++) {
+            const char *r = uses_role(BOOTS[k].id, p->name);
+            if (!r) continue;
+            said++;
+            if (!strcmp(r, "sys")) snprintf(t, sizeof t, "%s is installed here: it will no longer start.", BOOTS[k].name);
+            else if (bi_act == 0) snprintf(t, sizeof t, "%s uses this partition too: both systems would write to it, so "
+                                           "%s may stop starting or erase the new one. Resize instead.", BOOTS[k].name,
+                                           BOOTS[k].name);
+            else if (!strcmp(r, "data")) snprintf(t, sizeof t, "%s keeps its apps, settings and files here: they are "
+                                                  "erased, and it starts like new.", BOOTS[k].name);
+            else if (!strcmp(r, "cache")) snprintf(t, sizeof t, "%s keeps temporary files here: it rebuilds them.",
+                                                   BOOTS[k].name);
+            else snprintf(t, sizeof t, "%s uses it.", BOOTS[k].name);
+            wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
+        }
+        if (!said) {
+            if (!strcmp(p->fs, "vfat") || !strcmp(p->fs, "exfat"))
+                snprintf(t, sizeof t, "%s holds files (%s): photos, downloads, backups and snapshots kept there are "
+                         "erased.", pn, p->fs);
+            else snprintf(t, sizeof t, "%s holds %s data; no boot item uses it.", pn, p->fs);
+            wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
+        }
+        wrap_text(wc, "Copy off what you want to keep first. RobustBoot snapshots the partition table before it "
+                      "changes anything.", &lv_font_montserrat_20, C_MUTED);
+    }
+    on_tap(button(s, LV_SYMBOL_OK "  Use this", C_ACCENT, 0xffffff, 84), SCR_BI_EDIT);
     return s;
 }
 
@@ -2537,10 +2861,14 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"modules", build_modules},
     {"boot-menu", build_bootmenu},
     {"booting", build_booting},
-    {"new-system-place", build_place},
     {"install-robustboot", build_rb_install},
     {"uninstall-robustboot", build_rb_uninstall},
+    {"boot-item", build_bi_edit},
+    {"boot-item-name", build_bi_name},
+    {"boot-item-partition", build_bi_disk},
 };
+/* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
+_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_BI_DISK + 1, "SCREENS[] does not match the screen enum");
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
  * or left, wireless switched, cable plugged). Only screens that show adb state are redrawn. */

@@ -84,22 +84,30 @@ gives the installer a file in place of `boot` and stores that file as the system
 LineageOS's own updates go the same way (through RobustBoot's Install), not through Android's updater, which would
 replace RobustBoot.
 
-### Where a new system lives (chosen when installing)
+### Boot items (generic: no OS or partition is assumed)
 
-A system needs a root filesystem and its own data. On santoni super (3.5 GiB) is full and userdata (24.5 GiB)
-takes the rest of the eMMC; LineageOS's /data is encrypted, so another system cannot share it.
+A **boot item** is a name in the menu, the boot image it starts, and the partitions it uses
+(`bootuses=<id>|<partition>:<role>,...`; roles: sys, data, cache, fw, meta). The system found in boot when
+RobustBoot is installed becomes the first item and the default; rbd reads its name from its build props and what it
+uses from its fstab. Anything else is made with **New boot item** (Boot screen, or "Install to" in Install):
 
-| Choice | What happens | Cost |
-|---|---|---|
-| **Internal storage: a new partition** (the default) | userdata, the last partition, is made smaller; the new partition goes after it (GPT edit of the last entries only) | erases LineageOS's data (apps, settings, internal-storage files); a snapshot is made first; LineageOS keeps at least 8 GiB |
-| **SD card: an ext4 partition** | the card becomes vfat (your files) + ext4 (the system); files are copied off and back | slower; the system is missing from the menu without the card; files must fit in what is left |
-| Inside LineageOS's data | not offered yet | needs Android's encryption keys outside Android |
+1. **Name**: typed by the user; it is only what the menu shows.
+2. **Its partition** ("Choose a partition"): the storage (Internal eMMC, SD card, USB drive) and a map of its
+   partitions to scale, read live on the phone (/proc/partitions, sysfs, each superblock read-only), with each
+   partition's filesystem and which boot item uses it. Locked and not selectable: the guard's protected and identity
+   partitions, boot and recovery, hardware firmware (fw) and encryption metadata (meta). For the chosen one:
+   - **Format it** (ext4 or f2fs): everything in it is lost;
+   - **Resize it**: shrink it and add a new partition after it (old keeps at least 1 GiB, new at least 2 GiB); the
+     shrunk partition is formatted at its new size, so everything in it is lost;
+   - **Use it as it is**: only an ext4/f2fs/empty partition no boot item uses;
+   - **free space** (1 GiB or more) gets a new partition, nothing is lost.
+   A red card says what is lost, per boot item using it: sys, it no longer starts; data, it starts like new (resize)
+   or both systems would write to it (format: resize is preselected instead); cache, rebuilt. vfat/exFAT: the files
+   stored there.
+3. **What it starts**: a zip installed into it, or a boot image; can be done later from Install.
 
-The size is chosen in 4 GiB steps (4 to 16). The screen refuses a place that cannot hold the size.
-The new system's kernel command line is pointed at its partition (by GPT/partition label), so it does not depend on
-partition numbers.
-
-Removing a system deletes its entry and frees its space (internal: userdata can grow back only by formatting it).
+Saving writes nothing. The partition is prepared when the first zip or image is installed into the item, after a
+snapshot of the partition table.
 
 ## Installing RobustBoot into boot, and uninstalling it
 

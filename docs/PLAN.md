@@ -166,6 +166,11 @@ Rules:
   with size 4–16 GiB and the real cost of each (live SD numbers, userdata before/after).
 - [x] 2026-12-14 Screens: "RobustBoot is not in boot yet" (Home, Boot) → Install to boot (what happens, checks,
   updates); Uninstall from boot (choose the system to put back). Model key boot_holds.
+- [x] 2026-12-14 Boot items, generic: New boot item (typed name, partition picker with a live disk map of the
+  eMMC / SD / USB, format / resize / free space / as is, per-item loss warnings); Install lists boot items.
+  Install to boot describes the features. Replaces the fixed "eMMC or SD" choice.
+- [ ] rbd: boot items (entry.prop + bootuses from the system's fstab), prepare the partition (sgdisk, mkfs) after a
+  partition-table snapshot; rename and delete items.
 - [ ] rbd: install/uninstall RobustBoot in boot (save + verify, write + read back, roll back); kexec cmdline =
   header cmdline + LK-appended params; trying marker.
 - [ ] rbd: install with boot redirected to a file; userdata shrink + new partition (GPT end only, after a

@@ -36,7 +36,58 @@ b=open(sys.argv[1],"rb").read(); ks=struct.unpack("<I",b[8:12])[0]; ps=struct.un
 k=zlib.decompressobj(31).decompress(b[ps:ps+ks]); i=k.find(b"Linux version ")
 print(k[i+14:k.index(b" ",i+14)].decode())' "$BK/boot.img" 2>/dev/null || echo "?")
   echo "bootentry=lineage|${OS:-Android}|android|$LKV|SD card: RobustBoot/boot/lineage|default"      # demo location
-  echo "bootentry=sailfish|Sailfish OS (test)|linux|4.19.325 hybris|SD card: RobustBoot/boot/sailfish|"   # demo
+  # What that system uses, from the backup's mounts and super layout (rbd reads the system's fstab instead):
+  # sys = its own system (super pieces), data = /data, cache, meta = /metadata, fw = hardware firmware mounts
+  python3 - "$BK/meta" <<'PY'
+import sys,re,os
+m=sys.argv[1]; gpt={}
+for l in open(m+'/gpt-table.txt'):
+    f=l.split()
+    if len(f)>=2: gpt[f[0]]=f[1]
+roles=[]
+supers=re.findall(r'Partition name: (\S+)', open(m+'/lpdump.txt').read())
+roles+=[(n,'sys') for n in supers]
+for l in open(m+'/mounts.txt'):
+    f=l.split()
+    if len(f)<3: continue
+    dev,mp=os.path.basename(f[0]),f[2]
+    if mp=='/data': roles.append(('userdata','data'))     # Android mounts userdata at /data (through dm)
+    elif dev in gpt:
+        r='cache' if mp=='/cache' else 'meta' if mp=='/metadata' else 'fw' if mp.startswith(('/vendor','/mnt/vendor','/firmware','/persist')) else None
+        if r: roles.append((gpt[dev],r))
+seen=[]; [seen.append(x) for x in roles if x not in seen]
+print('bootuses=lineage|'+','.join(f'{n}:{r}' for n,r in seen))
+PY
+  # Disks and partitions for the boot item editor (on the phone rb-ui reads them live): the eMMC from the backup's
+  # GPT table, each filesystem from the backed-up image's superblock; the SD card as a demo (one vfat partition)
+  python3 - "$BK" <<'PY'
+import sys,os,struct
+bk=sys.argv[1]; m=bk+'/meta'
+sec=int(open(m+'/disk_sectors.txt').read().split()[0])
+import re
+first=open(m+'/gpt-table.txt').readline().split()[0]
+print(f"disk={re.sub(r'p[0-9]+$','',first)}|Internal eMMC|{sec*512}")   # the disk the GPT table belongs to
+def fs(name):
+    p=f'{bk}/{name}.img'
+    try: b=open(p,'rb').read(8192)
+    except OSError: return 'unknown'
+    if len(b)<8192: return '?'
+    if b[:8]==b'ANDROID!': return 'boot image'
+    if b[1080:1082]==bytes([0x53,0xEF]): return 'ext4'
+    v=struct.unpack('<I',b[1024:1028])[0]
+    if v==0xF2F52010: return 'f2fs'
+    if v==0xE0F5E1E2: return 'erofs'
+    if struct.unpack('<I',b[4096:4100])[0]==0x616c4467: return 'super'
+    if b[0x52:0x57]==b'FAT32' or b[0x36:0x39]==b'FAT': return 'vfat'
+    if not any(b): return 'empty'
+    return 'unknown'
+for l in open(m+'/gpt-table.txt'):
+    f=l.split()
+    if len(f)<4: continue
+    st=int(f[2].split('=')[1]); n=int(f[3].split('=')[1])
+    print(f'dpart={f[0]}|{f[1]}|{st*512}|{n*512}|{fs(f[1])}')
+print('disk=mmcblk1|SD card|7948206080'); print('dpart=mmcblk1p1||1048576|7947157504|vfat')   # demo
+PY
   echo "bootmenu_show=multi"; echo "bootmenu_wait=5"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
   echo "boot_holds=robustboot|RobustBoot (preview)"
   # the backed-up boot image's real size (header + page-aligned kernel and ramdisk), for the "not installed yet" model
