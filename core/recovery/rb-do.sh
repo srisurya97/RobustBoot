@@ -9,6 +9,17 @@
 #   rb-do.sh can-write <partition|/dev/block/X>        only the write guard: says allowed or refused, writes nothing
 #   rb-do.sh rb-install-boot                           RobustBoot into boot; what boot held becomes the first boot item
 #   rb-do.sh rb-uninstall-boot [item]                  a boot item's image back into boot (default: the default item)
+#                                                      RB_DROP_ITEMS=1: the saved boot items are deleted afterwards
+#   rb-do.sh rb-install-recovery                       RobustBoot (running from boot) into the recovery partition too
+#   rb-do.sh delete-snapshot <folder>                  a backup folder (one with SHA256SUMS, under RobustBoot-backup)
+#   rb-do.sh mount|unmount|repair|grow|wipe-part <partition>
+#                                                      grow: the filesystem fills its partition; wipe-part: a quick
+#                                                      format with the filesystem it has (raw: zeros, small ones only)
+#   rb-do.sh wipe dalvik                               the ART cache (/data/dalvik-cache, /cache/dalvik-cache)
+#   rb-do.sh save-logs <folder> [rb] [kernel] [logcat] [pstore]
+#   rb-do.sh module <folder> on|off|remove | modules-off <modules folder>   Magisk's own flag files
+#   rb-do.sh delete-file <path>                        a file or folder on a storage (SD card, USB, internal)
+# install reads: RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (setting keep_recovery, 1), RB_WIPE_CACHE (0), RB_REBOOT (0)
 # Partitions are named as in /dev/block/by-name (GPT names). Progress goes to /tmp/rb-op.status, one line each:
 #   title <what>  |  step <what is being done>  |  ok <step done, details>  |  fail <why>  |  done <summary>
 # Everything a tool prints goes to /tmp/rb-op.log.
@@ -57,6 +68,7 @@ guard() {    # may this command write this device?
     return 0
 }
 size_of() { $B/busybox blockdev --getsize64 "$1"; }
+fs_of() { $B/blkid -o value -s TYPE "$1" 2>/dev/null; }
 unmount_dev() {   # unmount everything on this device (also through a dm device on top of it)
     for m in $(awk -v d="$1" '$1==d {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
     for h in /sys/class/block/$(basename $1)/holders/*; do
@@ -134,6 +146,10 @@ op_format() {
 
 op_wipe_cache() {
     say "title Wipe cache"
+    wipe_cache_keep
+    say "done cache is empty (RobustBoot's settings and boot items kept)"
+}
+wipe_cache_keep() {   # format /cache with the filesystem it has, keeping /cache/robustboot
     d=$(dev_of cache) || fail "no cache partition"
     guard $d
     keep=/tmp/rb-cache-keep; rm -rf $keep
@@ -141,13 +157,19 @@ op_wipe_cache() {
     if grep -q " /cache " /proc/mounts && [ -d /cache/robustboot ]; then cp -a /cache/robustboot $keep || fail "copy failed"; fi
     say "ok $(du -sk $keep 2>/dev/null | cut -f1 || echo 0) KiB kept"
     unmount_dev $d
+    f=$(fs_of $d); case $f in f2fs) ;; *) f=ext4 ;; esac
     say "step Formatting"
-    mkfs_on $d ext4 || fail "mkfs failed"
-    say "ok ext4"
-    run mount -t ext4 $d /cache || fail "cannot mount the new cache"
+    mkfs_on $d $f || fail "mkfs failed"
+    say "ok $f"
+    run mount -t $f $d /cache || fail "cannot mount the new cache"
     [ -d $keep ] && { cp -a $keep /cache/robustboot || fail "could not put RobustBoot's files back"; rm -rf $keep; }
     say "ok mounted again"
-    say "done cache is empty (RobustBoot's settings and boot items kept)"
+}
+op_wipe_dalvik() {
+    say "title Wipe the ART cache"
+    grep -q " /data " /proc/mounts || fail "/data is not mounted (locked)"
+    rm -rf /data/dalvik-cache /cache/dalvik-cache /data/system/package_cache
+    sync; say "done the ART cache is rebuilt at the next start (it takes longer once)"
 }
 
 op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption key removed (a new one is made at boot)
@@ -167,7 +189,7 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
         [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
         say "ok a new key is made at the next Android start"
     fi
-    op_wipe_cache >/dev/null 2>&1 || true
+    say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
     say "done data wiped: Android starts with its setup"
 }
 
@@ -175,6 +197,9 @@ op_backup() {
     dir=$1; shift
     say "title Back up $# partitions"
     mkdir -p "$dir" || fail "cannot make $dir"
+    need=0; for p in "$@"; do d=$(dev_of "$p") || fail "no partition $p"; need=$((need + $(size_of $d))); done
+    free=$(( $($BB df -k "$dir" | awk 'NR==2 {print $4}') * 1024 ))
+    [ $need -lt $free ] || { rmdir "$dir" 2>/dev/null; fail "not enough space: $((need / 1048576)) MiB needed, $((free / 1048576)) MiB free"; }
     sums=$dir/SHA256SUMS
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
@@ -191,12 +216,21 @@ op_backup() {
 
 op_restore() {
     dir=$1; shift
+    if [ $# = 0 ]; then   # every ordinary partition in it (identity ones are restored only by name, from Advanced)
+        [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
+        set -- $(for f in $(awk '{print $2}' "$dir/SHA256SUMS"); do p=${f%.img}
+                 [ "$(class_of $p)" = other ] && dev_of $p >/dev/null && echo $p; done)
+        [ $# -gt 0 ] || fail "nothing to restore in $dir"
+    fi
     say "title Restore $# partitions"
     [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
     say "step Checking the backup files"
+    keep=""
+    for p in "$@"; do grep -q "  $p.img\$" "$dir/SHA256SUMS" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
+    set -- $keep
+    [ $# -gt 0 ] || fail "none of them is in this backup"
     for p in "$@"; do
         want=$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")
-        [ -n "$want" ] || fail "$p is not in this backup"
         [ "$(sha256sum "$dir/$p.img" | cut -d' ' -f1)" = "$want" ] || fail "$p.img does not match its sha256"
     done
     say "ok all $# files match"
@@ -225,8 +259,11 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ -s $w/update-binary ] || fail "not an installer zip (no update-binary)"
     chmod 755 $w/update-binary
     say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
-    b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img
-    is_rb_boot $b && head -c $(img_bytes $b) $b > /tmp/rb-keep-boot.img
+    b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img /tmp/rb-keep-recovery.img
+    [ "${RB_KEEP_BOOT:-1}" = 1 ] && is_rb_boot $b && head -c $(img_bytes $b) $b > /tmp/rb-keep-boot.img
+    kr=${RB_KEEP_RECOVERY:-$(get_setting keep_recovery)}
+    r=$(dev_of recovery) && [ "${kr:-1}" = 1 ] && [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] &&
+        head -c $(img_bytes $r) $r > /tmp/rb-keep-recovery.img
     say "step Running it"
     mkfifo $w/pipe
     ( while read -r cmd arg; do
@@ -251,6 +288,17 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         fi
         rm -f /tmp/rb-keep-boot.img
     fi
+    if [ -f /tmp/rb-keep-recovery.img ]; then   # the zip wrote its own recovery: RobustBoot goes back
+        r=$(dev_of recovery)
+        if [ "$(img_cmdline $r)" != "$(cat /rb/own-cmdline.txt)" ]; then
+            say "step Keeping RobustBoot as recovery"
+            write_verify /tmp/rb-keep-recovery.img $r
+            say "ok the zip's recovery was replaced by RobustBoot again"
+        fi
+        rm -f /tmp/rb-keep-recovery.img
+    fi
+    [ "$RB_WIPE_CACHE" = 1 ] && { say "step Wiping caches"; wipe_cache_keep; rm -rf /data/dalvik-cache 2>/dev/null; say "ok /cache and the ART cache"; }
+    if [ "$RB_REBOOT" = 1 ]; then say "done installed: restarting in 3 s"; sync; sleep 3; setprop sys.powerctl reboot,; exit 0; fi
     say "done installed"
 }
 
@@ -331,7 +379,128 @@ op_rb_uninstall_boot() {
     say "step Writing boot"
     write_verify $ITEMS/$id/boot.img $b
     say "ok written and read back"
-    say "done boot holds $(sed -n 's/^name=//p' $ITEMS/$id/item) again; it starts directly"
+    n=$(sed -n 's/^name=//p' $ITEMS/$id/item)
+    [ "$RB_DROP_ITEMS" = 1 ] && { rm -rf $ITEMS; say "ok the saved boot items were deleted"; }
+    say "done boot holds $n again; it starts directly"
+}
+
+op_rb_install_recovery() {
+    say "title Install RobustBoot as recovery"
+    b=$(dev_of boot) || fail "no boot partition"; r=$(dev_of recovery) || fail "no recovery partition"
+    guard $r
+    is_rb_boot $b || fail "boot does not hold RobustBoot"
+    say "step Preparing the image"
+    head -c $(img_bytes $b) $b > /tmp/rb-rec.img
+    c=$(cat /rb/own-cmdline.txt)
+    printf '%s' "$c" | dd of=/tmp/rb-rec.img bs=1 seek=64 conv=notrunc 2>/dev/null
+    dd if=/dev/zero of=/tmp/rb-rec.img bs=1 seek=$((64 + ${#c})) count=$((512 - ${#c})) conv=notrunc 2>/dev/null
+    [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
+    say "ok RobustBoot from boot, without the boot marker"
+    say "step Writing recovery"
+    write_verify /tmp/rb-rec.img $r
+    say "ok written and read back"
+    say "done RobustBoot is the recovery too (Volume Up + Power)"
+}
+
+op_delete_snapshot() {
+    say "title Delete a snapshot"
+    case "$1" in */RobustBoot-backup/?*) ;; *) fail "not a snapshot folder: $1" ;; esac
+    [ -f "$1/SHA256SUMS" ] || fail "no SHA256SUMS in $1: not a snapshot"
+    say "step Deleting $(basename "$1")"
+    rm -rf "$1" || fail "cannot delete $1"
+    sync
+    say "done deleted"
+}
+
+mnt_of() { awk -v d="$1" '$1==d {print $2; exit}' /proc/mounts; }
+op_mount() {
+    d=$(dev_of "$1") || fail "no partition $1"; say "title Mount $1"
+    [ -n "$(mnt_of $d)" ] && { say "done already mounted at $(mnt_of $d)"; return; }
+    f=$(fs_of $d); [ -n "$f" ] || fail "$1 holds no filesystem"
+    mp=$(awk -v n="/$1" '$2==n {print $2; exit}' /etc/fstab /etc/recovery.fstab 2>/dev/null); mp=${mp:-/mnt/rb/$1}
+    mkdir -p $mp; run mount -t $f $d $mp || fail "mount failed (see the log)"
+    say "done mounted at $mp"
+}
+op_unmount() {
+    d=$(dev_of "$1") || fail "no partition $1"; say "title Unmount $1"
+    unmount_dev $d; [ -z "$(mnt_of $d)" ] || fail "still in use"
+    say "done unmounted"
+}
+op_repair() {
+    d=$(dev_of "$1") || fail "no partition $1"; say "title Repair $1"; guard $d
+    f=$(fs_of $d); unmount_dev $d
+    say "step Checking its $f filesystem"
+    case $f in
+    ext4|ext3|ext2) run $B/e2fsck -fy $d; r=$?; [ $r -le 1 ] || fail "e2fsck: errors left (code $r)" ;;
+    f2fs)  run $B/fsck.f2fs -f -y $d || fail "fsck.f2fs failed" ;;
+    vfat)  run $B/fsck.fat -a $d || fail "fsck.fat failed" ;;
+    exfat) run $B/fsck.exfat -y $d || fail "fsck.exfat failed" ;;
+    *) fail "no repair tool for ${f:-raw data}" ;;
+    esac
+    say "done $1 checked and repaired"
+}
+op_grow() {
+    d=$(dev_of "$1") || fail "no partition $1"; say "title Resize $1's filesystem"; guard $d
+    f=$(fs_of $d); unmount_dev $d
+    case $f in
+    ext4|ext3|ext2) say "step Checking"; run $B/e2fsck -fy $d; [ $? -le 1 ] || fail "e2fsck found errors"
+                    say "step Growing to fill the partition"; run $B/resize2fs $d || fail "resize2fs failed" ;;
+    f2fs) command -v resize.f2fs >/dev/null || fail "resize.f2fs is not in this image"
+          run resize.f2fs $d || fail "resize.f2fs failed" ;;
+    *) fail "${f:-raw data}: nothing to resize" ;;
+    esac
+    say "done the filesystem fills $1 ($(( $(size_of $d) / 1048576 )) MiB)"
+}
+op_wipe_part() {
+    d=$(dev_of "$1") || fail "no partition $1"; say "title Wipe $1"; guard $d
+    [ "$1" = cache ] && { wipe_cache_keep; say "done /cache wiped, RobustBoot's folder kept"; return; }
+    f=$(fs_of $d); unmount_dev $d
+    case $f in
+    ext4|f2fs|vfat|exfat) say "step Quick format, $f"; mkfs_on $d $f "$1" || fail "mkfs failed (see the log)" ;;
+    "") [ $(size_of $d) -le 67108864 ] || fail "raw partitions over 64 MiB are not zeroed here"
+        say "step Zeroing (raw data)"; run dd if=/dev/zero of=$d bs=1048576 conv=fsync
+        [ "$($BB tr -d '\000' < $d | head -c 1 | wc -c)" = 0 ] || fail "not all zero after writing" ;;
+    *) fail "unknown filesystem $f" ;;
+    esac
+    say "done $1 wiped"
+}
+
+op_save_logs() {
+    dir=$1; shift; say "title Save logs"; mkdir -p "$dir" || fail "cannot make $dir"
+    for w in "$@"; do
+        case $w in
+        rb) cp /tmp/rb-op.log /tmp/rb-ui.log /tmp/rb-model.err /tmp/recovery.log "$dir/" 2>/dev/null; say "ok RobustBoot" ;;
+        kernel) dmesg > "$dir/kernel.txt"; say "ok kernel" ;;
+        logcat) logcat -d > "$dir/logcat.txt" 2>/dev/null; say "ok logcat" ;;
+        pstore) cp /sys/fs/pstore/* "$dir/" 2>/dev/null && say "ok last boot (pstore)" || say "ok no pstore saved" ;;
+        esac
+    done
+    sync; say "done saved in $dir"
+}
+op_module() {
+    say "title Magisk module $(basename "$1")"
+    [ -f "$1/module.prop" ] || fail "not a module: $1"
+    case $2 in
+    on) rm -f "$1/disable" "$1/remove" ;; off) touch "$1/disable" ;; remove) touch "$1/remove" ;;
+    *) fail "unknown $2" ;;
+    esac
+    sync; say "done $2: takes effect at the next start"
+}
+op_modules_off() {
+    say "title Disable all modules"
+    for m in "$1"/*/module.prop; do [ -f "$m" ] && touch "$(dirname "$m")/disable"; done
+    sync; say "done all disabled: switch them on again one by one"
+}
+op_delete_file() {
+    say "title Delete $(basename "$1")"
+    ok=0
+    for r in $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"'); do
+        case "$1" in "$r"/?*) ok=1 ;; esac
+    done
+    [ $ok = 1 ] || fail "refused: only files on a storage (SD card, USB, internal) are deleted here"
+    case "$1" in */../*|*/..) fail "refused: .. in the path" ;; esac
+    rm -rf "$1" || fail "cannot delete"
+    sync; say "done deleted"
 }
 
 cmd=$1; shift
@@ -339,11 +508,22 @@ cmd=$1; shift
 case $cmd in
 flash)   [ $# = 2 ] || fail "usage: flash <image> <partition>"; op_flash "$@" ;;
 format)  [ $# -ge 2 ] || fail "usage: format <partition> <fs> [label]"; op_format "$@" ;;
-wipe)    case $1 in cache) op_wipe_cache ;; data) op_wipe_data ;; *) fail "wipe cache or data" ;; esac ;;
+wipe)    case $1 in cache) op_wipe_cache ;; data) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
 backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
 restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
 install) [ $# = 1 ] || fail "usage: install <zip>"; op_install "$1" ;;
 rb-install-boot) op_rb_install_boot ;;
+rb-install-recovery) op_rb_install_recovery ;;
+delete-snapshot) op_delete_snapshot "$1" ;;
+mount) op_mount "$1" ;;
+unmount) op_unmount "$1" ;;
+repair) op_repair "$1" ;;
+grow) op_grow "$1" ;;
+wipe-part) op_wipe_part "$1" ;;
+save-logs) op_save_logs "$@" ;;
+module) op_module "$1" "$2" ;;
+modules-off) op_modules_off "$1" ;;
+delete-file) op_delete_file "$1" ;;
 rb-uninstall-boot) op_rb_uninstall_boot "$1" ;;
 can-write) d=$(dev_of "$1") || fail "no partition $1"; guard $d; say "done allowed: $1 ($d)" ;;
 *) fail "unknown command $cmd" ;;

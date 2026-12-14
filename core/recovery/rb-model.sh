@@ -92,6 +92,7 @@ for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card us
     kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
     echo "storage=$name|$path|$kind"
 done
+mkdir -p /tmp/rb-sideload; echo "storage=From a computer|/tmp/rb-sideload|pc"   # adb push target (RAM)
 
 # ---- disks and partitions ----
 for dsk in /sys/block/mmcblk* /sys/block/sd*; do
@@ -162,17 +163,22 @@ echo "lock_timeout=60"
 echo "magisk=none|not checked"
 echo "boot_kernel=$(boot_kver $bi)"
 
-# ---- snapshots (backups) on the SD card ----
+# ---- snapshots (backups): RobustBoot-backup/<id>/SHA256SUMS on every storage ----
 last=""
-for s in $BK/*/SHA256SUMS; do
-    [ -f "$s" ] || continue
-    d=$(dirname $s); id=$(basename $d)
-    n=0; bytes=0; ident=0
-    for f in $(awk '{print $2}' $s); do
-        p=${f%.img}; n=$((n + 1)); bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
-        [ "$(cls $p)" = identity ] && ident=$((ident + 1))
+for w in "SD card:$STORAGE_SD" "Internal storage:$STORAGE_INTERNAL" "USB drive:$STORAGE_USB"; do
+    wn=${w%%:*}; root=${w#*:}
+    [ -n "$root" ] || continue
+    for s in $root/RobustBoot-backup/*/SHA256SUMS; do
+        [ -f "$s" ] || continue
+        d=$(dirname $s); id=$(basename $d)
+        n=0; bytes=0; ident=0
+        for f in $(awk '{print $2}' $s); do
+            p=${f%.img}; n=$((n + 1)); bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
+            [ "$(cls $p)" = identity ] && ident=$((ident + 1))
+        done
+        echo "snapshot=$id|$wn|$bytes|$n|verified|$ident"
+        echo "snapshot_dir=$d"
+        last="$id on the $wn"
     done
-    echo "snapshot=$id|SD card|$bytes|$n|verified|$ident"
-    last=$id
 done
-[ -n "$last" ] && echo "last_backup=Backup $last on the SD card" || echo "last_backup=No backup on the SD card"
+[ -n "$last" ] && echo "last_backup=Backup $last" || echo "last_backup=No backup yet"

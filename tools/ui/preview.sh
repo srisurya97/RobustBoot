@@ -183,4 +183,6 @@ echo "magisk=$MAGISK" >> "$OUTDIR/model-phone.txt"
 { grep -v '^booted_from=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery partition"; } \
   > "$OUTDIR/model-phone-recovery.txt"
 docker run --rm -v rb-tools-work:/work -v "$RB_ROOT:/rb:ro" -v "$OUTDIR:/out" -e MODEL=/out/model.txt -e SNAPSHOT=/out \
-  -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" robustboot-rbtools:1 bash /rb/core/rb-ui/build.sh
+  -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" -e RB_VERSION="$(cat "$RB_ROOT/VERSION")" \
+  -e RB_BUILD="$(git -C "$RB_ROOT" rev-parse --short HEAD)$(git -C "$RB_ROOT" diff --quiet HEAD || echo +), $(date +%F)" \
+  robustboot-rbtools:1 bash /rb/core/rb-ui/build.sh

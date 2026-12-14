@@ -43,6 +43,11 @@ int rb_storage_load(rb_storage *out, int max) {
         if (sscanf(v, "%31[^|]|%255[^|]|%11[^|]|%15[^|]", s->name, s->path, s->kind, fs_shown) < 3) continue;
         struct stat st;
         if (stat(s->path, &st) == 0 && S_ISDIR(st.st_mode)) find_mount(s);
+        /* "pc": the folder in RAM a computer pushes zips to; there whenever it exists */
+        if (!strcmp(s->kind, "pc") && stat(s->path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            s->mounted = true;
+            snprintf(s->fs, sizeof s->fs, "RAM");
+        }
         if (!s->mounted) s->fs[0] = 0;
         if (s->mounted && fs_shown[0]) snprintf(s->fs, sizeof s->fs, "%s", fs_shown);   /* previews */
         struct statvfs vf;

@@ -5,5 +5,7 @@
  * with no file (the PC preview) the values stay in memory. */
 void rb_settings_open(const char *path);   /* NULL: memory only */
 int rb_setting_int(const char *key, int def);
+const char *rb_setting_str(const char *key, const char *def);
+void rb_setting_set_str(const char *key, const char *val);
 void rb_setting_set_int(const char *key, int val);
 #endif

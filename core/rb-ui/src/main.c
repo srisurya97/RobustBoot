@@ -90,6 +90,36 @@ static bool key_held(int code) {
     return false;
 }
 
+/* --audit (previews): every button, switch, slider or checkbox that nothing listens to is a control that does nothing */
+static const char *first_label(lv_obj_t *o) {
+    if (lv_obj_check_type(o, &lv_label_class)) return lv_label_get_text(o);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) {
+        const char *t = first_label(lv_obj_get_child(o, i));
+        if (t) return t;
+    }
+    return NULL;
+}
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"   /* LVGL has no lv_obj_is_user_1() */
+static bool is_control(lv_obj_t *o) { return lv_obj_has_flag(o, LV_OBJ_FLAG_USER_1); }
+#pragma GCC diagnostic pop
+static int audit(lv_obj_t *o, const char *screen) {
+    int n = 0;
+    bool ctl = lv_obj_check_type(o, &lv_button_class) || lv_obj_check_type(o, &lv_switch_class) ||
+               lv_obj_check_type(o, &lv_slider_class) || lv_obj_check_type(o, &lv_checkbox_class) ||
+               is_control(o);
+    if (ctl && lv_obj_is_clickable(o) && !lv_obj_is_disabled(o) &&
+        lv_obj_get_event_count(o) == 0 && !lv_obj_is_event_bubble(o)) {
+        const char *t = first_label(o);
+        if (!t) { lv_obj_t *p = lv_obj_get_parent(o); t = p ? first_label(p) : NULL; }
+        printf("AUDIT %s: %s \"%s\"\n", screen, lv_obj_check_type(o, &lv_switch_class) ? "switch" :
+               lv_obj_check_type(o, &lv_slider_class) ? "slider" : "button", t ? t : "?");
+        n++;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) n += audit(lv_obj_get_child(o, i), screen);
+    return n;
+}
+
 static uint32_t tick_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -142,6 +172,7 @@ int main(int argc, char **argv) {
             snprintf(path, sizeof path, "%s/%02d-%s.png", snap, i + 1, rb_ui_name(i));
             if (rb_write_png(path, snap_buf, w, h)) { fprintf(stderr, "rb-ui: cannot write %s\n", path); return 1; }
             printf("%s\n", path);
+            audit(lv_screen_active(), rb_ui_name(i));
         }
         return 0;
     }

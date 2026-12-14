@@ -20,7 +20,9 @@ if [ ! -f "$STAMP" ]; then
   find "$L/src" -name '*.c' | xargs -P"$(nproc)" -I{} sh -c 'o='"$OBJ"'/$(echo "{}" | md5sum | cut -c1-16).o; gcc '"$CFLAGS"' -w -c "{}" -o "$o"'
   touch "$STAMP"
 fi
-gcc $CFLAGS -Wall -Wextra -Werror -Wno-unused-parameter -c "$HERE"/src/*.c
+# RB_VERSION / RB_BUILD come from the caller (tools/ui/preview.sh: the VERSION file and git)
+gcc $CFLAGS -Wall -Wextra -Werror -Wno-unused-parameter -DRB_VERSION="\"${RB_VERSION:-dev}\"" \
+  -DRB_BUILD="\"${RB_BUILD:-local build}\"" -c "$HERE"/src/*.c
 mv ./*.o "$OUT/" 2>/dev/null || true
 gcc -static -Wl,--gc-sections -o "$OUT/rb-ui" "$OUT"/*.o "$OBJ"/*.o -lz -lm
 strip "$OUT/rb-ui"; rm -f "$OUT"/*.o
