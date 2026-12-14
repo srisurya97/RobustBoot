@@ -1,0 +1,7 @@
+id=sailfish
+name=Sailfish OS
+version=0.1
+author=redmi4x-newlife
+description=Example of an add-on with actions: install and remove a Sailfish test build (planned)
+icon=download
+api=1

@@ -1,0 +1,7 @@
+card Running kernel
+value Release|file:/proc/sys/kernel/osrelease
+value Up for|file:/proc/uptime|h|3600
+value CPUs online|file:/sys/devices/system/cpu/online
+card Security
+value SELinux enforcing|file:/sys/fs/selinux/enforce
+text 1 = enforcing, 0 = permissive. RobustBoot runs permissive, like TWRP.

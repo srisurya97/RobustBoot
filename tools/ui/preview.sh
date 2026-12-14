@@ -64,7 +64,36 @@ mk "$D/sd/Download/MindTheGapps-15.0.0-arm64.zip" 160M
 mk "$D/sd/Download/boot-hybris.img" 22M
 mk "$D/sd/Download/twrp-3.7.1-${DEVICE_CODENAME}.img" 31M
 mk "$D/sd/Download/notes.txt" 2K
+# Magisk lives in boot: magiskinit in the boot image's ramdisk. Checked in the backed-up boot.img (gzip or lzma ramdisk).
+MAGISK=$(python3 - "$BK/boot.img" <<'PY'
+import sys, struct, gzip, lzma
+try:
+    b = open(sys.argv[1], "rb").read()
+    ks, _, rs = struct.unpack("<3I", b[8:20]); ps = struct.unpack("<I", b[36:40])[0]
+    rd = b[ps * ((ks + ps - 1) // ps + 1):][:rs]
+    try: d = gzip.decompress(rd)
+    except Exception: d = lzma.decompress(rd)
+    print("installed|magiskinit found in boot" if b"magiskinit" in d else "none|No magiskinit in boot")
+except Exception:
+    print("unknown|Boot could not be read")
+PY
+)
+MAGISK="$MAGISK (checked in the $SID backup)"
+# Demo Magisk modules, in Magisk's own layout: <id>/module.prop and its disable/remove/update flag files
+mod(){ mkdir -p "$1/$2"; printf 'id=%s\nname=%s\nversion=%s\nversionCode=1\nauthor=%s\ndescription=%s\n' "$2" "$3" "$4" "$5" "$6" > "$1/$2/module.prop"; }
+mkmods(){ rm -rf "$1"; mod "$1" hosts "Systemless Hosts" v1.0 Magisk "Makes /system/etc/hosts writable without touching system"
+  mod "$1" volume-steps "More volume steps" v2.1 demo "30 volume steps instead of 15"; touch "$1/volume-steps/disable"
+  mod "$1" font-inter "Font: Inter" v4.0 demo "Replaces the system font"; touch "$1/font-inter/update"
+  mod "$1" old-tweak "Old tweak" v0.3 demo "Was causing a bootloop"; touch "$1/old-tweak/remove"; }
+mkmods "$D/magisk"
+mkmods "$OUTDIR/phone-magisk-demo"
 grep -v '^storage=' "$MODEL" > "$OUTDIR/model-phone.txt"
+{ echo "magisk=installed|Magisk 27.0 in boot (demo)"; echo "magisk_modules=/out/demo/magisk"; echo "magisk_demo=1"
+  echo "addons_dir=/rb/core/addons|Built in"; } >> "$MODEL"
+{ echo "magisk=$MAGISK"; echo "addons_dir=/tmp/rb-addons|Built in"; } >> "$OUTDIR/model-phone.txt"
+# the same phone model with demo modules (pushed to /tmp/rb-demo-magisk), to show the module list on a phone without Magisk
+{ grep -v '^magisk=' "$OUTDIR/model-phone.txt"; echo "magisk=installed|Magisk 27.0 in boot (demo: this phone has none)"
+  echo "magisk_modules=/tmp/rb-demo-magisk"; echo "magisk_demo=1"; } > "$OUTDIR/model-phone-magisk-demo.txt"
 { echo "storage=Internal storage|/out/demo/internal|internal"      # demo: not there = locked, as on the phone
   echo "storage=SD card|/out/demo/sd|sd|vfat"                      # demo
   echo "storage=USB drive|/out/demo/usb|usb"; } >> "$MODEL"

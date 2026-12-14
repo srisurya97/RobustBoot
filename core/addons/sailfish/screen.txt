@@ -1,0 +1,5 @@
+# An add-on's buttons name scripts in its folder; rbd runs them, under the write guard.
+card Sailfish OS
+text The port to this phone is planned. When it exists, this add-on installs the test build into its own partitions and its boot image next to the others in Boot.
+button Install Sailfish|run:install.sh
+button Remove Sailfish|run:remove.sh|danger

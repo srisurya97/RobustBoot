@@ -115,6 +115,14 @@ Rules:
   (stored images, replace kernel, install RobustBoot as recovery), Logs (live kernel log, save to SD), Terminal,
   Settings; MTP switch; SD layout; Fix contexts / Unmap super; fastbootd and A/B slot in Reboot; snapshot
   rename/delete; file rename/chmod/terminal here/new folder.
+- [x] 2026-12-14 **Home reorganised + Modules** (docs/MODULES.md): Home = Backup & Restore, then Install / Wipe /
+  Partitions & filesystem / Modules / Boot / ADB, then a tools strip (Logs, Terminal, Settings, Reboot). Install
+  is a screen again (storages, sideload). Modules: Magisk status from boot's ramdisk, modules from
+  /data/adb/modules (module.prop + disable/remove/update flags), disable-all; RobustBoot add-ons drawn from
+  addon.prop + screen.txt with live values (core/addons: battery, system-info, sailfish example). Status bar
+  battery read live on the phone.
+- [ ] rbd: add-on scripts in a mount namespace without protected/identity block devices; Magisk flag files;
+  live Magisk check of the boot partition; SD-card add-ons dir.
 - [ ] Terminal: run commands (pty) and show output; file text view/edit.
 - [ ] rbd: zip install (update-binary, signature shown first), flash with size check + read-back, format with
   the 4.19 profiles (docs/RB-TOOLS.md), copy/move/delete. Flashing `system`/`cust` must go through super

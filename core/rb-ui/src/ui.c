@@ -4,6 +4,8 @@
 #include "adb.h"
 #include "model.h"
 #include "storage.h"
+#include "modules.h"
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -33,7 +35,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_ADDONS, SCR_ADDON };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -214,6 +216,9 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
     if (ADB.tcp_port) text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ADB.npeers ? C_GREEN : C_MUTED);
     if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);
     int bat = rb_get_int("battery", 0);
+    char cap[16];   /* on the phone the kernel's own fuel gauge, the same file the Battery add-on shows */
+    if (live && !rb_read_line(rb_get("battery_file", "/sys/class/power_supply/battery/capacity"), cap, sizeof cap))
+        bat = atoi(cap);
     char b[48];
     snprintf(b, sizeof b, "%s %d%%", bat > 75 ? LV_SYMBOL_BATTERY_FULL : bat > 50 ? LV_SYMBOL_BATTERY_3
                           : bat > 25 ? LV_SYMBOL_BATTERY_2 : LV_SYMBOL_BATTERY_1, bat);
@@ -233,7 +238,7 @@ static lv_obj_t *tile_base(lv_obj_t *grid, int w, int h, int target) {
 }
 
 static void tile(lv_obj_t *grid, const char *sym, const char *title, const char *sub, uint32_t sym_color, int target) {
-    lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 162, target);
+    lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 172, target);
     text(t, sym, &lv_font_montserrat_36, sym_color);
     spacer(t);
     wrap_text(t, title, &lv_font_montserrat_28, C_TEXT);
@@ -257,6 +262,18 @@ static void wide_tile(lv_obj_t *grid, const char *sym, const char *title, const 
     wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
     text(t, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
 }
+
+/* Tools used now and then: a slim strip under the main tiles */
+static void tool_button(lv_obj_t *strip, const char *sym, const char *label, uint32_t color, int target) {
+    lv_obj_t *b = column(box(strip, C_CARD, 18), 6);
+    lv_obj_set_size(b, (W - 2 * PAD - 3 * 12) / 4, 112);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    text(b, sym, &lv_font_montserrat_28, color);
+    text(b, label, &lv_font_montserrat_20, C_TEXT);
+    on_tap(b, target);
+}
+
+static void modules_summary(char *out, int len);
 
 static void adb_summary(char *out, int len) {
     char wifi[48];
@@ -305,15 +322,22 @@ static lv_obj_t *build_home(void) {
             break;
         }
 
+    /* Organised by how often a job comes up: the safety net first, then the jobs a recovery is for, then
+     * tools in a strip. Every TWRP main-menu entry is one tap away. */
+    char mods[96];
+    modules_summary(mods, sizeof mods);
     wide_tile(grid, LV_SYMBOL_SAVE, "Backup & Restore", br, SCR_BACKUP);
-    tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
-    tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, SCR_STORAGE);
+    tile(grid, LV_SYMBOL_DOWNLOAD, "Install", "Zip, image, sideload", C_GREEN, SCR_INSTALL_FROM);
     tile(grid, LV_SYMBOL_TRASH, "Wipe", "Factory reset, cache, data", C_RED, SCR_WIPE);
+    tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, SCR_STORAGE);
+    tile(grid, LV_SYMBOL_GPS, "Modules", mods, C_ACCENT, SCR_MODULES);
     tile(grid, LV_SYMBOL_LIST, "Boot", rb_get("boot_store", "none stored"), C_ACCENT, SCR_BOOT);
-    tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT, SCR_LOGS);
-    tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT, SCR_TERMINAL);
-    tile(grid, LV_SYMBOL_SETTINGS, "Settings", "Install, backup, display", C_ACCENT, SCR_SETTINGS);
-    tile(grid, LV_SYMBOL_POWER, "Reboot", "System, bootloader ...", C_AMBER, SCR_REBOOT);
+    tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
+    lv_obj_t *strip = row(s, 12);
+    tool_button(strip, LV_SYMBOL_FILE, "Logs", C_ACCENT, SCR_LOGS);
+    tool_button(strip, LV_SYMBOL_KEYBOARD, "Terminal", C_ACCENT, SCR_TERMINAL);
+    tool_button(strip, LV_SYMBOL_SETTINGS, "Settings", C_ACCENT, SCR_SETTINGS);
+    tool_button(strip, LV_SYMBOL_POWER, "Reboot", C_AMBER, SCR_REBOOT);
 
     spacer(s);
     lv_obj_t *hint = text(s, "Touch, or Volume keys + Power", &lv_font_montserrat_20, C_MUTED);
@@ -1582,6 +1606,314 @@ static lv_obj_t *build_settings(void) {
     return s;
 }
 
+/* ---------- Install: where from (TWRP: Install, Select Storage, ADB Sideload) ---------- */
+
+static lv_obj_t *build_install_from(void) {
+    lv_obj_t *s = scroll_screen("Install", SCR_HOME);
+    lv_obj_t *c = card(s);
+    text(c, "From storage", &lv_font_montserrat_28, C_TEXT);
+    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+    char t[160], fr[32];
+    for (int k = 0; k < nstor; k++) {
+        const rb_storage *st = &STOR[k];
+        lv_obj_t *r = row(c, 14);
+        lv_obj_set_style_pad_ver(r, 8, 0);
+        text(r, storage_symbol(st->kind), &lv_font_montserrat_28, st->mounted ? C_ACCENT : C_MUTED);
+        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        text(col, st->name, &lv_font_montserrat_24, st->mounted ? C_TEXT : C_MUTED);
+        if (st->mounted) {
+            rb_human_size(st->avail, fr, sizeof fr);
+            snprintf(t, sizeof t, "%s free", fr);
+            text(col, t, &lv_font_montserrat_20, C_MUTED);
+            text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+            on_pick(r, SCR_FILES, &open_stor, k);
+        } else {
+            bool locked = !strcmp(st->kind, "internal");
+            text(col, locked ? "Locked until /data is unlocked" : "Not there", &lv_font_montserrat_20, C_MUTED);
+            if (locked) on_tap(small_button(r, "Unlock", C_ACCENT), SCR_UNLOCK);
+        }
+    }
+    lv_obj_t *sd = card(s);
+    action_row(sd, LV_SYMBOL_USB, C_GREEN, "From a computer", "adb sideload: nothing is stored on the phone", "Sideload",
+               C_ACCENT, SCR_SIDELOAD);
+    lv_obj_t *k = card(s);
+    text(k, "What can be installed", &lv_font_montserrat_28, C_TEXT);
+    const char *kinds[][2] = {
+        {LV_SYMBOL_DOWNLOAD, "ROMs, GApps and other installer zips"},
+        {LV_SYMBOL_GPS, "Magisk, and Magisk modules (recognised inside the zip)"},
+        {LV_SYMBOL_PLUS, "RobustBoot add-ons"},
+        {LV_SYMBOL_DRIVE, ".img files, flashed to a partition you choose"},
+    };
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *r = row(k, 14);
+        text(r, kinds[i][0], &lv_font_montserrat_24, C_ACCENT);
+        lv_obj_t *l = wrap_text(r, kinds[i][1], &lv_font_montserrat_20, C_MUTED);
+        lv_obj_set_flex_grow(l, 1);
+        lv_obj_set_width(l, 1);
+    }
+    return s;
+}
+
+/* ---------- Modules: Magisk modules and RobustBoot add-ons ---------- */
+
+static rb_module MODS[RB_MAX_MODULES];
+static int nmods;   /* -1: the modules folder cannot be read */
+static rb_addon ADDONS[RB_MAX_MODULES];
+static int naddons, sel_addon = -1;
+
+static void load_modules(void) {
+    nmods = rb_magisk_list(rb_get("magisk_modules", "/data/adb/modules"), MODS, RB_MAX_MODULES);
+    naddons = 0;
+    const char *v;
+    for (int k = 0; (v = rb_get_n("addons_dir", k)); k++) {   /* addons_dir=<dir>|<shown as> */
+        char dir[256] = "", src[32] = "Built in";
+        sscanf(v, "%255[^|]|%31[^|]", dir, src);
+        naddons = rb_addon_list(dir, src, ADDONS, naddons, RB_MAX_MODULES);
+    }
+}
+
+static bool magisk_installed(void) { return !strncmp(rb_get("magisk", "none"), "installed", 9); }
+
+static void modules_summary(char *out, int len) {
+    load_modules();
+    char m[48];
+    if (!magisk_installed()) snprintf(m, sizeof m, "No Magisk");
+    else if (nmods < 0) snprintf(m, sizeof m, "Magisk");
+    else snprintf(m, sizeof m, "%d Magisk", nmods);
+    snprintf(out, len, "%s  " LV_SYMBOL_BULLET "  %d add-on%s", m, naddons, naddons == 1 ? "" : "s");
+}
+
+static void modules_tabs(lv_obj_t *s, int active) {
+    switch2(s, LV_SYMBOL_GPS "  Magisk", LV_SYMBOL_PLUS "  Add-ons", active, SCR_MODULES, SCR_ADDONS);
+}
+
+static lv_obj_t *build_modules(void) {
+    lv_obj_t *s = scroll_screen("Modules", SCR_HOME);
+    modules_tabs(s, 0);
+    load_modules();
+    /* Magisk itself lives in the boot image (magiskinit in its ramdisk) */
+    lv_obj_t *c = card(s);
+    char state[16] = "none", detail[160] = "";
+    sscanf(rb_get("magisk", "none|"), "%15[^|]|%159[^\n]", state, detail);
+    lv_obj_t *r = row(c, 14);
+    text(r, LV_SYMBOL_GPS, &lv_font_montserrat_36, magisk_installed() ? C_GREEN : C_MUTED);
+    lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    text(col, magisk_installed() ? "Magisk installed" : "Magisk not installed", &lv_font_montserrat_28, C_TEXT);
+    if (detail[0]) wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
+    if (magisk_installed()) {
+        lv_obj_t *br = row(c, 12);
+        lv_obj_t *u = button(br, LV_SYMBOL_DOWNLOAD "  Update", C_CARD2, C_TEXT, 68);
+        lv_obj_set_flex_grow(u, 1);
+        on_tap(u, SCR_INSTALL_FROM);
+        lv_obj_t *x = button(br, LV_SYMBOL_TRASH "  Uninstall", C_CARD2, C_RED, 68);
+        lv_obj_set_flex_grow(x, 1);
+    } else {
+        wrap_text(c, "Install the Magisk zip (or Magisk.apk renamed to .zip) from Install. Boot is stored first, so "
+                     "it can be put back.", &lv_font_montserrat_20, C_MUTED);
+        on_tap(button(c, LV_SYMBOL_DOWNLOAD "  Install Magisk", C_ACCENT, 0xffffff, 72), SCR_INSTALL_FROM);
+    }
+
+    lv_obj_t *m = card(s);
+    lv_obj_t *mh = row(m, 12);
+    text(mh, "Modules", &lv_font_montserrat_28, C_TEXT);
+    spacer(mh);
+    if (rb_get("magisk_demo", NULL)) chip(mh, "demo modules", C_AMBER);
+    if (nmods < 0) {
+        wrap_text(m, "They live in /data/adb/modules: unlock /data to see them.", &lv_font_montserrat_20, C_MUTED);
+        on_tap(button(m, LV_SYMBOL_EYE_OPEN "  Unlock data", C_ACCENT, 0xffffff, 68), SCR_UNLOCK);
+        return s;
+    }
+    if (!nmods) wrap_text(m, "No modules installed.", &lv_font_montserrat_20, C_MUTED);
+    for (int i = 0; i < nmods; i++) {
+        const rb_module *x = &MODS[i];
+        lv_obj_t *mr = row(m, 12);
+        lv_obj_set_style_pad_top(mr, 10, 0);
+        lv_obj_t *mc = column(box(mr, C_CARD, 0), 2);
+        lv_obj_set_size(mc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(mc, 1);
+        lv_obj_set_width(mc, 1);
+        text(mc, x->name, &lv_font_montserrat_24, x->disabled || x->removing ? C_MUTED : C_TEXT);
+        char t[200];
+        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", x->version, x->author);
+        text(mc, t, &lv_font_montserrat_20, C_MUTED);
+        if (x->desc[0]) {
+            lv_obj_t *d = wrap_text(mc, x->desc, &lv_font_montserrat_20, C_MUTED);
+            lv_label_set_long_mode(d, LV_LABEL_LONG_DOT);
+            lv_obj_set_height(d, 52);
+        }
+        if (x->removing) chip(mc, "removed at the next boot", C_RED);
+        else if (x->updating) chip(mc, "update waiting for the next boot", C_ACCENT);
+        lv_obj_t *sw = lv_switch_create(mr);
+        lv_obj_set_size(sw, 84, 46);
+        if (!x->disabled && !x->removing) lv_obj_set_checked(sw, true);
+        lv_obj_set_style_bg_color(sw, lv_color_hex(C_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+        small_button(mr, LV_SYMBOL_TRASH, C_RED);
+    }
+    lv_obj_t *br = row(m, 12);
+    lv_obj_t *a = button(br, LV_SYMBOL_PLUS "  Install module", C_CARD2, C_TEXT, 68);
+    lv_obj_set_flex_grow(a, 1);
+    on_tap(a, SCR_INSTALL_FROM);
+    lv_obj_t *off = button(br, LV_SYMBOL_POWER "  Disable all", C_CARD2, C_AMBER, 68);
+    lv_obj_set_flex_grow(off, 1);
+    wrap_text(m, "Phone stuck at the boot logo after a module? Disable all, reboot, then switch them back on one by one.",
+              &lv_font_montserrat_20, C_MUTED);
+    return s;
+}
+
+static const char *addon_symbol(const char *icon) {
+    static const struct { const char *n, *s; } map[] = {
+        {"battery", LV_SYMBOL_BATTERY_FULL}, {"power", LV_SYMBOL_POWER}, {"drive", LV_SYMBOL_DRIVE},
+        {"settings", LV_SYMBOL_SETTINGS}, {"download", LV_SYMBOL_DOWNLOAD}, {"list", LV_SYMBOL_LIST},
+        {"file", LV_SYMBOL_FILE}, {"image", LV_SYMBOL_IMAGE}, {"wifi", LV_SYMBOL_WIFI}, {"usb", LV_SYMBOL_USB},
+        {"warning", LV_SYMBOL_WARNING}, {"home", LV_SYMBOL_HOME}, {"refresh", LV_SYMBOL_REFRESH},
+    };
+    for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcmp(icon, map[i].n)) return map[i].s;
+    return LV_SYMBOL_PLUS;
+}
+
+static lv_obj_t *build_addons(void) {
+    lv_obj_t *s = scroll_screen("Modules", SCR_HOME);
+    modules_tabs(s, 1);
+    load_modules();
+    lv_obj_t *c = card(s);
+    text(c, "RobustBoot add-ons", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, "New features without a new RobustBoot: a folder with addon.prop and screen.txt. Add-on actions run "
+                 "under the write guard like everything else.", &lv_font_montserrat_20, C_MUTED);
+    for (int i = 0; i < naddons; i++) {
+        const rb_addon *a = &ADDONS[i];
+        lv_obj_t *r = row(c, 14);
+        lv_obj_set_style_pad_ver(r, 10, 0);
+        text(r, addon_symbol(a->icon), &lv_font_montserrat_36, C_ACCENT);
+        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        lv_obj_set_width(col, 1);
+        text(col, a->name, &lv_font_montserrat_24, C_TEXT);
+        char t[160];
+        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", a->version, a->author, a->source);
+        text(col, t, &lv_font_montserrat_20, C_MUTED);
+        wrap_text(col, a->desc, &lv_font_montserrat_20, C_MUTED);
+        text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+        on_pick(r, SCR_ADDON, &sel_addon, i);
+    }
+    if (!naddons) wrap_text(c, "None found.", &lv_font_montserrat_20, C_MUTED);
+    on_tap(button(s, LV_SYMBOL_PLUS "  Add from storage", C_CARD, C_TEXT, 76), SCR_INSTALL_FROM);
+    return s;
+}
+
+/* One add-on's screen, drawn from its screen.txt. Values come from files (/sys ...) and are re-read every
+ * second while the screen is open. */
+#define RB_MAX_LIVE 24
+static struct { lv_obj_t *label; char path[200], unit[12]; double div; } LIVE[RB_MAX_LIVE];
+static int nlive;
+
+static void live_value(int i) {
+    char raw[64], out[80];
+    if (rb_read_line(LIVE[i].path, raw, sizeof raw)) { lv_label_set_text(LIVE[i].label, "not available"); return; }
+    if (LIVE[i].div > 0) {
+        snprintf(out, sizeof out, "%.2f", atof(raw) / LIVE[i].div);
+        char *e = out + strlen(out) - 1;   /* 4.30 -> 4.3, 33.00 -> 33 */
+        while (*e == '0') *e-- = 0;
+        if (*e == '.') *e = 0;
+    } else snprintf(out, sizeof out, "%s", raw);
+    if (LIVE[i].unit[0]) { strncat(out, " ", sizeof out - strlen(out) - 1); strncat(out, LIVE[i].unit, sizeof out - strlen(out) - 1); }
+    lv_label_set_text(LIVE[i].label, out);
+}
+
+static void addon_tick(lv_timer_t *t) {
+    (void)t;
+    if (current != SCR_ADDON) return;
+    for (int i = 0; i < nlive; i++) live_value(i);
+}
+
+/* split "a|b|c" into at most n fields, in place */
+static int fields(char *line, char **f, int n) {
+    int k = 0;
+    f[k++] = line;
+    for (char *p = line; *p && k < n; p++) if (*p == '|') { *p = 0; f[k++] = p + 1; }
+    for (int i = k; i < n; i++) f[i] = "";
+    return k;
+}
+
+static lv_obj_t *build_addon(void) {
+    nlive = 0;
+    load_modules();
+    if (sel_addon < 0 || sel_addon >= naddons) sel_addon = naddons ? 0 : -1;
+    if (sel_addon < 0) return build_addons();
+    const rb_addon *a = &ADDONS[sel_addon];
+    lv_obj_t *s = scroll_screen(a->name, SCR_ADDONS);
+    if (a->api > 1) {
+        wrap_text(card(s), "This add-on needs a newer RobustBoot.", &lv_font_montserrat_24, C_AMBER);
+        return s;
+    }
+    char path[320], line[400];
+    snprintf(path, sizeof path, "%s/screen.txt", a->dir);
+    FILE *f = fopen(path, "r");
+    if (!f) { wrap_text(card(s), "screen.txt is missing.", &lv_font_montserrat_24, C_RED); return s; }
+    lv_obj_t *c = NULL;
+    int n = 0;
+    while (fgets(line, sizeof line, f)) {
+        n++;
+        line[strcspn(line, "\r\n")] = 0;
+        if (!line[0] || line[0] == '#') continue;
+        char *arg = strchr(line, ' ');
+        if (arg) *arg++ = 0; else arg = "";
+        char *fl[4];
+        if (!strcmp(line, "card")) {
+            c = card(s);
+            if (*arg) text(c, arg, &lv_font_montserrat_28, C_TEXT);
+            continue;
+        }
+        if (!c) c = card(s);
+        if (!strcmp(line, "text")) {
+            wrap_text(c, arg, &lv_font_montserrat_20, C_MUTED);
+        } else if (!strcmp(line, "value")) {           /* value Label|file:/path|unit|divide-by */
+            fields(arg, fl, 4);
+            lv_obj_t *r = row(c, 12);
+            text(r, fl[0], &lv_font_montserrat_24, C_TEXT);
+            spacer(r);
+            lv_obj_t *v = text(r, "", &lv_font_montserrat_24, C_ACCENT);
+            if (!strncmp(fl[1], "file:", 5) && nlive < RB_MAX_LIVE) {
+                LIVE[nlive].label = v;
+                snprintf(LIVE[nlive].path, sizeof LIVE[nlive].path, "%s", fl[1] + 5);
+                snprintf(LIVE[nlive].unit, sizeof LIVE[nlive].unit, "%s", fl[2]);
+                LIVE[nlive].div = atof(fl[3]);
+                live_value(nlive++);
+            } else lv_label_set_text(v, fl[1]);
+        } else if (!strcmp(line, "toggle")) {          /* toggle Label|sub|file:/path=on-value */
+            fields(arg, fl, 3);
+            bool on = false;
+            char *eq = strrchr(fl[2], '=');
+            if (!strncmp(fl[2], "file:", 5) && eq) {
+                *eq = 0;
+                char raw[64];
+                on = !rb_read_line(fl[2] + 5, raw, sizeof raw) && !strcmp(raw, eq + 1);
+            }
+            toggle_row(c, fl[0], fl[1][0] ? fl[1] : NULL, on);
+        } else if (!strcmp(line, "button")) {          /* button Label|action|danger */
+            fields(arg, fl, 3);
+            bool danger = !strcmp(fl[2], "danger");
+            button(c, fl[0], danger ? C_CARD2 : C_ACCENT, danger ? C_RED : 0xffffff, 72);
+        } else {
+            char t[96];
+            snprintf(t, sizeof t, "screen.txt line %d: \"%s\" is not known", n, line);
+            text(c, t, &lv_font_montserrat_20, C_RED);
+        }
+    }
+    fclose(f);
+    char t[160];
+    snprintf(t, sizeof t, "%s %s  " LV_SYMBOL_BULLET "  %s%s", a->id, a->version, a->source,
+             nlive ? "  " LV_SYMBOL_BULLET "  values read live" : "");
+    lv_obj_t *foot = text(s, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(foot, LV_PCT(100));
+    lv_obj_set_style_text_align(foot, LV_TEXT_ALIGN_CENTER, 0);
+    return s;
+}
+
 /* ---------- ADB ---------- */
 /* USB adb is always on: it is how a computer reaches a phone that does not boot, so it is the default and
  * this screen offers no switch for it. Wireless adb is off until switched on here. */
@@ -1822,6 +2154,10 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"logs", build_logs},
     {"terminal", build_terminal},
     {"settings", build_settings},
+    {"install-from", build_install_from},
+    {"modules", build_modules},
+    {"addons", build_addons},
+    {"addon", build_addon},
 };
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
@@ -1839,6 +2175,7 @@ void rb_ui_init(rb_model *m, bool on_phone) {
     M = m;
     live = on_phone;
     load_snapshots();
+    lv_timer_create(addon_tick, 1000, NULL);
     if (live) {
         rb_adb_ensure_usb();
         rb_adb_read(&ADB);
