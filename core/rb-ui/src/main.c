@@ -4,6 +4,7 @@
  *         --touch-name NAME] [--accel IIO_DIR|/dev/input/eventN] [--settings FILE]
  *         --accel: where auto-rotate reads gravity (default: search, see orient.c)
  *         --settings: where settings that survive a reboot are kept (default /cache/robustboot/settings.conf)
+ *         --power-up: started from the boot partition at power-up: the boot menu or the default system
  *         run on the phone (DISPLAY_* / touch values come from the device profile)
  */
 #include "lvgl.h"
@@ -74,6 +75,21 @@ static const char *find_input(const char *name) {
     return NULL;
 }
 
+/* Is this key held now, on any input device? (KEY_VOLUMEUP / KEY_VOLUMEDOWN at power-up) */
+static bool key_held(int code) {
+    char path[40];
+    for (int i = 0; i < 32; i++) {
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        unsigned char keys[KEY_MAX / 8 + 1] = {0};
+        bool held = ioctl(fd, EVIOCGKEY(sizeof keys), keys) >= 0 && (keys[code / 8] & (1 << (code % 8)));
+        close(fd);
+        if (held) return true;
+    }
+    return false;
+}
+
 static uint32_t tick_ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -83,6 +99,7 @@ static uint32_t tick_ms(void) {
 int main(int argc, char **argv) {
     const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
     const char *accel = NULL, *settings = "/cache/robustboot/settings.conf";
+    bool power_up = false;   /* started from the boot partition at power-up: the boot menu (or the default system) */
     int w = 720, h = 1280;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--model") && i + 1 < argc) model = argv[++i];
@@ -93,6 +110,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--fb-format") && i + 1 < argc) fbfmt = argv[++i];
         else if (!strcmp(argv[i], "--accel") && i + 1 < argc) accel = argv[++i];
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings = argv[++i];
+        else if (!strcmp(argv[i], "--power-up")) power_up = true;
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) w = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--height") && i + 1 < argc) h = atoi(argv[++i]);
         else { fprintf(stderr, "usage: see the top of main.c\n"); return 2; }
@@ -143,6 +161,8 @@ int main(int argc, char **argv) {
         if (in && getenv("RB_UI_DEBUG")) lv_timer_create(debug_touch, 50, in);
     }
     rb_orient_start(accel);
-    lv_screen_load(rb_ui_build(0));
+    /* At power-up: Volume Down held = RobustBoot itself, Volume Up held = the menu even with one system */
+    int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : 0;
+    lv_screen_load(rb_ui_build(first));
     for (;;) usleep(lv_timer_handler() * 1000);
 }

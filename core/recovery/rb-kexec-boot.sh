@@ -57,9 +57,9 @@ tcmd=$( { $BB dd if="$img" bs=1 skip=64 count=512 2>/dev/null; $BB dd if="$img" 
 # androidboot.mode from the bootloader says "recovery" (RobustBoot's own start): left out. The image's own is kept (a
 # recovery image says recovery itself).
 cmd=""
-for p in $pre; do case "$p" in androidboot.mode=*) ;; *) cmd="$cmd $p" ;; esac; done
+for p in $pre; do case "$p" in androidboot.mode=*|rb.*) ;; *) cmd="$cmd $p" ;; esac; done
 cmd="$cmd $tcmd"
-for p in $post; do case "$p" in androidboot.mode=*) ;; *) cmd="$cmd $p" ;; esac; done
+for p in $post; do case "$p" in androidboot.mode=*|rb.*) ;; *) cmd="$cmd $p" ;; esac; done
 cmd=${cmd# }
 echo "$cmd" > $w/cmdline
 say "ok cmdline $(echo $cmd | wc -w) parameters"

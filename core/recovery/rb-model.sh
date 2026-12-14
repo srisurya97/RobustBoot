@@ -1,0 +1,178 @@
+#!/system/bin/sh
+# Builds rb-ui's model from the phone as it is now (run at start and after every action):
+#   rb-model.sh > /tmp/rb-model.txt
+# Device facts come from /rb/device.env and /rb/partitions.conf (copied from devices/<id>/ into the image).
+# Boot items live in /cache/robustboot/items/<id>/: item (key=value lines) and boot.img.
+B=/rb/bin
+BB=$B/busybox
+. /rb/device.env
+PCONF=/rb/partitions.conf
+ITEMS=/cache/robustboot/items
+SET=/cache/robustboot/settings.conf
+BK=$STORAGE_SD/RobustBoot-backup
+
+get_set() { v=$(sed -n "s/^$1=//p" $SET 2>/dev/null | tail -1); echo "${v:-$2}"; }
+in_class() { grep -E "^$1[[:space:]]" $PCONF | tr ' \t' '\n\n' | grep -qx "$2"; }
+cls() { if in_class protected $1; then echo protected; elif in_class identity $1; then echo identity;
+        elif in_class skip $1; then echo skip; else echo normal; fi; }
+u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
+u64() { $BB od -An -tu8 -j"$2" -N8 "$1" 2>/dev/null | tr -d ' \n'; }
+
+# What a block device holds, from its first bytes
+fs_of() {
+    d=$1
+    [ "$($BB dd if=$d bs=8 count=1 2>/dev/null)" = "ANDROID!" ] && { echo "boot image"; return; }
+    [ "$(u32 $d 4096)" = 1634485351 ] && { echo super; return; }   # lp metadata geometry magic 0x616c4467
+    t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
+    [ -n "$t" ] && { echo $t; return; }
+    [ -z "$($BB dd if=$d bs=4096 count=1 2>/dev/null | tr -d '\000')" ] && { echo empty; return; }
+    echo unknown
+}
+
+# Kernel version inside a boot image (Image.gz-dtb or a plain Image)
+boot_kver() {
+    img=$1; ks=$(u32 $img 8); ps=$(u32 $img 36)
+    [ -n "$ks" ] && [ "$ks" -gt 0 ] || return
+    $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | head -c $ks > /tmp/rbm.k
+    if [ "$($BB od -An -tx1 -N2 /tmp/rbm.k | tr -d ' ')" = 1f8b ]; then $BB gunzip -c /tmp/rbm.k 2>/dev/null; else cat /tmp/rbm.k; fi |
+        strings 2>/dev/null | sed -n 's/^Linux version \([^ ]*\).*/\1/p' | head -1
+    rm -f /tmp/rbm.k
+}
+boot_cmdline() { $BB dd if=$1 bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+boot_bytes() {
+    ks=$(u32 $1 8); rs=$(u32 $1 16); ps=$(u32 $1 36)
+    echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps ))
+}
+
+# f2fs: used bytes from the newer of its two checkpoints (valid_block_count x block size)
+f2fs_used() {
+    d=$1
+    lbs=$(u32 $d $((1024 + 16))); lbps=$(u32 $d $((1024 + 20))); cp=$(u32 $d $((1024 + 76)))
+    [ -n "$cp" ] || return
+    bs=$((1 << lbs)); a=$((cp * bs)); b=$(((cp + (1 << lbps)) * bs))
+    va=$(u64 $d $a); vb=$(u64 $d $b)
+    [ "${vb:-0}" -gt "${va:-0}" ] 2>/dev/null && a=$b
+    echo $(( $(u64 $d $((a + 16))) * bs ))
+}
+
+[ "$1" = --kver ] && { boot_kver "$2"; exit 0; }
+
+# The OS in boot: its name from its own build.prop (inside super), once per start; kept in the settings
+os_detect() {
+    [ -n "$(get_set os_name "")" ] && return
+    m=/tmp/rbm.sys; mkdir -p $m
+    for dev in /dev/block/mapper/system /dev/block/mapper/system_a; do
+        [ -e $dev ] || continue
+        mount -o ro $dev $m 2>/dev/null || continue
+        bp=$m/system/build.prop; [ -f $bp ] || bp=$m/build.prop
+        v=$(sed -n 's/^ro.lineage.build.version=//p' $bp | head -1)
+        if [ -n "$v" ]; then n="LineageOS $v"; else n="Android $(sed -n 's/^ro.build.version.release=//p' $bp | head -1)"; fi
+        umount $m
+        [ -n "$n" ] && { mkdir -p $(dirname $SET); echo "os_name=$n" >> $SET; }
+        break
+    done
+    rmdir $m 2>/dev/null
+}
+os_detect
+
+# ---- the device ----
+echo "# rb-ui model, built on the phone by rb-model.sh $(date '+%F %T')"
+echo "device_name=$DEVICE_NAME"
+echo "codename=$DEVICE_CODENAME"
+echo "kernel=$(uname -r)"
+echo "guard=on"
+echo "byname=$BYNAME"
+echo "backup_dir=$BK"
+echo "today=$(date +%F)"
+echo "time=$(date +%H:%M)"
+echo "timezone=$(date +%Z)"
+echo "battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 0)"
+ls /sys/fs/pstore/console-ramoops* >/dev/null 2>&1 && echo "pstore=Last boot's log saved" || echo "pstore=No log from the last boot"
+for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card usb:$STORAGE_USB:USB\ drive; do
+    kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
+    echo "storage=$name|$path|$kind"
+done
+
+# ---- disks and partitions ----
+for dsk in /sys/block/mmcblk* /sys/block/sd*; do
+    [ -e $dsk ] || continue
+    n=$(basename $dsk)
+    case $n in *boot*|*rpmb*) continue ;; esac
+    bytes=$(( $(cat $dsk/size) * 512 ))
+    case $n in
+    $(basename $DISK)) label="Internal eMMC" ;;
+    mmcblk*) label="SD card" ;;
+    *) label="USB drive" ;;
+    esac
+    echo "disk=$n|$label|$bytes"
+    for p in $dsk/${n}p* $dsk/${n}[0-9]*; do
+        [ -e $p/partition ] || continue
+        pn=$(basename $p)
+        nm=$(sed -n 's/^PARTNAME=//p' $p/uevent)
+        echo "dpart=$pn|$nm|$(( $(cat $p/start) * 512 ))|$(( $(cat $p/size) * 512 ))|$(fs_of /dev/block/$pn)"
+    done
+done
+
+# partitions of the internal disk by name, backup-first ones first, skipped (huge) ones last
+ls $BYNAME > /tmp/rbm.names
+order=$( (for p in $(grep -E '^backup-first' $PCONF | cut -d' ' -f2- ); do grep -qx $p /tmp/rbm.names && echo $p; done
+          cat /tmp/rbm.names) | awk '!s[$0]++')
+for p in $order; do c=$(cls $p); [ $c = skip ] || echo "part=$p $($BB blockdev --getsize64 $BYNAME/$p) $c"; done
+for p in $order; do c=$(cls $p); [ $c = skip ] && echo "part=$p $($BB blockdev --getsize64 $BYNAME/$p) $c"; done
+rm -f /tmp/rbm.names
+
+# userdata: filesystem, encryption, how full
+ud=$BYNAME/userdata
+if [ -e $ud ]; then
+    t=$(fs_of $ud); used=0
+    [ "$t" = f2fs ] && used=$(f2fs_used $ud)
+    meta=none; [ -d /metadata/vold/metadata_encryption ] || [ -n "$OS_METADATA_ENCRYPTION" ] && meta=metadata
+    echo "fsinfo=userdata|$t|$meta|${used:-0}"
+fi
+c=$($BB readlink -f $BYNAME/cache 2>/dev/null)
+[ -n "$c" ] && echo "fs_cache=$c|$(fs_of $c)|"
+
+# ---- what boot holds, where RobustBoot runs from ----
+case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) echo "booted_from=boot partition" ;; *) echo "booted_from=recovery partition" ;; esac
+bi=$BYNAME/boot
+if boot_cmdline $bi | grep -q "rb.slot=boot"; then
+    echo "boot_holds=robustboot|RobustBoot"
+else
+    os=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")
+    echo "boot_holds=os|$os|$(boot_kver $bi)|$(boot_bytes $bi)"
+    echo "bootimg=${OS_ID:-os}|$bi"
+    echo "bootuses=${OS_ID:-os}|$OS_PARTS"
+fi
+for it in $ITEMS/*/item; do
+    [ -f "$it" ] || continue
+    d=$(dirname $it); id=$(basename $d)
+    v() { sed -n "s/^$1=//p" $it | head -1; }
+    def=""; [ "$(get_set boot_default "")" = "$id" ] && def=default
+    echo "bootentry=$id|$(v name)|$(v kind)|$(v kernel)|$(v where)|$def"
+    echo "bootimg=$id|$d/boot.img"
+    [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
+done
+echo "bootmenu_show=$(get_set bootmenu_show multi)"
+echo "bootmenu_wait=$(get_set bootmenu_wait 5)"
+echo "bootmenu_remember=$(get_set bootmenu_remember 1)"
+echo "os_name=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")"
+echo "recovery_name=RobustBoot"
+echo "lock=0"
+echo "lock_timeout=60"
+echo "magisk=none|not checked"
+echo "boot_kernel=$(boot_kver $bi)"
+
+# ---- snapshots (backups) on the SD card ----
+last=""
+for s in $BK/*/SHA256SUMS; do
+    [ -f "$s" ] || continue
+    d=$(dirname $s); id=$(basename $d)
+    n=0; bytes=0; ident=0
+    for f in $(awk '{print $2}' $s); do
+        p=${f%.img}; n=$((n + 1)); bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
+        [ "$(cls $p)" = identity ] && ident=$((ident + 1))
+    done
+    echo "snapshot=$id|SD card|$bytes|$n|verified|$ident"
+    last=$id
+done
+[ -n "$last" ] && echo "last_backup=Backup $last on the SD card" || echo "last_backup=No backup on the SD card"

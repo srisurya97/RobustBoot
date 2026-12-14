@@ -1,6 +1,9 @@
 /* ui.c: RobustBoot screens (LVGL). Everything shown comes from the model (model.h) or, for adb, from the
  * live adb state (adb.h); nothing here knows a device. */
 #include "ui.h"
+#include <stdarg.h>
+#include <time.h>
+#include <unistd.h>
 #include "orient.h"
 #include "settings.h"
 #include "adb.h"
@@ -40,7 +43,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -517,6 +520,27 @@ static const char *where_symbol(const char *w) {
     return !strncmp(w, "SD", 2) ? LV_SYMBOL_SD_CARD : !strncmp(w, "Internal", 8) ? LV_SYMBOL_DRIVE : LV_SYMBOL_USB;
 }
 
+static void op_runv(int back, int argc, const char *const *argv);
+static void op_run(int back, ...);
+/* Back up: the ordinary partitions and this phone's identity ones (small, irreplaceable) to the SD card */
+static void backup_cb(lv_event_t *e) {
+    (void)e;
+    static char dir[200];
+    static const char *argv[RB_MAX_PARTS + 2];
+    char id[32];
+    time_t now = time(NULL);
+    strftime(id, sizeof id, "%Y-%m-%d-%H%M", localtime(&now));
+    snprintf(dir, sizeof dir, "%s/%s", rb_get("backup_dir", "/sdcard1/RobustBoot-backup"), id);
+    int n = 0;
+    argv[n++] = "backup";
+    argv[n++] = dir;
+    for (int i = 0; i < M->nparts; i++)
+        if (M->parts[i].cls == RB_PART_IDENTITY) argv[n++] = M->parts[i].name;
+    for (int i = 0; i < M->nparts; i++)
+        if (M->parts[i].cls == RB_PART_NORMAL) argv[n++] = M->parts[i].name;
+    op_runv(SCR_RESTORE, n, argv);
+}
+
 static lv_obj_t *build_backup(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "Backup & Restore", SCR_HOME);
@@ -547,7 +571,8 @@ static lv_obj_t *build_backup(void) {
         if (M->parts[i].cls == RB_PART_NORMAL) part_row(list, &M->parts[i], 1, NULL, 0);
 
     advanced_link(s, SCR_ADV_BACKUP);
-    on_tap(button(s, LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96), SCR_BACKUP_RUNNING);   /* demo */
+    lv_obj_add_event_cb(button(s, LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96), backup_cb, LV_EVENT_CLICKED,
+                        NULL);
     return s;
 }
 
@@ -635,7 +660,7 @@ static lv_obj_t *build_snapshot(void) {
     lv_obj_set_flex_grow(rn, 1);
     lv_obj_t *dl = button(sr, LV_SYMBOL_TRASH "  Delete", C_CARD, C_RED, 72);
     lv_obj_set_flex_grow(dl, 1);
-    on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore selected", C_ACCENT, 0xffffff, 96), SCR_RESTORE_CONFIRM);   /* demo */
+    on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore", C_ACCENT, 0xffffff, 96), SCR_RESTORE_CONFIRM);
     return s;
 }
 
@@ -789,6 +814,83 @@ static lv_obj_t *slide_to(lv_obj_t *parent, const char *label) {
     return sl;
 }
 
+/* A slide pushed to the end runs fn; let go earlier and it springs back */
+static void slide_released(lv_event_t *e) {
+    lv_obj_t *sl = lv_event_get_target(e);
+    void (*fn)(void) = (void (*)(void))lv_event_get_user_data(e);
+    if (lv_slider_get_value(sl) >= 92) fn();
+    else lv_slider_set_value(sl, 8, LV_ANIM_ON);
+}
+static void slide_do(lv_obj_t *sl, void (*fn)(void)) {
+    lv_obj_add_event_cb(sl, slide_released, LV_EVENT_RELEASED, (void *)fn);
+}
+
+/* ---- Real actions: core/recovery/rb-do.sh runs one at a time; the Operation screen follows its progress ----
+ * /tmp/rb-op.status: title / step / ok / fail / done lines; /tmp/rb-op.exit: its exit code once it has ended.
+ * Afterwards the model is built again from the phone (rb-model.sh), so every screen shows what is there now. */
+static int op_back = SCR_HOME;
+static bool op_reloaded;
+static lv_timer_t *op_timer;
+static void load_snapshots(void);
+#define MODEL_LIVE "/tmp/rb-model.txt"
+static void model_reload(void) {
+    if (!live) return;
+    if (system("sh /system/bin/rb-model.sh > /tmp/rb-model.new 2>/tmp/rb-model.err && mv /tmp/rb-model.new "
+               MODEL_LIVE)) fprintf(stderr, "rb-ui: rb-model.sh failed\n");
+    if (rb_model_load(M, MODEL_LIVE)) fprintf(stderr, "rb-ui: cannot read %s\n", MODEL_LIVE);
+    load_snapshots();
+}
+/* one shell word, single-quoted */
+static void sh_arg(char *out, size_t len, const char *a) {
+    size_t n = strlen(out);
+    if (n + 3 >= len) return;
+    out[n++] = ' ';
+    out[n++] = '\'';
+    for (; *a && n + 5 < len; a++) {
+        if (*a == '\'') { memcpy(out + n, "'\\''", 4); n += 4; }
+        else out[n++] = *a;
+    }
+    out[n++] = '\'';
+    out[n] = 0;
+}
+static void op_start(int back, const char *cmd);
+/* args: the rb-do.sh command and its words, NULL-terminated */
+static void op_run(int back, ...) {
+    char cmd[1200] = "sh /system/bin/rb-do.sh";
+    va_list ap;
+    va_start(ap, back);
+    for (const char *a; (a = va_arg(ap, const char *));) sh_arg(cmd, sizeof cmd, a);
+    va_end(ap);
+    op_start(back, cmd);
+}
+static void op_runv(int back, int argc, const char *const *argv) {
+    static char cmd[4000];
+    snprintf(cmd, sizeof cmd, "sh /system/bin/rb-do.sh");
+    for (int i = 0; i < argc; i++) sh_arg(cmd, sizeof cmd, argv[i]);
+    op_start(back, cmd);
+}
+static void op_start(int back, const char *cmd) {
+    op_back = back;
+    op_reloaded = false;
+    if (live) {
+        unlink("/tmp/rb-op.status");
+        unlink("/tmp/rb-op.exit");
+        static char full[4200];
+        snprintf(full, sizeof full, "(%s; echo $? > /tmp/rb-op.exit) </dev/null >/dev/null 2>&1 &", cmd);
+        fprintf(stderr, "rb-ui: %s\n", cmd);
+        if (system(full)) fprintf(stderr, "rb-ui: cannot start the action\n");
+    }
+    lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+}
+
+/* Restore: every ordinary partition in the chosen snapshot (identity ones only from Advanced) */
+static void restore_go(void) {
+    static char dir[200];
+    const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
+    snprintf(dir, sizeof dir, "%s/%s", rb_get("backup_dir", "/sdcard1/RobustBoot-backup"), p->id);
+    op_run(SCR_RESTORE, "restore", dir, NULL);
+}
+
 /* A dialog over the screen it came from (dimmed): checks, then a slide instead of a tap */
 static lv_obj_t *confirm_dialog(lv_obj_t *s, const char *title, const char *body, const char *geometry, int cancel) {
     lv_obj_t *dim = box(s, 0x000000, 0);
@@ -811,7 +913,7 @@ static lv_obj_t *confirm_dialog(lv_obj_t *s, const char *title, const char *body
     check_row(d, "Same geometry", geometry);
     check_row(d, "Read-back", "Each partition is re-read and hashed after writing");
 
-    slide_to(d, "Slide to restore");
+    slide_do(slide_to(d, "Slide to restore"), restore_go);
     on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), cancel);
     return s;
 }
@@ -1106,8 +1208,8 @@ static lv_obj_t *build_file(void) {
 
     if (!strcmp(k, "zip")) {
         on_tap(button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
-        wrap_text(d, "Runs the package's installer, like TWRP. Its signature and contents are shown before anything "
-                     "is written.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(d, "Runs the package's own installer. Its signature and contents are shown before anything is "
+                     "written.", &lv_font_montserrat_20, C_MUTED);
     } else if (!strcmp(k, "img")) {
         on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
     }
@@ -1145,6 +1247,15 @@ static int guess_partition(const char *file) {
             (nx == '.' || nx == '-' || nx == '_')) { best = i; bl = l; }
     }
     return best;
+}
+
+static int flash_target = -1;
+static void flash_cb(lv_event_t *e) {
+    (void)e;
+    static char path[400];
+    if (sel_entry < 0 || sel_entry >= nent || flash_target < 0) return;
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    op_run(SCR_FILES, "flash", path, M->parts[flash_target].name, NULL);
 }
 
 static lv_obj_t *build_flash(void) {
@@ -1187,11 +1298,22 @@ static lv_obj_t *build_flash(void) {
         if (fits) on_pick(r, SCR_FLASH, &flash_part, i);
     }
     snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  Flash to %s", target >= 0 ? M->parts[target].name : "...");
-    button(s, t, target >= 0 ? C_ACCENT : C_CARD2, target >= 0 ? 0xffffff : C_MUTED, 96);
+    lv_obj_t *fb = button(s, t, target >= 0 ? C_ACCENT : C_CARD2, target >= 0 ? 0xffffff : C_MUTED, 96);
+    if (target >= 0) {
+        flash_target = target;
+        lv_obj_add_event_cb(fb, flash_cb, LV_EVENT_CLICKED, NULL);
+    }
     lv_obj_t *n = text(s, "Written, then read back and compared with the file", &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(n, LV_PCT(100));
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
     return s;
+}
+
+static bool fmt_internal;
+static char fmt_dev[64], fmt_fs[16];
+static void format_go(void) {
+    if (fmt_internal) op_run(SCR_STORAGE, "wipe", "data", NULL);   /* /data: the factory reset (keys included) */
+    else if (fmt_dev[0]) op_run(SCR_STORAGE, "format", fmt_dev, fmt_fs, NULL);
 }
 
 static lv_obj_t *build_format(void) {
@@ -1261,7 +1383,11 @@ static lv_obj_t *build_format(void) {
               &lv_font_montserrat_20, C_MUTED);
     spacer(s);
     snprintf(t, sizeof t, "Slide to format %s", internal ? "internal storage" : st->name);
-    slide_to(s, t);
+    fmt_internal = internal;
+    snprintf(fmt_dev, sizeof fmt_dev, "%s", st->dev);
+    snprintf(fmt_fs, sizeof fmt_fs, "%s", internal ? (fmt_choice == 0 ? "f2fs-android" : "ext4")
+                                                   : (const char *[]){"exfat", "vfat", "ext4", "f2fs"}[fmt_choice]);
+    slide_do(slide_to(s, t), format_go);
     return s;
 }
 
@@ -1320,8 +1446,8 @@ static lv_obj_t *scroll_screen(const char *title, int back) {
     return s;
 }
 
-static void action_row(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
-                       const char *btn, uint32_t btn_color, int target) {
+static lv_obj_t *action_row(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
+                            const char *btn, uint32_t btn_color, int target) {
     lv_obj_t *r = row(parent, 14);
     lv_obj_set_style_pad_ver(r, 6, 0);
     text(r, sym, &lv_font_montserrat_28, color);
@@ -1332,6 +1458,7 @@ static void action_row(lv_obj_t *parent, const char *sym, uint32_t color, const 
     if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *b = small_button(r, btn, btn_color);
     if (target >= 0) on_tap(b, target);
+    return b;
 }
 
 /* A sheet rising from the bottom over a dimmed screen; tapping outside goes to close_to */
@@ -1353,21 +1480,27 @@ static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
 
 /* ---------- Wipe (TWRP: Wipe, Advanced Wipe, Format Data, Wipe Encryption) ---------- */
 
+static void wipe_cache_cb(lv_event_t *e) { (void)e; op_run(SCR_WIPE, "wipe", "cache", NULL); }
+static void wipe_data_go(void) { op_run(SCR_WIPE, "wipe", "data", NULL); }
+
 static lv_obj_t *build_wipe(void) {
     lv_obj_t *s = scroll_screen("Wipe", SCR_HOME);
     lv_obj_t *f = card(s);
     lv_obj_set_style_border_width(f, 2, 0);
     lv_obj_set_style_border_color(f, lv_color_hex(C_RED), 0);
     text(f, "Factory reset", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(f, "Removes apps, accounts and settings (data and cache). Keeps photos and files in internal storage, "
-                 "the SD card and every snapshot.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(f, "Erases everything in /data: apps, accounts, settings and internal storage (photos, downloads), "
+                 "with its encryption key; and /cache. The SD card and its snapshots are kept.", &lv_font_montserrat_20,
+              C_MUTED);
     on_tap(button(f, LV_SYMBOL_TRASH "  Factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
 
     lv_obj_t *c = card(s);
     text(c, "Caches", &lv_font_montserrat_28, C_TEXT);
-    action_row(c, LV_SYMBOL_REFRESH, C_ACCENT, "Cache partition", "/cache: update leftovers and logs", "Wipe", C_RED, -1);
-    action_row(c, LV_SYMBOL_REFRESH, C_ACCENT, "ART cache", "Rebuilt by Android on the next start (slower first boot)",
-               "Wipe", C_RED, -1);
+    lv_obj_add_event_cb(action_row(c, LV_SYMBOL_REFRESH, C_ACCENT, "Cache partition",
+                                   "/cache: update leftovers and logs. RobustBoot's settings and boot items are kept.",
+                                   "Wipe", C_RED, -1), wipe_cache_cb, LV_EVENT_CLICKED, NULL);
+    action_row(c, LV_SYMBOL_REFRESH, C_MUTED, "ART cache", "Inside /data: needs /data unlocked first", "Wipe", C_MUTED,
+               -1);
 
     lv_obj_t *d = card(s);
     text(d, "Everything in /data", &lv_font_montserrat_28, C_TEXT);
@@ -1392,14 +1525,15 @@ static lv_obj_t *build_wipe_confirm(void) {
     text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_RED);
     text(h, "Factory reset?", &lv_font_montserrat_36, C_TEXT);
     section(d, "Erased");
-    wrap_text(d, "Apps and their data, accounts, settings, the ART cache, /cache", &lv_font_montserrat_24, C_TEXT);
+    wrap_text(d, "Apps and their data, accounts, settings, internal storage (photos, downloads), /data's encryption "
+                 "key, /cache", &lv_font_montserrat_24, C_TEXT);
     section(d, "Kept");
-    wrap_text(d, "Internal storage files (photos, downloads), the SD card, snapshots, the system itself",
+    wrap_text(d, "The SD card and its snapshots, the system itself, RobustBoot's settings and boot items",
               &lv_font_montserrat_24, C_TEXT);
     char t[160];
     snprintf(t, sizeof t, LV_SYMBOL_SAVE "  Latest snapshot: %s", nsnaps ? SNAPS[0].id : "none: make one first");
     text(d, t, &lv_font_montserrat_20, nsnaps ? C_GREEN : C_AMBER);
-    slide_to(d, "Slide to factory reset");
+    slide_do(slide_to(d, "Slide to factory reset"), wipe_data_go);
     on_tap(button(d, "Cancel", C_CARD, C_MUTED, 72), SCR_WIPE);
     return s;
 }
@@ -1429,6 +1563,12 @@ static void choice_row(lv_obj_t *parent, bool on, const char *title, const char 
 }
 
 static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *target);
+static void install_go(void) {
+    static char path[400];
+    if (sel_entry < 0 || sel_entry >= nent) return;
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    op_run(SCR_HOME, "install", path, NULL);
+}
 
 static lv_obj_t *build_install(void) {
     lv_obj_t *s = scroll_screen("Install", SCR_FILES);
@@ -1485,7 +1625,7 @@ static lv_obj_t *build_install(void) {
               C_MUTED);
     if (inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new"))
         on_tap(button(s, LV_SYMBOL_OK "  Check before installing", C_ACCENT, 0xffffff, 84), SCR_INST_REVIEW);
-    else slide_to(s, "Slide to install");
+    else slide_do(slide_to(s, "Slide to install"), install_go);
     return s;
 }
 
@@ -1821,6 +1961,9 @@ static lv_obj_t *safe_card(lv_obj_t *s, const char *title, const char *body) {
     return g;
 }
 
+static void rb_install_go(void) { op_run(SCR_BOOT, "rb-install-boot", NULL); }
+static void rb_uninstall_go(void) { op_run(SCR_BOOT, "rb-uninstall-boot", NULL); }
+
 static lv_obj_t *build_rb_install(void) {
     lv_obj_t *s = scroll_screen("Install to boot", SCR_HOME);
     char n[48], k[64], t[320], a[32], b2[32];
@@ -1892,7 +2035,7 @@ static lv_obj_t *build_rb_install(void) {
              "stays in boot. If an update from inside %s replaces RobustBoot, %s simply starts on its own; "
              "RobustBoot in recovery then offers this install again, with the new image.", n, n, n);
     wrap_text(u, t, &lv_font_montserrat_20, C_MUTED);
-    slide_to(s, "Slide to install RobustBoot");
+    slide_do(slide_to(s, "Slide to install RobustBoot"), rb_install_go);
     return s;
 }
 
@@ -1935,7 +2078,7 @@ static lv_obj_t *build_rb_uninstall(void) {
 
     lv_obj_t *o = card(s);
     toggle_row(o, "Keep the saved boot images", "So RobustBoot can be installed again with the same menu", true);
-    slide_to(s, "Slide to uninstall");
+    slide_do(slide_to(s, "Slide to uninstall"), rb_uninstall_go);
     return s;
 }
 
@@ -4075,12 +4218,10 @@ static lv_obj_t *build_adb(void) {
 
 /* ---------- Reboot ---------- */
 
-/* Reboot targets go to init's sys.powerctl, like TWRP's own buttons. "twrp": rb-ui exits with 3 and its start script
- * (rb-ui-start.sh in the recovery image) brings up TWRP's UI. Previews do nothing. */
+/* Reboot targets go to init's sys.powerctl. Previews do nothing. */
 static void reboot_cb(lv_event_t *e) {
     const char *how = lv_event_get_user_data(e);
     if (!live) return;
-    if (!strcmp(how, "twrp")) exit(3);
     sync();
     char cmd[96];
     snprintf(cmd, sizeof cmd, "setprop sys.powerctl '%s'", how);
@@ -4109,8 +4250,6 @@ static lv_obj_t *build_reboot(void) {
     lv_obj_t *s = scroll_screen("Reboot", SCR_HOME);
     reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", rb_get("os_name", "Android"), C_ACCENT), "reboot,");
     reboot_to(reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT), "reboot,recovery");
-    reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "TWRP", "Open TWRP's own screens, in this same recovery", C_ACCENT),
-              "twrp");
     reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT), "reboot,bootloader");
     reboot_item(s, LV_SYMBOL_DRIVE, "Fastboot (userspace)", "fastbootd: flash the logical partitions inside super", C_ACCENT);
     reboot_to(reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT), "shutdown,");
@@ -4128,6 +4267,91 @@ static lv_obj_t *build_reboot(void) {
 /* ---------- registry ---------- */
 
 typedef struct { const char *name; lv_obj_t *(*build)(void); } screen_def;
+static void op_poll_cb(lv_timer_t *t) {
+    if (current != SCR_OP) { lv_timer_delete(t); op_timer = NULL; return; }
+    lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+}
+static bool op_show_log;
+static void op_log_cb(lv_event_t *e) {
+    (void)e;
+    op_show_log = !op_show_log;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+}
+static lv_obj_t *build_op(void) {
+    lv_obj_t *s = scroll_screen("Working", -1);
+    char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "";
+    static char oks[24][200];
+    int nok = 0;
+    FILE *f = live ? fopen("/tmp/rb-op.status", "r") : NULL;
+    while (f && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        if (!strncmp(line, "title ", 6)) snprintf(title, sizeof title, "%s", line + 6);
+        else if (!strncmp(line, "step ", 5)) snprintf(step, sizeof step, "%s", line + 5);
+        else if (!strncmp(line, "ok ", 3) && nok < 24) snprintf(oks[nok++], sizeof oks[0], "%s", line + 3);
+        else if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
+        else if (!strncmp(line, "done ", 5)) snprintf(done, sizeof done, "%s", line + 5);
+    }
+    if (f) fclose(f);
+    bool ended = !live || access("/tmp/rb-op.exit", F_OK) == 0;
+    if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
+    if (ended && !op_reloaded) { op_reloaded = true; model_reload(); }
+
+    lv_obj_t *c = card(s);
+    text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
+    int first = nok > 10 ? nok - 10 : 0;   /* the newest ten */
+    for (int i = first; i < nok; i++) {
+        lv_obj_t *r = row(c, 12);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        text(r, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
+        lv_obj_t *t = wrap_text(r, oks[i], &lv_font_montserrat_20, C_TEXT);
+        lv_obj_set_flex_grow(t, 1);
+        lv_obj_set_width(t, 1);
+    }
+    if (!ended) {
+        lv_obj_t *r = row(c, 12);
+        lv_obj_t *sp = lv_spinner_create(r);
+        lv_obj_set_size(sp, 36, 36);
+        lv_obj_set_style_arc_width(sp, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(sp, 5, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+        lv_obj_t *t = wrap_text(r, step[0] ? step : "Starting", &lv_font_montserrat_24, C_ACCENT);
+        lv_obj_set_flex_grow(t, 1);
+        lv_obj_set_width(t, 1);
+        if (!op_timer) op_timer = lv_timer_create(op_poll_cb, 500, NULL);
+    } else if (why[0]) {
+        lv_obj_t *t = wrap_text(c, why, &lv_font_montserrat_24, C_RED);
+        lv_obj_set_width(t, LV_PCT(100));
+        if (step[0]) {
+            char at[240];
+            snprintf(at, sizeof at, "During: %s", step);
+            wrap_text(c, at, &lv_font_montserrat_20, C_MUTED);
+        }
+    } else {
+        lv_obj_t *t = wrap_text(c, done[0] ? done : "Finished", &lv_font_montserrat_24, C_GREEN);
+        lv_obj_set_width(t, LV_PCT(100));
+    }
+    if (op_show_log && live) {
+        lv_obj_t *lg = card(s);
+        static char buf[3000];
+        buf[0] = 0;
+        FILE *l = popen("tail -n 30 /tmp/rb-op.log", "r");
+        size_t n = l ? fread(buf, 1, sizeof buf - 1, l) : 0;
+        buf[n] = 0;
+        if (l) pclose(l);
+        wrap_text(lg, buf, &lv_font_montserrat_20, C_MUTED);
+    }
+    if (ended) {
+        lv_obj_t *r = row(s, 12);
+        lv_obj_t *lb = button(r, op_show_log ? "Hide the log" : LV_SYMBOL_LIST "  Log", C_CARD, C_TEXT, 76);
+        lv_obj_set_flex_grow(lb, 1);
+        lv_obj_add_event_cb(lb, op_log_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *d = button(r, "Done", why[0] ? C_CARD : C_ACCENT, why[0] ? C_TEXT : 0xffffff, 76);
+        lv_obj_set_flex_grow(d, 1);
+        on_tap(d, op_back);
+    }
+    return s;
+}
+
 static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"home", build_home},
     {"backup", build_backup},
@@ -4169,9 +4393,10 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"install-check", build_inst_review},
     {"layout", build_layout},
     {"boot-item-role", build_bi_slot},
+    {"operation", build_op},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
-_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_BI_SLOT + 1, "SCREENS[] does not match the screen enum");
+_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_OP + 1, "SCREENS[] does not match the screen enum");
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
  * or left, wireless switched, cable plugged). Only screens that show adb state are redrawn. */
@@ -4210,6 +4435,17 @@ void rb_ui_init(rb_model *m, bool on_phone) {
 }
 int rb_ui_count(void) { return (int)(sizeof SCREENS / sizeof SCREENS[0]); }
 const char *rb_ui_name(int i) { return SCREENS[i].name; }
+/* At power-up (from the boot partition): Volume Down = RobustBoot's home; the menu when it is set to show, when
+ * there is more than one system or Volume Up is held; otherwise the default system starts at once */
+int rb_ui_power_up(bool vol_down, bool vol_up) {
+    if (vol_down) return current = SCR_HOME;
+    load_boots();
+    const char *w = rb_get("bootmenu_show", "multi");
+    bool menu = vol_up || !strcmp(w, "always") || (!strcmp(w, "multi") && nboots > 1) || default_boot() < 0;
+    if (!menu) { sel_boot = default_boot(); return current = SCR_BOOTING; }
+    return current = SCR_BOOTMENU;
+}
+
 lv_obj_t *rb_ui_build(int i) {
     npicks = 0;
     /* While locked only the lock screen and the boot menu are built */

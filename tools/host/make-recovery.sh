@@ -24,9 +24,13 @@ print(B.cmdline(B.parse(open(sys.argv[1], "rb").read())))' "$BASE" > "$T/own-cmd
 # kexec and busybox from rb-tools (build/rb-tools-dist, made by tools/rb-tools/build.sh)
 RBT=${RBT:-../build/rb-tools-dist/rb-tools-aarch64-armv8-a.tar.zst}
 [ -f "$RBT" ] || { echo "rb-tools bundle $RBT not found"; exit 1; }
-zstd -dc "$RBT" | tar -x -C "$T" rb-tools/bin/kexec rb-tools/bin/busybox
+zstd -dc "$RBT" | tar -x -C "$T"
+# every rb-tools binary in /rb/bin (kexec also in /system/bin, where the scripts call it)
+TOOLS=$(for f in "$T"/rb-tools/bin/*; do printf ' rb/bin/%s=%s:755' "$(basename "$f")" "$f"; done)
 python3 tools/host/bootimg.py ramdisk-add "$BASE" "$OUT" \
-  "system/bin/kexec=$T/rb-tools/bin/kexec:755" "rb/bin/busybox=$T/rb-tools/bin/busybox:755" \
+  "system/bin/kexec=$T/rb-tools/bin/kexec:755" $TOOLS "rb/etc/mke2fs.conf=$T/rb-tools/etc/mke2fs.conf:644" \
+  "system/bin/rb-do.sh=core/recovery/rb-do.sh:755" "system/bin/rb-model.sh=core/recovery/rb-model.sh:755" \
+  "rb/device.env=$ENV:644" "rb/partitions.conf=devices/$DEV/partitions.conf:644" \
   "system/bin/rb-kexec-boot.sh=core/recovery/rb-kexec-boot.sh:755" "rb/own-cmdline.txt=$T/own-cmdline.txt:644" \
   "system/bin/rb-ui=$UI:755" "system/bin/rb-ui-start.sh=$T/rb-ui-start.sh:755" \
   "system/etc/init/robustboot.rc=core/recovery/robustboot.rc:644" "rb/model.txt=$MODEL:644"

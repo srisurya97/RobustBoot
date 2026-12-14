@@ -1,0 +1,350 @@
+#!/system/bin/sh
+# RobustBoot's actions: everything that writes. rb-ui runs one command at a time and shows its progress.
+#   rb-do.sh flash   <image file> <partition>          write a raw image, then read it back and compare sha256
+#   rb-do.sh format  <partition|/dev/block/X> <ext4|f2fs|vfat|exfat> [label]
+#   rb-do.sh wipe    <cache|data>                     cache: format, keeping /cache/robustboot; data: factory reset
+#   rb-do.sh backup  <folder> <partition>...           raw images + SHA256SUMS, each read back and checked
+#   rb-do.sh restore <folder> <partition>...           checks the files first, writes, reads back
+#   rb-do.sh install <zip>                             runs the zip's own installer (update-binary), like TWRP
+#   rb-do.sh can-write <partition|/dev/block/X>        only the write guard: says allowed or refused, writes nothing
+#   rb-do.sh rb-install-boot                           RobustBoot into boot; what boot held becomes the first boot item
+#   rb-do.sh rb-uninstall-boot [item]                  a boot item's image back into boot (default: the default item)
+# Partitions are named as in /dev/block/by-name (GPT names). Progress goes to /tmp/rb-op.status, one line each:
+#   title <what>  |  step <what is being done>  |  ok <step done, details>  |  fail <why>  |  done <summary>
+# Everything a tool prints goes to /tmp/rb-op.log.
+#
+# The write guard (device's partitions.conf, copied to /rb/partitions.conf):
+#   protected  never written, by any command
+#   identity   written only by restore, from this phone's own backup (RB_IDENTITY_OK=1 set by restore itself)
+#   whole disks are never written here (partitioning has its own commands, which keep protected partitions in place)
+B=/rb/bin
+BB=$B/busybox
+ST=/tmp/rb-op.status
+LOG=/tmp/rb-op.log
+PCONF=/rb/partitions.conf
+BYNAME=$(sed -n 's/^BYNAME=//p' /rb/device.env 2>/dev/null)
+BYNAME=${BYNAME:-/dev/block/by-name}
+export MKE2FS_CONFIG=/rb/etc/mke2fs.conf
+
+say() { echo "$*" >> $ST; }
+fail() { say "fail $*"; echo "FAIL: $*" >> $LOG; exit 1; }
+run() { echo "+ $*" >> $LOG; "$@" >> $LOG 2>&1; }
+
+# ---- partitions ----
+dev_of() {   # a by-name partition or a /dev/block path -> the block device
+    case "$1" in /dev/*) d=$1 ;; *) d=$BYNAME/$1 ;; esac
+    [ -e "$d" ] || return 1
+    $B/busybox readlink -f "$d"
+}
+name_of() {  # block device -> its GPT name (empty for a whole disk or an unnamed partition)
+    sed -n 's/^PARTNAME=//p' /sys/class/block/$(basename "$1")/uevent 2>/dev/null
+}
+class_of() { # GPT name -> protected / identity / other
+    [ -n "$1" ] || { echo other; return; }
+    for c in protected identity; do
+        grep -E "^$c[[:space:]]" $PCONF | tr ' \t' '\n\n' | grep -qx "$1" && { echo $c; return; }
+    done
+    echo other
+}
+guard() {    # may this command write this device?
+    d=$1
+    [ -e /sys/class/block/$(basename $d)/partition ] || fail "refused: $d is a whole disk"
+    n=$(name_of $d)
+    case $(class_of "$n") in
+    protected) fail "refused: $n is protected (bootloader / TrustZone): RobustBoot never writes it" ;;
+    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $n holds this phone's identity; only a restore of its own backup writes it" ;;
+    esac
+    return 0
+}
+size_of() { $B/busybox blockdev --getsize64 "$1"; }
+unmount_dev() {   # unmount everything on this device (also through a dm device on top of it)
+    for m in $(awk -v d="$1" '$1==d {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+    for h in /sys/class/block/$(basename $1)/holders/*; do
+        [ -e "$h" ] || continue
+        hd=/dev/block/$(basename $h)
+        for m in $(awk -v d="$hd" '$1==d {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+    done
+}
+sha_of_dev() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
+
+# ---- commands ----
+op_flash() {
+    f=$1; p=$2
+    say "title Flash $(basename "$f") to $p"
+    [ -r "$f" ] || fail "cannot read $f"
+    d=$(dev_of "$p") || fail "no partition $p"
+    guard $d
+    sz=$(stat -c %s "$f"); psz=$(size_of $d)
+    [ "$sz" -le "$psz" ] || fail "$(basename "$f") is $sz bytes, $p only $psz"
+    [ "$($B/busybox od -An -tx4 -N4 "$f" | tr -d ' ')" = "ed26ff3a" ] && fail "a sparse image: unpack it first (simg2img)"
+    say "step Checking the file"
+    want=$(sha256sum "$f" | cut -d' ' -f1)
+    say "ok checked sha256 ${want%${want#????????????}}"
+    unmount_dev $d
+    say "step Writing $((sz / 1048576)) MiB"
+    run dd if="$f" of=$d bs=1048576 conv=fsync || fail "write failed (see the log)"
+    sync
+    say "ok written"
+    say "step Reading it back"
+    echo 3 > /proc/sys/vm/drop_caches
+    got=$(sha_of_dev $d $sz)
+    [ "$got" = "$want" ] || fail "read back differs: $got"
+    say "ok read back, same sha256"
+    say "done $p now holds $(basename "$f")"
+}
+
+mkfs_on() {   # device fs [label]
+    d=$1; fs=$2; l=$3
+    # No discard: this eMMC discards about 512 MiB per 5 minutes (a 24 GiB userdata would take hours), so mkfs is told
+    # not to (f2fs -t 0, ext4 nodiscard). The filesystem marks the space free either way.
+    case $fs in
+    ext4)  run $B/mke2fs -F -q -E nodiscard,lazy_itable_init=1,lazy_journal_init=1 -t ext4 ${l:+-L "$l"} $d ;;
+    f2fs)  run $B/mkfs.f2fs -f -q -t 0 -O extra_attr,inode_checksum,sb_checksum ${l:+-l "$l"} $d ;;
+    f2fs-android)   # userdata for Android with file-based encryption and quotas, as Android's own make_f2fs -g android
+           run $B/mkfs.f2fs -f -q -t 0 -g android -O encrypt,extra_attr,inode_checksum,sb_checksum,quota,project_quota \
+               ${l:+-l "$l"} $d ;;
+    vfat)  run $B/mkfs.fat -F 32 ${l:+-n "$l"} $d ;;
+    exfat) run $B/mkfs.exfat ${l:+-L "$l"} $d ;;
+    *) fail "unknown filesystem $fs" ;;
+    esac
+}
+check_mount() {   # device fs: mount it, write and read a file, unmount (proves the 4.19 kernel can use it)
+    m=/tmp/rb-mnt.$$; mkdir -p $m
+    t=$2; [ "$t" = f2fs-android ] && t=f2fs
+    run mount -t $t $1 $m || { rmdir $m; return 1; }
+    echo robustboot > $m/.rb-check && [ "$(cat $m/.rb-check)" = robustboot ]; r=$?
+    rm -f $m/.rb-check; run umount $m; rmdir $m
+    return $r
+}
+op_format() {
+    p=$1; fs=$2; l=$3
+    say "title Format $p as $fs"
+    d=$(dev_of "$p") || fail "no partition $p"
+    guard $d
+    [ "$(class_of "$(name_of $d)")" = identity ] && fail "refused: identity partitions are never formatted"
+    unmount_dev $d
+    say "step Making the filesystem"
+    mkfs_on $d $fs "$l" || fail "mkfs failed (see the log)"
+    say "ok $fs on $(basename $d), $(( $(size_of $d) / 1048576 )) MiB"
+    say "step Checking it mounts"
+    check_mount $d $fs || fail "the new filesystem does not mount"
+    say "ok mounts, a file written and read back"
+    say "done $p is an empty $fs filesystem"
+}
+
+op_wipe_cache() {
+    say "title Wipe cache"
+    d=$(dev_of cache) || fail "no cache partition"
+    guard $d
+    keep=/tmp/rb-cache-keep; rm -rf $keep
+    say "step Keeping RobustBoot's own files"
+    if grep -q " /cache " /proc/mounts && [ -d /cache/robustboot ]; then cp -a /cache/robustboot $keep || fail "copy failed"; fi
+    say "ok $(du -sk $keep 2>/dev/null | cut -f1 || echo 0) KiB kept"
+    unmount_dev $d
+    say "step Formatting"
+    mkfs_on $d ext4 || fail "mkfs failed"
+    say "ok ext4"
+    run mount -t ext4 $d /cache || fail "cannot mount the new cache"
+    [ -d $keep ] && { cp -a $keep /cache/robustboot || fail "could not put RobustBoot's files back"; rm -rf $keep; }
+    say "ok mounted again"
+    say "done cache is empty (RobustBoot's settings and boot items kept)"
+}
+
+op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption key removed (a new one is made at boot)
+    say "title Factory reset"
+    d=$(dev_of userdata) || fail "no userdata partition"
+    guard $d
+    md=$(dev_of oem)   # /metadata on this layout is a named partition; the key folder is deleted, the partition kept
+    unmount_dev $d
+    say "step Formatting userdata"
+    mkfs_on $d f2fs-android || fail "mkfs failed"
+    say "ok f2fs (Android profile: encryption, quotas)"
+    if [ -n "$md" ]; then
+        say "step Removing its encryption key"
+        mm=/tmp/rb-meta.$$; mkdir -p $mm
+        if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
+        run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
+        [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
+        say "ok a new key is made at the next Android start"
+    fi
+    op_wipe_cache >/dev/null 2>&1 || true
+    say "done data wiped: Android starts with its setup"
+}
+
+op_backup() {
+    dir=$1; shift
+    say "title Back up $# partitions"
+    mkdir -p "$dir" || fail "cannot make $dir"
+    sums=$dir/SHA256SUMS
+    for p in "$@"; do
+        d=$(dev_of "$p") || fail "no partition $p"
+        say "step $p"
+        run dd if=$d of="$dir/$p.img" bs=1048576 || fail "read of $p failed"
+        h=$(sha256sum "$dir/$p.img" | cut -d' ' -f1)
+        [ "$(sha_of_dev $d $(stat -c %s "$dir/$p.img"))" = "$h" ] || fail "$p changed while it was read"
+        grep -v "  $p.img\$" "$sums" > "$sums.new" 2>/dev/null; echo "$h  $p.img" >> "$sums.new"; mv "$sums.new" "$sums"
+        say "ok $p $(( $(stat -c %s "$dir/$p.img") / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
+    done
+    sync
+    say "done $# partitions in $dir"
+}
+
+op_restore() {
+    dir=$1; shift
+    say "title Restore $# partitions"
+    [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
+    say "step Checking the backup files"
+    for p in "$@"; do
+        want=$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")
+        [ -n "$want" ] || fail "$p is not in this backup"
+        [ "$(sha256sum "$dir/$p.img" | cut -d' ' -f1)" = "$want" ] || fail "$p.img does not match its sha256"
+    done
+    say "ok all $# files match"
+    for p in "$@"; do
+        d=$(dev_of "$p") || fail "no partition $p"
+        RB_IDENTITY_OK=1 guard $d    # a restore of the phone's own backup may write identity partitions
+        sz=$(stat -c %s "$dir/$p.img")
+        [ "$sz" -le "$(size_of $d)" ] || fail "$p.img is bigger than the partition"
+        unmount_dev $d
+        say "step $p"
+        run dd if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
+        echo 3 > /proc/sys/vm/drop_caches
+        [ "$(sha_of_dev $d $sz)" = "$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")" ] || fail "$p reads back differently"
+        say "ok $p written and read back"
+    done
+    say "done $# partitions restored"
+}
+
+op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
+    z=$1
+    say "title Install $(basename "$z")"
+    [ -r "$z" ] || fail "cannot read $z"
+    w=/tmp/rb-install; rm -rf $w; mkdir -p $w
+    say "step Reading the installer"
+    $B/busybox unzip -p "$z" META-INF/com/google/android/update-binary > $w/update-binary 2>>$LOG
+    [ -s $w/update-binary ] || fail "not an installer zip (no update-binary)"
+    chmod 755 $w/update-binary
+    say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
+    b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img
+    is_rb_boot $b && head -c $(img_bytes $b) $b > /tmp/rb-keep-boot.img
+    say "step Running it"
+    mkfifo $w/pipe
+    ( while read -r cmd arg; do
+          case $cmd in ui_print) [ -n "$arg" ] && say "ok $arg" ;; esac
+          echo "updater: $cmd $arg" >> $LOG
+      done < $w/pipe ) &
+    reader=$!
+    ( cd $w && ./update-binary 3 3 "$z" 3>$w/pipe >> $LOG 2>&1 ); r=$?
+    wait $reader
+    [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
+    sync
+    if [ -f /tmp/rb-keep-boot.img ]; then   # the zip wrote its boot image over RobustBoot: move it into the boot item
+        b=$(dev_of boot)
+        if ! is_rb_boot $b; then
+            say "step Keeping RobustBoot in boot"
+            id=$(get_setting boot_default); d=$ITEMS/$id
+            [ -n "$id" ] && mkdir -p $d && head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot keep the new boot image"
+            h=$(sha256sum $d/boot.img | cut -d' ' -f1)
+            sed -i "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d/boot.img)/" $d/item
+            write_verify /tmp/rb-keep-boot.img $b
+            say "ok the zip's boot image is now $id's; RobustBoot stays in boot"
+        fi
+        rm -f /tmp/rb-keep-boot.img
+    fi
+    say "done installed"
+}
+
+# ---- RobustBoot in the boot partition ----
+ITEMS=/cache/robustboot/items
+SET=/cache/robustboot/settings.conf
+u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
+img_bytes() {   # a header v0 boot image's real length (header + kernel + ramdisk + second, page aligned)
+    ks=$(u32 $1 8); rs=$(u32 $1 16); ss=$(u32 $1 24); ps=$(u32 $1 36)
+    echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps + (ss + ps - 1) / ps * ps ))
+}
+img_cmdline() { $BB dd if=$1 bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+is_rb_boot() { img_cmdline $1 | grep -q "rb.slot=boot"; }
+set_setting() {   # key value
+    mkdir -p $(dirname $SET); grep -v "^$1=" $SET > $SET.new 2>/dev/null; echo "$1=$2" >> $SET.new; mv $SET.new $SET
+}
+get_setting() { sed -n "s/^$1=//p" $SET 2>/dev/null | tail -1; }
+kver_of() { sh /system/bin/rb-model.sh --kver "$1" 2>/dev/null; }
+need_cache() { grep -q " /cache " /proc/mounts || fail "/cache is not mounted: boot items are kept there"; }
+
+# RobustBoot's own image: the recovery partition, when it holds RobustBoot (its command line is ours)
+rb_self_image() {   # -> /tmp/rb-self.img, with rb.slot=boot added to its command line
+    r=$(dev_of recovery) || fail "no recovery partition"
+    [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] || fail "the recovery partition does not hold this RobustBoot"
+    n=$(img_bytes $r)
+    head -c $n $r > /tmp/rb-self.img
+    c="$(cat /rb/own-cmdline.txt) rb.slot=boot"
+    [ ${#c} -lt 512 ] || fail "command line too long for the header"
+    printf '%s' "$c" | dd of=/tmp/rb-self.img bs=1 seek=64 conv=notrunc 2>/dev/null
+    dd if=/dev/zero of=/tmp/rb-self.img bs=1 seek=$((64 + ${#c})) count=$((512 - ${#c})) conv=notrunc 2>/dev/null
+}
+write_verify() {   # file device
+    sz=$(stat -c %s "$1"); want=$(sha256sum "$1" | cut -d' ' -f1)
+    run dd if="$1" of=$2 bs=1048576 conv=fsync || fail "write failed"
+    echo 3 > /proc/sys/vm/drop_caches
+    [ "$(sha_of_dev $2 $sz)" = "$want" ] || fail "read back differs"
+}
+op_rb_install_boot() {
+    say "title Install RobustBoot to boot"
+    need_cache
+    b=$(dev_of boot) || fail "no boot partition"
+    guard $b
+    is_rb_boot $b && fail "RobustBoot is already in boot"
+    [ "$($BB dd if=$b bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "boot holds no boot image: nothing to keep"
+    say "step Keeping what boot holds as a boot item"
+    os=$(get_setting os_name); os=${os:-Android}
+    id=$(echo "$os" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
+    d=$ITEMS/$id; mkdir -p $d
+    head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot copy boot"
+    h=$(sha256sum $d/boot.img | cut -d' ' -f1)
+    [ "$(sha_of_dev $b $(stat -c %s $d/boot.img))" = "$h" ] || fail "the copy differs from boot"
+    { echo "name=$os"; echo "kind=android"; echo "kernel=$(kver_of $d/boot.img)"
+      echo "where=Internal eMMC (its own partitions)"; echo "uses=$(sed -n 's/^OS_PARTS=//p' /rb/device.env | tr -d '"')"
+      echo "sha256=$h"; } > $d/item
+    set_setting boot_default $id
+    sync
+    say "ok $os kept: $(( $(stat -c %s $d/boot.img) / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
+    say "step Preparing RobustBoot's image"
+    rb_self_image
+    say "ok from the recovery partition, marked for boot"
+    say "step Writing boot"
+    write_verify /tmp/rb-self.img $b
+    say "ok written and read back"
+    say "done RobustBoot is in boot: at power-up it starts $os (or shows the menu)"
+}
+op_rb_uninstall_boot() {
+    say "title Uninstall RobustBoot from boot"
+    need_cache
+    b=$(dev_of boot) || fail "no boot partition"
+    guard $b
+    is_rb_boot $b || fail "boot does not hold RobustBoot"
+    id=${1:-$(get_setting boot_default)}
+    [ -f $ITEMS/$id/boot.img ] || fail "no boot item $id"
+    say "step Checking ${id}'s image"
+    want=$(sed -n 's/^sha256=//p' $ITEMS/$id/item)
+    [ -z "$want" ] || [ "$(sha256sum $ITEMS/$id/boot.img | cut -d' ' -f1)" = "$want" ] || fail "its image does not match its sha256"
+    say "ok intact"
+    say "step Writing boot"
+    write_verify $ITEMS/$id/boot.img $b
+    say "ok written and read back"
+    say "done boot holds $(sed -n 's/^name=//p' $ITEMS/$id/item) again; it starts directly"
+}
+
+cmd=$1; shift
+: > $ST; echo "== rb-do $cmd $* ($(date))" >> $LOG
+case $cmd in
+flash)   [ $# = 2 ] || fail "usage: flash <image> <partition>"; op_flash "$@" ;;
+format)  [ $# -ge 2 ] || fail "usage: format <partition> <fs> [label]"; op_format "$@" ;;
+wipe)    case $1 in cache) op_wipe_cache ;; data) op_wipe_data ;; *) fail "wipe cache or data" ;; esac ;;
+backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
+restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
+install) [ $# = 1 ] || fail "usage: install <zip>"; op_install "$1" ;;
+rb-install-boot) op_rb_install_boot ;;
+rb-uninstall-boot) op_rb_uninstall_boot "$1" ;;
+can-write) d=$(dev_of "$1") || fail "no partition $1"; guard $d; say "done allowed: $1 ($d)" ;;
+*) fail "unknown command $cmd" ;;
+esac
