@@ -189,3 +189,19 @@ So a second Android needs its own space for those logical partitions (an image o
 metadata; rbd has to map them with device-mapper so the zip and the system find them. A Linux system needs one root
 partition. This is why the size check reads the zip.
 
+
+## The zip suggests a plan
+
+When a zip is queued in Install, Plan partitions shows a card "Suggested by the zip", read from the zip on the phone
+(read-only):
+
+- Android zip (has `dynamic_partitions_op_list`): a new **system** partition of the op list's total + 10%, rounded up
+  to whole GiB, and a new 4 GiB f2fs **userdata**. For LineageOS 22.2 on santoni: system 4 GiB (3.45 GiB asked),
+  userdata 4 GiB.
+- Any other zip: a new **root** partition of 1.5 x its unpacked size (at least 2 GiB) and a 2 GiB **home**.
+- If the chosen disk has too little free space, the largest partition that may be shrunk gives the difference. It is
+  never a critical or do-not-touch partition, never a locked one, and never one holding another system's OS
+  ("sys" role); it keeps at least 1 GiB. On santoni that is userdata (it is erased; LineageOS starts like new).
+
+"Use this suggestion" replaces the plan; every partition can still be changed or removed afterwards, and leftover
+space stays free. The install check also offers "Plan partitions (the zip suggests them)" when nothing is planned.

@@ -2255,6 +2255,101 @@ static void slot_new(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_BI_SLOT);
 }
 
+/* ---- a plan suggested by the zip queued in Install ----
+ * Android zip: system = the op list's total + 10% (whole GiB), userdata 4 GiB. Other zips: root = 1.5 x the
+ * unpacked size, home 2 GiB. When the disk has too little free room, the largest partition that may be shrunk gives
+ * the difference (it keeps at least 1 GiB). */
+typedef struct { int kind, n, role[3], gib[3], shrink, shrink_gib; } suggestion;
+static uint64_t zip_need(char *how, int hl, uint64_t *sysp);
+
+static bool suggest(suggestion *g) {
+    char how[200];
+    uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
+    if (!need) return false;
+    memset(g, 0, sizeof *g);
+    g->shrink = -1;
+    const uint64_t G = 1ull << 30;
+    if (sys) {
+        g->kind = 0;
+        g->role[0] = R_SYSTEM; g->gib[0] = (int)((sys + sys / 10 + G - 1) / G);
+        g->role[1] = R_DATA;   g->gib[1] = 4;
+        g->n = 2;
+    } else {
+        g->kind = 1;
+        g->role[0] = R_ROOT; g->gib[0] = (int)((need + need / 2 + G - 1) / G);
+        if (g->gib[0] < 2) g->gib[0] = 2;
+        g->role[1] = R_HOME; g->gib[1] = 2;
+        g->n = 2;
+    }
+    int total = 0;
+    for (int i = 0; i < g->n; i++) total += g->gib[i];
+    uint64_t gaps = 0;
+    for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
+    int deficit = (int)((uint64_t)total * G > gaps ? ((uint64_t)total * G - gaps + G - 1) / G : 0);
+    if (deficit) {
+        int best = -1;
+        for (int i = 0; i < DK.nparts; i++) {
+            const rb_dpart *p = &DK.part[i];
+            if (p->disk != bi_disk || p->gap || rb_hidden(p->name) || locked_why(p)) continue;
+            bool sys_of_other = false;
+            for (int k = 0; k < nboots; k++) {
+                const char *r = uses_role(BOOTS[k].id, p->name);
+                sys_of_other |= r && !strcmp(r, "sys");
+            }
+            if (sys_of_other || (int)(p->bytes >> 30) - 1 < deficit) continue;
+            if (best < 0 || p->bytes > DK.part[best].bytes) best = i;
+        }
+        if (best < 0) return false;
+        g->shrink = best;
+        g->shrink_gib = deficit;
+    }
+    return true;
+}
+
+static void suggest_apply(lv_event_t *e) {
+    (void)e;
+    suggestion g;
+    if (!suggest(&g)) return;
+    bi_kind = g.kind;
+    nsl = 0;
+    for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i]};
+    shrink_part = g.shrink;
+    if (g.shrink >= 0) shrink_gib = g.shrink_gib;
+    bi_part = -1;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BI_DISK);
+}
+
+static void suggest_card(lv_obj_t *s) {
+    suggestion g;
+    if (!suggest(&g)) return;
+    files_enter();
+    const rb_entry *e = chosen("zip");
+    char t[300], h[200];
+    lv_obj_t *c = card(s);
+    lv_obj_set_style_border_width(c, 2, 0);
+    lv_obj_set_style_border_color(c, lv_color_hex(C_GREEN), 0);
+    text(c, LV_SYMBOL_DOWNLOAD "  Suggested by the zip", &lv_font_montserrat_24, C_TEXT);
+    if (e) wrap_text(c, e->name, &lv_font_montserrat_20, C_MUTED);
+    zip_need(h, sizeof h, NULL);
+    wrap_text(c, h, &lv_font_montserrat_20, C_MUTED);
+    snprintf(t, sizeof t, "%s on the %s: ", g.kind ? "Linux" : "Android", DK.disk[bi_disk].label);
+    for (int i = 0; i < g.n; i++) {
+        size_t l = strlen(t);
+        snprintf(t + l, sizeof t - l, "%snew %s %d GiB", i ? ", " : "", ROLE[g.role[i]], g.gib[i]);
+    }
+    if (g.shrink >= 0) {
+        size_t l = strlen(t);
+        snprintf(t + l, sizeof t - l, ". Room: %s shrinks by %d GiB (erased).", pname(&DK.part[g.shrink]), g.shrink_gib);
+    } else {
+        size_t l = strlen(t);
+        snprintf(t + l, sizeof t - l, ", in free space.");
+    }
+    wrap_text(c, t, &lv_font_montserrat_20, C_TEXT);
+    lv_obj_t *b = button(c, LV_SYMBOL_OK "  Use this suggestion", C_CARD2, C_GREEN, 64);
+    lv_obj_add_event_cb(b, suggest_apply, LV_EVENT_CLICKED, NULL);
+    wrap_text(c, "It replaces the plan below; every partition can still be changed.", &lv_font_montserrat_20, C_MUTED);
+}
+
 static lv_obj_t *build_bi_disk(void) {
     lv_obj_t *s = scroll_screen("Plan partitions", SCR_BI_EDIT);
     load_boots();
@@ -2283,6 +2378,7 @@ static lv_obj_t *build_bi_disk(void) {
     text(mc, t, &lv_font_montserrat_24, C_TEXT);
     disk_map(mc, bi_disk, true);
     legend(mc);
+    suggest_card(s);
 
     /* the plan on this disk */
     lv_obj_t *pc = card(s);
@@ -2752,6 +2848,8 @@ static lv_obj_t *build_inst_review(void) {
     if (!nsl || !e) {
         wrap_text(card(s), "Choose a zip and plan the new boot item's partitions first.", &lv_font_montserrat_24,
                   C_MUTED);
+        if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  Plan partitions (the zip suggests them)", C_CARD2, C_TEXT, 76),
+                      SCR_BI_DISK);
         return s;
     }
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
