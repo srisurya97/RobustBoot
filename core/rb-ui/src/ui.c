@@ -1123,7 +1123,7 @@ static lv_obj_t *build_file(void) {
                                 LV_EVENT_CLICKED, (void *)(intptr_t)SCR_FILES);
             wrap_text(d, "Like fastboot boot: starts it without writing anything, to try it before flashing.",
                       &lv_font_montserrat_20, C_MUTED);
-            /* Tested on santoni: a 3.4 MiB ramdisk starts; a 17 MiB one (TWRP and other recovery images, or the same
+            /* Tested on the first device (docs/BOOT-MENU.md): a 3.4 MiB ramdisk starts; a 17 MiB one (TWRP and other recovery images, or the same
              * kernel with its ramdisk padded to 17 MiB) restarts the phone into the installed system instead. */
             if (boot_ramdisk_bytes(cwd, e->name) > (8u << 20))
                 wrap_text(d, LV_SYMBOL_WARNING "  Large ramdisk (like a recovery image): these do not start this way "
