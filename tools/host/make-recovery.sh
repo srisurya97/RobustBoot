@@ -25,11 +25,14 @@ print(B.cmdline(B.parse(open(sys.argv[1], "rb").read())))' "$BASE" > "$T/own-cmd
 RBT=${RBT:-../build/rb-tools-dist/rb-tools-aarch64-armv8-a.tar.zst}
 [ -f "$RBT" ] || { echo "rb-tools bundle $RBT not found"; exit 1; }
 zstd -dc "$RBT" | tar -x -C "$T"
+# the device's own Wi-Fi files (devices/<id>/wifi/), if any
+WIFI_FILES=$(for f in devices/$DEV/wifi/*; do [ -f "$f" ] && printf ' rb/wifi/%s=%s:644' "$(basename "$f")" "$f"; done)
 # every rb-tools binary in /rb/bin (kexec also in /system/bin, where the scripts call it)
 TOOLS=$(for f in "$T"/rb-tools/bin/*; do printf ' rb/bin/%s=%s:755' "$(basename "$f")" "$f"; done)
 python3 tools/host/bootimg.py ramdisk-add "$BASE" "$OUT" \
   "system/bin/kexec=$T/rb-tools/bin/kexec:755" $TOOLS "rb/etc/mke2fs.conf=$T/rb-tools/etc/mke2fs.conf:644" \
   "system/bin/rb-do.sh=core/recovery/rb-do.sh:755" "system/bin/rb-model.sh=core/recovery/rb-model.sh:755" \
+  "system/bin/rb-wifi.sh=core/recovery/rb-wifi.sh:755" $WIFI_FILES \
   "rb/device.env=$ENV:644" "rb/partitions.conf=devices/$DEV/partitions.conf:644" \
   "system/bin/rb-kexec-boot.sh=core/recovery/rb-kexec-boot.sh:755" "rb/own-cmdline.txt=$T/own-cmdline.txt:644" \
   "system/bin/rb-ui=$UI:755" "system/bin/rb-ui-start.sh=$T/rb-ui-start.sh:755" \

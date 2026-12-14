@@ -149,6 +149,34 @@ r_kexectools(){ fetch kexectools
   make -j"$JOBS" >/dev/null
   put build/sbin/kexec; licenses kexectools; }
 
+# Wi-Fi: wpa_supplicant (WPA/WPA2-PSK and open networks, nl80211) and wpa_cli, on a static libnl. Its own internal
+# crypto: no OpenSSL. No EAP (enterprise) and no WPA3-SAE (internal crypto has no elliptic curves).
+r_libnl(){ fetch libnl
+  ./configure -q --prefix="$DEPS" --enable-static --disable-shared --disable-cli --disable-debug CC="$SCC"
+  make -j"$JOBS" >/dev/null && make install >/dev/null
+  licenses libnl; }
+r_wpasupplicant(){ fetch wpasupplicant
+  cd wpa_supplicant
+  cat > .config <<'CFG'
+CONFIG_DRIVER_NL80211=y
+CONFIG_LIBNL32=y
+CONFIG_CTRL_IFACE=y
+CONFIG_BACKEND=file
+CONFIG_NO_CONFIG_BLOBS=y
+CONFIG_TLS=internal
+CONFIG_CRYPTO=internal
+CONFIG_INTERNAL_LIBTOMMATH=y
+CONFIG_NO_RANDOM_POOL=y
+CONFIG_GETRANDOM=y
+CONFIG_IEEE80211N=y
+CONFIG_IEEE80211AC=y
+CONFIG_NO_WPA_PASSPHRASE=n
+CFG
+  make -j"$JOBS" CC="$SCC" EXTRA_CFLAGS="$CFLAGS $CPPFLAGS -I$DEPS/include/libnl3" \
+       LDFLAGS="$LDFLAGS" LIBS="-L$DEPS/lib -lnl-genl-3 -lnl-3 -lpthread -lm" LIBS_c="" >/dev/null
+  put wpa_supplicant wpa_cli
+  cd .. && licenses wpasupplicant; }
+
 r_busybox(){ fetch busybox
   make defconfig >/dev/null
   sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
@@ -187,7 +215,7 @@ write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
 EOF
 }
 
-ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools busybox"
+ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools libnl wpasupplicant busybox"
 : > "$DIST/sha256-seen.txt"
 for r in ${ONLY:-$ALL}; do
   log "$r $(ver "$r")"

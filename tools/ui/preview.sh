@@ -27,6 +27,9 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "wifi_ip=192.168.1.11"; echo "adb_peer=192.168.1.20:50412"; echo "adb_peer=192.168.1.34:41877"   # demo
   echo "adb_blocked=192.168.1.52"                                                       # demo
   echo "usb_ip=10.15.19.1"; echo "pstore=Last boot's log saved"
+  # Wi-Fi (demo): connected, four networks found, one saved
+  echo "wifi_state=connected Home-5G|192.168.1.11"; echo "wifi_saved_demo=Home-5G"
+  echo "wifi_net=-46|1|Home-5G"; echo "wifi_net=-61|1|Home"; echo "wifi_net=-74|0|Cafe Guest"; echo "wifi_net=-83|1|Neighbour"
   echo "demo_done=6"; echo "byname=$BYNAME"; echo "timezone=$(date +%Z)"
   echo "boot_kernel=$(sed -n 's/^\[ro.kernel.version\]: \[\(.*\)\]/\1/p' "$BK/meta/getprop.txt" 2>/dev/null | head -1)"
   # Boot menu. The LineageOS entry's kernel version is read from the backed-up boot.img; where the entries are

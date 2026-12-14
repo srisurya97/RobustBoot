@@ -14,3 +14,5 @@ libarchive    3.8.11       https://github.com/libarchive/libarchive/releases/dow
 busybox       1.38.0       https://busybox.net/downloads/busybox-1.38.0.tar.bz2                                                           34f9ea6ff8636f2c9241153b9114eefa9e65674a45318ae1ef95bb5f31c53bb2
 iptables      1.8.13       https://www.netfilter.org/pub/iptables/iptables-1.8.13.tar.xz                                                 1afcd33da9e8f913ace6a2126788162e207e26f5d5e29c6573c0e581ffc58b99
 kexectools 2.0.32 https://kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz 8f81422a5fd2362cf6cb001b511e535565ed0f32c2f4451fb5eb68fed6710a5d
+libnl 3.11.0 https://github.com/thom311/libnl/releases/download/libnl3_11_0/libnl-3.11.0.tar.gz 2a56e1edefa3e68a7c00879496736fdbf62fc94ed3232c0baba127ecfa76874d
+wpasupplicant 2.11 https://w1.fi/releases/wpa_supplicant-2.11.tar.gz 912ea06f74e30a8e36fbb68064d6cdff218d8d591db0fc5d75dee6c81ac7fc0a

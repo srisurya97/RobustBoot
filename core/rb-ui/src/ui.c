@@ -46,7 +46,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP, SCR_ABOUT };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -232,6 +232,18 @@ static lv_obj_t *screen_base(void) {
     return s;
 }
 
+/* Wi-Fi as rb-wifi.sh reports it (/tmp/rb-wifi.state; previews: the model's wifi_state).
+ * Returns 0 off, 1 starting or on, 2 connecting, 3 connected, -1 failed; detail: the rest of the line. */
+static int wifi_state(char *detail, int len) {
+    char l[200] = "";
+    if (live) { if (rb_read_line("/tmp/rb-wifi.state", l, sizeof l)) snprintf(l, sizeof l, "off"); }
+    else snprintf(l, sizeof l, "%s", rb_get("wifi_state", "off"));
+    const char *sp = strchr(l, ' ');
+    if (detail) snprintf(detail, len, "%s", sp ? sp + 1 : "");
+    return !strncmp(l, "connected", 9) ? 3 : !strncmp(l, "connecting", 10) ? 2 : !strncmp(l, "fail", 4) ? -1
+         : !strncmp(l, "off", 3) ? 0 : 1;
+}
+
 /* Status bar: title on the left; adb, battery, clock on the right */
 static void status_bar(lv_obj_t *s, const char *title, int back) {
     lv_obj_t *r = row(s, 14);
@@ -243,7 +255,8 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
     }
     text(r, title, strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36, C_TEXT);
     spacer(r);
-    if (ADB.tcp_port) text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ADB.npeers ? C_GREEN : C_MUTED);
+    int ws = wifi_state(NULL, 0);
+    if (ws > 0) on_tap(text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ws == 3 ? C_GREEN : C_MUTED), SCR_WIFI);
     if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);
     int bat = rb_get_int("battery", 0);
     char cap[16];   /* on the phone the kernel's own fuel gauge, the same file the Battery add-on shows */
@@ -296,7 +309,8 @@ static void wide_tile(lv_obj_t *grid, const char *sym, const char *title, const 
 /* Tools used now and then: a slim strip under the main tiles */
 static void tool_button(lv_obj_t *strip, const char *sym, const char *label, uint32_t color, int target) {
     lv_obj_t *b = column(box(strip, C_CARD, 18), 6);
-    lv_obj_set_size(b, (W - 2 * PAD - 3 * 12) / 4, 112);
+    lv_obj_set_size(b, 1, 112);   /* the strip's buttons share its width */
+    lv_obj_set_flex_grow(b, 1);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     text(b, sym, &lv_font_montserrat_28, color);
     text(b, label, &lv_font_montserrat_20, C_TEXT);
@@ -390,7 +404,7 @@ static lv_obj_t *build_home(void) {
         lv_obj_set_flex_grow(ic, 1);
         lv_obj_set_width(ic, 1);
         text(ic, "RobustBoot is not in boot yet", &lv_font_montserrat_24, C_TEXT);
-        snprintf(line, sizeof line, "Install it for the boot menu. %s keeps starting as it does now.", data_os());
+        snprintf(line, sizeof line, "Needed for the boot menu.");
         wrap_text(ic, line, &lv_font_montserrat_20, C_MUTED);
         lv_obj_t *go = small_button(ir, "Install", C_ACCENT);
         on_tap(go, SCR_RB_INSTALL);
@@ -437,6 +451,7 @@ static lv_obj_t *build_home(void) {
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
     if (!magisk) lv_obj_set_width(lv_obj_get_child(grid, -1), LV_PCT(100));
     lv_obj_t *strip = row(s, 12);
+    tool_button(strip, LV_SYMBOL_WIFI, "Wi-Fi", C_ACCENT, SCR_WIFI);
     tool_button(strip, LV_SYMBOL_FILE, "Logs", C_ACCENT, SCR_LOGS);
     tool_button(strip, LV_SYMBOL_KEYBOARD, "Terminal", C_ACCENT, SCR_TERMINAL);
     tool_button(strip, LV_SYMBOL_SETTINGS, "Settings", C_ACCENT, SCR_SETTINGS);
@@ -625,7 +640,7 @@ static lv_obj_t *build_backup(void) {
     if (dk >= 0) {
         rb_human_size(STOR[dk].avail, fr, sizeof fr);
         snprintf(di, sizeof di, "%s: %s free. Into RobustBoot-backup there.", STOR[dk].name, fr);
-    } else snprintf(di, sizeof di, "No storage is mounted: insert an SD card or a USB drive, or unlock /data.");
+    } else snprintf(di, sizeof di, "No storage mounted.");
     wrap_text(dest, di, dk >= 0 ? &lv_font_montserrat_20 : &lv_font_montserrat_24, dk >= 0 ? C_MUTED : C_AMBER);
 
     int n;
@@ -658,9 +673,6 @@ static lv_obj_t *build_restore(void) {
     char t[160];
     snprintf(t, sizeof t, "Snapshots  (%d)", nsnaps);
     text(c, t, &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, "Found in RobustBoot-backup on the SD card, a USB drive and internal storage. Choose one to see its "
-                 "partitions.",
-              &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *list = scroll_list(c);
     lv_obj_set_style_pad_row(list, 12, 0);
     if (!nsnaps) wrap_text(list, "No snapshots yet: make one with Backup.", &lv_font_montserrat_24, C_MUTED);
@@ -727,14 +739,12 @@ static lv_obj_t *build_snapshot(void) {
     rb_human_size(p->bytes, sz, sizeof sz);
     chip(chips, sz, C_ACCENT);
     if (p->nadv) {
-        snprintf(t, sizeof t, "Also holds %d critical and do-not-touch images: restore those from Advanced.", p->nadv);
+        snprintf(t, sizeof t, "+ %d critical images (Advanced)", p->nadv);
         wrap_text(h, t, &lv_font_montserrat_20, C_MUTED);
     }
 
     lv_obj_t *lc = grow_card(s);
     text(lc, "Partitions in this snapshot", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(lc, "Each image is checked against the snapshot's sha256 before writing, and the partition is read back after.",
-              &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *list = scroll_list(lc);
     for (int i = 0; i < M->nparts; i++)
         if (M->parts[i].cls == RB_PART_NORMAL) tick_bind(part_row(list, &M->parts[i], !part_off[i], NULL, 0), &part_off[i], true);
@@ -787,7 +797,7 @@ static lv_obj_t *build_advanced(bool restore) {
         snprintf(t, sizeof t, restore ? "No snapshot to restore from" : "A snapshot of their own (-advanced)");
     }
     text(w, t, &lv_font_montserrat_20, C_MUTED);
-    wrap_text(w, "A wrong image here can lose the IMEI or Wi-Fi, or stop the phone from starting at all.",
+    wrap_text(w, "A wrong image can lose the IMEI or stop the phone starting.",
               &lv_font_montserrat_20, C_AMBER);
 
     lv_obj_t *lc = grow_card(s);
@@ -964,9 +974,9 @@ static lv_obj_t *confirm_dialog(lv_obj_t *s, const char *title, const char *body
     text(h, title, &lv_font_montserrat_36, C_TEXT);
     wrap_text(d, body, &lv_font_montserrat_20, C_MUTED);
     text(d, "Checked while restoring:", &lv_font_montserrat_20, C_MUTED);
-    check_row(d, "Images intact", "Every image is checked against the snapshot's sha256 before anything is written");
+    check_row(d, "Images intact", "sha256 checked before writing");
     check_row(d, "Fits", geometry);
-    check_row(d, "Read-back", "Each partition is read again after writing and compared");
+    check_row(d, "Read-back", "Each partition read back and compared");
 
     if (go) slide_do(slide_to(d, "Slide to restore"), go);
     on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), cancel);
@@ -980,7 +990,7 @@ static lv_obj_t *build_restore_confirm(void) {
     int n = 0;
     for (int i = 0; i < M->nparts; i++) n += M->parts[i].cls == RB_PART_NORMAL && !part_off[i];
     snprintf(t, sizeof t, "Restore %d partitions?", n);
-    snprintf(b, sizeof b, "Their current contents are replaced with snapshot %s from %s.",
+    snprintf(b, sizeof b, "Replaced with snapshot %s (%s).",
              nsnaps ? SNAPS[sel_snap < nsnaps ? sel_snap : 0].id : "-", nsnaps ? SNAPS[sel_snap < nsnaps ? sel_snap : 0].where : "-");
     return confirm_dialog(s, t, b, "Each image is no bigger than its partition", SCR_SNAPSHOT, n ? restore_go : NULL);
 }
@@ -997,8 +1007,7 @@ static lv_obj_t *build_adv_confirm(void) {
     if (n == 1) snprintf(t, sizeof t, "Restore %s?", names);
     else if (n > 1) snprintf(t, sizeof t, "Restore %d critical partitions?", n);
     else snprintf(t, sizeof t, "Nothing chosen");
-    snprintf(b, sizeof b, n ? "%s: CRITICAL partitions. They hold this phone's IMEI, calibration, MAC addresses and keys, "
-                              "and are written only from this phone's own verified snapshot."
+    snprintf(b, sizeof b, n ? "%s: this phone's IMEI, calibration and keys. Only from its own snapshot."
                             : "Tick the critical partitions to restore first.%s", names);
     return confirm_dialog(build_adv_restore(), t, b, "Each image is no bigger than its partition", SCR_ADV_RESTORE,
                           n ? adv_restore_go : NULL);
@@ -1074,10 +1083,6 @@ static lv_obj_t *build_storage(void) {
             on_pick(f, SCR_FORMAT, &sel_stor, k);
         }
     }
-    spacer(s);
-    lv_obj_t *h = text(s, "Browse to a .zip to install it, or an .img to flash it", &lv_font_montserrat_20, C_MUTED);
-    lv_obj_set_width(h, LV_PCT(100));
-    lv_obj_set_style_text_align(h, LV_TEXT_ALIGN_CENTER, 0);
     return s;
 }
 
@@ -1101,8 +1106,7 @@ static lv_obj_t *build_parts(void) {
     (void)np;
     snprintf(t, sizeof t, "%d partitions", M->nparts - rb_hidden_count());
     text(c, t, &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "%d critical and do-not-touch partitions are not shown: only Backup & Restore "
-                          LV_SYMBOL_RIGHT " Advanced can save or restore them.", rb_hidden_count());
+    snprintf(t, sizeof t, "%d critical ones are in Backup " LV_SYMBOL_RIGHT " Advanced.", rb_hidden_count());
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *tools = row(c, 10);
     lv_obj_set_flex_grow(on_tap_ret(small_button(tools, LV_SYMBOL_TRASH " Wipe, factory reset ...", C_RED), SCR_WIPE), 1);
@@ -1289,8 +1293,6 @@ static lv_obj_t *build_file(void) {
 
     if (!strcmp(k, "zip")) {
         on_tap(button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
-        wrap_text(d, "Runs the package's own installer. Its signature and contents are shown before anything is "
-                     "written.", &lv_font_montserrat_20, C_MUTED);
     } else if (!strcmp(k, "img")) {
         on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
     }
@@ -1384,7 +1386,7 @@ static lv_obj_t *build_flash(void) {
         flash_target = target;
         lv_obj_add_event_cb(fb, flash_cb, LV_EVENT_CLICKED, NULL);
     }
-    lv_obj_t *n = text(s, "Written, then read back and compared with the file", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *n = text(s, "Read back and compared after writing", &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(n, LV_PCT(100));
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
     return s;
@@ -1421,8 +1423,7 @@ static lv_obj_t *build_format(void) {
     text(col, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *w = row(h, 12);
     text(w, LV_SYMBOL_WARNING, &lv_font_montserrat_24, C_RED);
-    lv_obj_t *wt = wrap_text(w, internal ? "Erases apps, photos, settings and the encryption keys. Backups on the SD "
-                                           "card or computer are not touched."
+    lv_obj_t *wt = wrap_text(w, internal ? "Erases apps, photos and settings. Backups elsewhere are kept."
                                          : "Erases every file on this card.", &lv_font_montserrat_20, C_RED);
     lv_obj_set_flex_grow(wt, 1);
     lv_obj_set_width(wt, 1);
@@ -1460,8 +1461,6 @@ static lv_obj_t *build_format(void) {
             on_pick(b, SCR_FORMAT, &layout_choice, k);
         }
     }
-    wrap_text(c, "Made with RobustBoot's own tools and settings that every kernel from 4.19 on can mount.",
-              &lv_font_montserrat_20, C_MUTED);
     spacer(s);
     snprintf(t, sizeof t, "Slide to format %s", internal ? "internal storage" : st->name);
     fmt_internal = internal;
@@ -1610,22 +1609,19 @@ static lv_obj_t *build_wipe(void) {
     lv_obj_set_style_border_width(f, 2, 0);
     lv_obj_set_style_border_color(f, lv_color_hex(C_RED), 0);
     text(f, "Factory reset", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(f, "Erases everything in /data: apps, accounts, settings and internal storage (photos, downloads), "
-                 "with its encryption key; and /cache. The SD card and its snapshots are kept.", &lv_font_montserrat_20,
-              C_MUTED);
+    wrap_text(f, "Apps, accounts, settings and internal storage. The SD card is kept.", &lv_font_montserrat_20, C_MUTED);
     on_tap(button(f, LV_SYMBOL_TRASH "  Factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
 
     lv_obj_t *c = card(s);
     text(c, "Caches", &lv_font_montserrat_28, C_TEXT);
     lv_obj_add_event_cb(action_row(c, LV_SYMBOL_REFRESH, C_ACCENT, "Cache partition",
-                                   "/cache: update leftovers and logs. RobustBoot's settings and boot items are kept.",
+                                   "RobustBoot's own files are kept",
                                    "Wipe", C_RED, -1), wipe_cache_cb, LV_EVENT_CLICKED, NULL);
     bool data_on = false;
     nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
     for (int k = 0; k < nstor; k++) if (!strcmp(STOR[k].kind, "internal")) data_on = STOR[k].mounted;
     lv_obj_t *ab = action_row(c, LV_SYMBOL_REFRESH, data_on ? C_ACCENT : C_MUTED, "ART cache",
-                              data_on ? "Compiled apps: rebuilt at the next start (it takes longer once)"
-                                      : "Inside /data: needs /data unlocked first", "Wipe", data_on ? C_RED : C_MUTED, -1);
+                              data_on ? "Rebuilt at the next start" : "Needs /data unlocked", "Wipe", data_on ? C_RED : C_MUTED, -1);
     if (data_on) lv_obj_add_event_cb(ab, wipe_dalvik_cb, LV_EVENT_CLICKED, NULL);
     else lv_obj_add_state(ab, LV_STATE_DISABLED);
 
@@ -1635,12 +1631,12 @@ static lv_obj_t *build_wipe(void) {
     nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
     for (int k = 0; k < nstor; k++) if (!strcmp(STOR[k].kind, "internal")) internal = k;
     action_row(d, LV_SYMBOL_WARNING, C_RED, "Format data",
-               "Also erases internal storage and removes encryption. The fix when /data cannot be unlocked.",
+               "Erases everything, internal storage too",
                "Format", C_RED, -1);
     if (internal >= 0) on_pick(lv_obj_get_child(lv_obj_get_child(d, 1), 2), SCR_FORMAT, &sel_stor, internal);
 
     lv_obj_t *a = card(s);
-    action_row(a, LV_SYMBOL_LIST, C_ACCENT, "Choose partitions", "Wipe or repair single partitions in Partitions",
+    action_row(a, LV_SYMBOL_LIST, C_ACCENT, "Choose partitions", "Wipe or repair one partition",
                "Open", C_TEXT, SCR_PARTS);
     return s;
 }
@@ -1652,10 +1648,9 @@ static lv_obj_t *build_wipe_confirm(void) {
     text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_RED);
     text(h, "Factory reset?", &lv_font_montserrat_36, C_TEXT);
     section(d, "Erased");
-    wrap_text(d, "Apps and their data, accounts, settings, internal storage (photos, downloads), /data's encryption "
-                 "key, /cache", &lv_font_montserrat_24, C_TEXT);
+    wrap_text(d, "Apps, accounts, settings, internal storage, /cache", &lv_font_montserrat_24, C_TEXT);
     section(d, "Kept");
-    wrap_text(d, "The SD card and its snapshots, the system itself, RobustBoot's settings and boot items",
+    wrap_text(d, "The SD card, the system, RobustBoot's settings",
               &lv_font_montserrat_24, C_TEXT);
     char t[160];
     snprintf(t, sizeof t, LV_SYMBOL_SAVE "  Latest snapshot: %s", nsnaps ? SNAPS[0].id : "none: make one first");
@@ -1755,20 +1750,16 @@ static lv_obj_t *build_install(void) {
     }
     if (!has_new)   /* not made yet: choosing it plans one here, from the zip */
         choice_row(tg, inst_target == nboots, "New boot item (multi-boot)",
-                   "Its own partitions on the eMMC, an SD card or a USB drive", &inst_target, nboots, SCR_INSTALL);
+                   "Its own partitions: eMMC, SD card or USB", &inst_target, nboots, SCR_INSTALL);
     zip_writes_card(s, inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new"),
                     inst_target < nboots ? &BOOTS[inst_target] : NULL);
 
     lv_obj_t *o = card(s);
     text(o, "Options", &lv_font_montserrat_28, C_TEXT);
     if (rb_in_boot())
-        flag_switch(o, "Keep RobustBoot in boot", "The zip's boot image goes into the boot menu instead of the boot "
-                    "partition", &inst_keep_boot);
+        flag_switch(o, "Keep RobustBoot in boot", "The zip's kernel joins the boot menu", &inst_keep_boot);
     flag_switch(o, "Wipe caches afterwards", "/cache and the ART cache", &inst_wipe);
     flag_switch(o, "Restart when done", NULL, &inst_reboot);
-    wrap_text(o, rb_setting_int("keep_recovery", 1) ? "RobustBoot stays the recovery even if the zip brings its own "
-                 "(Settings). Back up first in Backup & Restore to be able to go back."
-                 : "Back up first in Backup & Restore to be able to go back.", &lv_font_montserrat_20, C_MUTED);
     if (inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new"))
         on_tap(button(s, LV_SYMBOL_OK "  Check before installing", C_ACCENT, 0xffffff, 84), SCR_INST_REVIEW);
     else slide_do(slide_to(s, "Slide to install"), install_go);
@@ -1809,7 +1800,7 @@ static lv_obj_t *build_sideload(void) {
     status_bar(s, "From a computer", SCR_INSTALL_FROM);
     lv_obj_t *c = card(s);
     text(c, "Waiting for a zip", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, "On the computer, with the USB cable connected (adb works in RobustBoot):", &lv_font_montserrat_20,
+    wrap_text(c, "On the computer:", &lv_font_montserrat_20,
               C_MUTED);
     lv_obj_t *code = box(c, C_BG, 12);
     lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
@@ -1818,8 +1809,7 @@ static lv_obj_t *build_sideload(void) {
     char t[200];
     snprintf(t, sizeof t, "adb push file.zip %s/", k >= 0 ? STOR[k].path : "/tmp/rb-sideload");
     wrap_text(code, t, &lv_font_montserrat_24, C_ACCENT);
-    wrap_text(c, "It opens in Install as soon as it has arrived. The zip stays in the phone's memory only, until "
-                 "RobustBoot restarts.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(c, "It opens here when it arrives.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *sc = column(box(s, C_BG, 0), 0);
     lv_obj_set_size(sc, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_align(sc, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -1850,11 +1840,10 @@ static lv_obj_t *build_unlock(void) {
     text(r, open ? "/data is unlocked" : "/data is locked", &lv_font_montserrat_28, C_TEXT);
     char t[400];
     if (open)
-        snprintf(t, sizeof t, "Internal storage, Magisk modules and the ART cache can be reached.");
+        snprintf(t, sizeof t, "Internal storage is available.");
     else
-        snprintf(t, sizeof t, "%s keeps /data encrypted. When it has no screen lock (PIN, pattern or password) "
-                 "RobustBoot unlocks it by itself at start. With a screen lock it stays locked here: remove the lock "
-                 "in %s's settings, then restart RobustBoot. Or format data, which erases it.", data_os(), data_os());
+        snprintf(t, sizeof t, "Unlocked by itself when %s has no screen lock. Remove the lock in %s, or format data.",
+                 data_os(), data_os());
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (!open) {
         lv_obj_t *br = row(s, 12);
@@ -1928,11 +1917,9 @@ static lv_obj_t *build_part_sheet(void) {
     wrap_text(d, t, &lv_font_montserrat_20, C_MUTED);
 
     if (p->cls == RB_PART_PROTECTED) {
-        wrap_text(d, "Do not touch: the write guard blocks writing it. A copy can be made in Backup & Restore " LV_SYMBOL_RIGHT
-                     " Advanced.", &lv_font_montserrat_20, C_RED);
+        wrap_text(d, "Never written (write guard).", &lv_font_montserrat_20, C_RED);
     } else if (p->cls == RB_PART_IDENTITY) {
-        wrap_text(d, "Critical: holds this phone's identity. Back it up or restore it in Backup & Restore " LV_SYMBOL_RIGHT
-                     " Advanced.", &lv_font_montserrat_20, C_AMBER);
+        wrap_text(d, "This phone's identity: only in Backup " LV_SYMBOL_RIGHT " Advanced.", &lv_font_montserrat_20, C_AMBER);
     } else {
         bool fs = known && pi.fs[0];
         if (fs) {
@@ -1966,8 +1953,6 @@ static lv_obj_t *build_part_sheet(void) {
         }
         lv_obj_t *wb = button(d, LV_SYMBOL_TRASH "  Wipe this partition", C_CARD, C_RED, 72);
         lv_obj_add_event_cb(wb, part_action_cb, LV_EVENT_CLICKED, (void *)"wipe-part");
-        wrap_text(d, fs ? "Wipe: a quick format with the filesystem it has." : "Wipe: zeros (raw partitions up to 64 MiB).",
-                  &lv_font_montserrat_20, C_MUTED);
     }
     on_tap(button(d, "Close", C_CARD, C_MUTED, 68), SCR_PARTS);
     return s;
@@ -2049,7 +2034,7 @@ static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
     snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  %s", b->where);
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (b->kernel[0]) snprintf(t, sizeof t, "kernel %s", b->kernel);
-    else snprintf(t, sizeof t, "Nothing installed yet: install a zip or a boot image into it");
+    else snprintf(t, sizeof t, "Nothing installed yet");
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (def) chip(r, "default", C_GREEN);
     if (target >= 0) on_pick(r, target, &sel_boot, i);
@@ -2097,15 +2082,14 @@ static lv_obj_t *build_boot(void) {
         lv_obj_t *nm = wrap_text(r, n, &lv_font_montserrat_24, C_TEXT);
         lv_obj_set_flex_grow(nm, 1);
         lv_obj_set_width(nm, 1);
-        snprintf(t, sizeof t, "Its own boot image, kernel %s. It starts directly: there is no boot menu.", k);
+        snprintf(t, sizeof t, "Kernel %s. Starts directly, no menu.", k);
         wrap_text(bp, t, &lv_font_montserrat_20, C_MUTED);
         /* start it now, from here: the boot menu's kexec, with its boot image read from the boot partition */
         load_boots();
         if (nboots && boot_image_of(&BOOTS[0])) {
             lv_obj_t *go = button(bp, LV_SYMBOL_PLAY "  Start it now", C_CARD2, C_GREEN, 64);
             on_pick(go, SCR_BOOTING, &sel_boot, 0);
-            wrap_text(bp, "Without a restart: its kernel is loaded from the boot partition and started (kexec). "
-                          "Nothing is written.", &lv_font_montserrat_20, C_MUTED);
+            wrap_text(bp, "Starts it now, without a reboot. Nothing is written.", &lv_font_montserrat_20, C_MUTED);
         }
         multiboot_gate(s);
         on_tap(button(s, LV_SYMBOL_LIST "  Partitions and systems", C_CARD, C_TEXT, 72), SCR_LAYOUT);
@@ -2116,7 +2100,7 @@ static lv_obj_t *build_boot(void) {
     lv_obj_t *m = card(s);
     lv_obj_t *mh = row(m, 12);
     text(mh, "Boot items", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(m, "Tap one to start it now. The green one starts by itself at power-up.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(m, "Tap one to start it. Green = default.", &lv_font_montserrat_20, C_MUTED);
     for (int i = 0; i < nboots; i++) boot_row(m, i, false, SCR_BOOTING);
     if (!nboots) wrap_text(m, "None yet: make a boot item.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *ar = row(m, 12);
@@ -2132,16 +2116,14 @@ static lv_obj_t *build_boot(void) {
     text(p, "At power-up", &lv_font_montserrat_28, C_TEXT);
     cycle_row(p, "Show the menu", &BM_SHOW);
     cycle_row(p, "Then start the default after", &BM_WAIT);
-    setting_switch(p, "Remember the last choice", "The system you pick becomes the default", "bootmenu_remember", 1);
-    wrap_text(p, "Hold Volume Up while powering on to get the menu anyway, or Volume Down for RobustBoot itself.",
+    setting_switch(p, "Remember the last choice", NULL, "bootmenu_remember", 1);
+    wrap_text(p, "At power-up: Volume Up = menu, Volume Down = RobustBoot.",
               &lv_font_montserrat_20, C_MUTED);
 
     recovery_card(s);
 
     lv_obj_t *uc = card(s);
     text(uc, "RobustBoot in the boot partition", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(uc, "Uninstalling puts a system's own boot image back, so it starts directly again, without the menu.",
-              &lv_font_montserrat_20, C_MUTED);
     on_tap(button(uc, LV_SYMBOL_TRASH "  Uninstall from boot", C_CARD2, C_RED, 72), SCR_RB_UNINSTALL);
     return s;
 }
@@ -2203,13 +2185,11 @@ static lv_obj_t *build_rb_install(void) {
     lv_obj_t *f = card(s);
     text(f, "What you get", &lv_font_montserrat_28, C_TEXT);
     struct { const char *sym, *what, *detail; } feat[] = {
-        {LV_SYMBOL_LIST, "A boot menu at power-up", "Pick what to start, or let the default start after a countdown"},
-        {LV_SYMBOL_PLUS, "Multi-boot", "Make boot items with your own names. Each gets its own partition on the "
-                                       "eMMC, an SD card or a USB drive, prepared here: format or resize"},
-        {LV_SYMBOL_HOME, "Your system stays", "It is the first boot item and the default"},
-        {LV_SYMBOL_REFRESH, "Safe starts", "A start that fails shows the menu next time. Volume Down at power-up "
-                                           "opens RobustBoot"},
-        {LV_SYMBOL_DOWNLOAD, "Updates without losing it", "Zips install into a boot item; RobustBoot stays in boot"},
+        {LV_SYMBOL_LIST, "A boot menu at power-up", "With a countdown to the default"},
+        {LV_SYMBOL_PLUS, "Multi-boot", "Each system on its own partitions"},
+        {LV_SYMBOL_HOME, "Your system stays", "The first boot item and the default"},
+        {LV_SYMBOL_REFRESH, "Volume Down at power-up", "Opens RobustBoot"},
+        {LV_SYMBOL_DOWNLOAD, "Updates keep it", "RobustBoot stays in boot"},
     };
     for (unsigned i = 0; i < sizeof feat / sizeof feat[0]; i++) {
         lv_obj_t *r = row(f, 14);
@@ -2227,20 +2207,17 @@ static lv_obj_t *build_rb_install(void) {
 
     snprintf(t, sizeof t, "%s will not stop booting", n);
     lv_obj_t *g = safe_card(s, t, "");
-    snprintf(t, sizeof t, "Its boot image is not changed: the same kernel, ramdisk and settings start from the boot menu. "
-             "Its partitions and data are not touched. If any step fails, boot is left as it was, or put back from "
-             "the copy, before anything else happens.");
+    snprintf(t, sizeof t, "Its boot image is kept unchanged. Its partitions and data are not touched.");
     lv_label_set_text(lv_obj_get_child(g, -1), t);
 
     lv_obj_t *c = card(s);
     text(c, "What happens", &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "%s's boot image (%s, kernel %s) is copied unchanged into the boot menu and made the "
-             "default. Two copies, /cache and the SD card, each checked by sha256.", n, b2, k);
+    snprintf(t, sizeof t, "%s (%s, kernel %s) is saved to /cache, sha256 checked, and made the default.",
+             n, b2, k);
     step_row(c, 1, "Save the current boot image", t);
-    snprintf(t, sizeof t, "Copied from the recovery partition into boot (%s), then read back and compared.", a);
+    snprintf(t, sizeof t, "From recovery into boot (%s), read back and compared.", a);
     step_row(c, 2, "Write RobustBoot to boot", t);
-    snprintf(t, sizeof t, "With one system there is no menu: %s starts at once, with its own kernel. Hold Volume Up "
-             "for the menu.", n);
+    snprintf(t, sizeof t, "%s starts at once. Hold Volume Up for the menu.", n);
     step_row(c, 3, "Next power-up", t);
 
     lv_obj_t *ck = card(s);
@@ -2250,11 +2227,8 @@ static lv_obj_t *build_rb_install(void) {
     snprintf(t, sizeof t, "Boot partition %s", a);
     check_row(ck, "RobustBoot fits in boot", t);
     rb_human_size(part_bytes("cache"), a, sizeof a);
-    snprintf(t, sizeof t, "/cache (%s) and the SD card", a);
-    check_row(ck, "Room for both copies", t);
-    snprintf(t, sizeof t, "If %s does not finish starting, the next power-up shows the menu instead of trying again",
-             n);
-    check_row(ck, "First start is watched", t);
+    snprintf(t, sizeof t, "/cache, %s", a);
+    check_row(ck, "Room for the saved copy", t);
 
     lv_obj_t *u = card(s);
     text(u, "Updates later", &lv_font_montserrat_28, C_TEXT);
@@ -2273,15 +2247,14 @@ static lv_obj_t *build_rb_uninstall(void) {
     if (un_pick < 0 || un_pick >= nboots) un_pick = default_boot() >= 0 ? default_boot() : 0;
     char t[320];
     if (!nboots) {
-        wrap_text(card(s), "No saved boot image to put back. Install a system's boot image first.",
+        wrap_text(card(s), "No saved boot image to put back.",
                   &lv_font_montserrat_24, C_RED);
         return s;
     }
     const boot_entry *e = &BOOTS[un_pick];
     snprintf(t, sizeof t, "%s will start normally", e->name);
     lv_obj_t *g = safe_card(s, t, "");
-    snprintf(t, sizeof t, "Its own boot image, the exact copy saved in the boot menu, goes back into boot. The phone then "
-             "starts %s directly, as before RobustBoot. Its partitions and data are not touched.", e->name);
+    snprintf(t, sizeof t, "Its saved boot image goes back into boot. %s starts directly again.", e->name);
     lv_label_set_text(lv_obj_get_child(g, -1), t);
 
     lv_obj_t *c = card(s);
@@ -2291,20 +2264,19 @@ static lv_obj_t *build_rb_uninstall(void) {
         choice_row(c, i == un_pick, BOOTS[i].name, t, &un_pick, i, SCR_RB_UNINSTALL);
     }
     if (nboots > 1) {
-        wrap_text(c, "The others stay saved, with their partitions, but cannot be started until RobustBoot is "
-                     "installed again.", &lv_font_montserrat_20, C_AMBER);
+        wrap_text(c, "The others stay saved but cannot start until RobustBoot is back.", &lv_font_montserrat_20, C_AMBER);
     }
 
     lv_obj_t *st = card(s);
     text(st, "What happens", &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "The saved copy's sha256 is checked against the one recorded when it was saved.");
+    snprintf(t, sizeof t, "sha256 checked.");
     step_row(st, 1, "Check the copy", t);
-    step_row(st, 2, "Write it to boot", "Then read back and compared. If it does not match, it is written again.");
-    snprintf(t, sizeof t, "%s starts by itself. RobustBoot stays in recovery.", e->name);
+    step_row(st, 2, "Write it to boot", "Read back and compared.");
+    snprintf(t, sizeof t, "%s starts directly.", e->name);
     step_row(st, 3, "Next power-up", t);
 
     lv_obj_t *o = card(s);
-    flag_switch(o, "Keep the saved boot images", "So RobustBoot can be installed again with the same menu", &un_keep_items);
+    flag_switch(o, "Keep the saved boot images", NULL, &un_keep_items);
     slide_do(slide_to(s, "Slide to uninstall"), rb_uninstall_go);
     return s;
 }
@@ -2369,18 +2341,16 @@ static bool keep_ok(const rb_dpart *p, char *why, int wl) {
     uint64_t used;
     fsinfo(p, fs, sizeof fs, &meta, &used);
     if (!strcmp(fs, "f2fs")) {
-        snprintf(why, wl, meta ? "f2fs, encrypted: unlocked first (no PIN needed), then the kernel's f2fs shrink moves "
-                                 "the files that sit past the new end."
-                               : "f2fs: the kernel's f2fs shrink moves the files that sit past the new end.");
+        snprintf(why, wl, meta ? "f2fs (encrypted): files kept, moved by the kernel." : "f2fs: files kept, moved by the kernel.");
         return true;
     }
     if (!strcmp(fs, "ext4") && !meta) {
-        snprintf(why, wl, "ext4: checked, then shrunk with resize2fs, which moves the files past the new end.");
+        snprintf(why, wl, "ext4: files kept (resize2fs).");
         return true;
     }
     if (!strcmp(fs, "ext4"))
-        snprintf(why, wl, "ext4 under metadata encryption cannot be shrunk safely with its files: only erasing works.");
-    else snprintf(why, wl, "RobustBoot cannot shrink a %s filesystem with its files: only erasing works.", fs);
+        snprintf(why, wl, "Encrypted ext4: only erasing works.");
+    else snprintf(why, wl, "%s: only erasing works.", fs);
     return false;
 }
 
@@ -2609,8 +2579,7 @@ static lv_obj_t *build_bi_edit(void) {
         lv_obj_t *eb = small_button(r, LV_SYMBOL_EDIT, C_ACCENT);
         lv_obj_add_event_cb(eb, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    if (!nsl) wrap_text(pc, "None yet. Plan them on any disk: new partitions in free space, room made by shrinking "
-                            "one, or existing partitions.", &lv_font_montserrat_20, C_MUTED);
+    if (!nsl) wrap_text(pc, "None yet.", &lv_font_montserrat_20, C_MUTED);
     const char *miss = main_role_missing();
     if (miss && nsl) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  A %s system needs a %s partition", bi_kind ? "Linux" : "Android", miss);
@@ -2620,7 +2589,7 @@ static lv_obj_t *build_bi_edit(void) {
 
     lv_obj_t *sc = card(s);
     text(sc, "What it starts", &lv_font_montserrat_20, C_MUTED);
-    wrap_text(sc, "Install a zip into it, or give it a boot image. Both can be done later, from Install.",
+    wrap_text(sc, "A zip or a boot image, now or later.",
               &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *br = row(sc, 12);
     lv_obj_t *zb = button(br, LV_SYMBOL_DOWNLOAD "  Zip", C_CARD2, C_TEXT, 68);
@@ -2639,8 +2608,7 @@ static lv_obj_t *build_bi_edit(void) {
                           ready ? 0xffffff : C_MUTED, 84);
     if (ready) lv_obj_add_event_cb(sv, bi_save_cb, LV_EVENT_CLICKED, NULL);
     else lv_obj_set_clickable(sv, false);
-    wrap_text(s, "Nothing is written when saving. The plan is carried out when the first zip or image is installed, "
-                 "after a snapshot of the partition table.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(s, "Nothing is written until the first install.", &lv_font_montserrat_20, C_MUTED);
     return s;
 }
 
@@ -2889,7 +2857,7 @@ static lv_obj_t *build_bi_disk(void) {
         lv_obj_t *nb = button(pc, LV_SYMBOL_PLUS "  New partition in the free space", C_CARD2, C_TEXT, 68);
         lv_obj_add_event_cb(nb, slot_new, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     } else if (!here) {
-        wrap_text(pc, "No free space here. Tap a partition below to shrink it and make room, or to use it.",
+        wrap_text(pc, "No free space: tap a partition to shrink or use it.",
                   &lv_font_montserrat_20, C_MUTED);
     }
 
@@ -3021,13 +2989,11 @@ static lv_obj_t *build_bi_disk(void) {
             for (int k = 0; k < nboots; k++) {
                 const char *r = uses_role(BOOTS[k].id, p->name);
                 if (r && !strcmp(r, "data")) {
-                    snprintf(t, sizeof t, "%s starts as before, with its apps, settings and files, just less free "
-                             "space.", BOOTS[k].name);
+                    snprintf(t, sizeof t, "%s keeps its apps and files, with less free space.", BOOTS[k].name);
                     wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
                 }
             }
-            wrap_text(wc, LV_SYMBOL_WARNING "  Files are moved, so a power cut in the middle can damage them. Keep the "
-                          "charger in, and back the files up first if you cannot lose them.",
+            wrap_text(wc, LV_SYMBOL_WARNING "  Files are moved: keep the charger in and back them up first.",
                       &lv_font_montserrat_20, C_AMBER);
         }
         if ((shrink_part == bi_part && !keep) || sl >= 0) {
@@ -3043,10 +3009,8 @@ static lv_obj_t *build_bi_disk(void) {
                     if (!r) continue;
                     if (!strcmp(r, "sys")) snprintf(t, sizeof t, "%s is installed here: it will no longer start.",
                                                     BOOTS[k].name);
-                    else if (sl >= 0) snprintf(t, sizeof t, "%s uses this partition too: both systems would write to "
-                                               "it. Shrink it instead.", BOOTS[k].name);
-                    else if (!strcmp(r, "data")) snprintf(t, sizeof t, "%s keeps its apps, settings and files here: "
-                                                          "they are erased, and it starts like new.", BOOTS[k].name);
+                    else if (sl >= 0) snprintf(t, sizeof t, "%s uses it too. Shrink it instead.", BOOTS[k].name);
+                    else if (!strcmp(r, "data")) snprintf(t, sizeof t, "%s's apps and files here are erased.", BOOTS[k].name);
                     else snprintf(t, sizeof t, "%s uses it; it rebuilds what it needs.", BOOTS[k].name);
                     wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
                 }
@@ -3113,7 +3077,7 @@ static lv_obj_t *build_bi_slot(void) {
             lv_obj_t *all = small_button(zr, "All", C_ACCENT);
             on_pick(all, SCR_BI_SLOT, &ST.gib, (int)left);
         }
-        snprintf(t, sizeof t, "%d GiB stays free for more partitions, or unused", (int)left - ST.gib);
+        snprintf(t, sizeof t, "%d GiB stays free", (int)left - ST.gib);
         text(wc, t, &lv_font_montserrat_20, C_GREEN);
     } else {
         const rb_dpart *p = &DK.part[ST.src];
@@ -3134,19 +3098,16 @@ static lv_obj_t *build_bi_slot(void) {
             const char *r = uses_role(BOOTS[k].id, p->name);
             if (!r || !strcmp(BOOTS[k].id, "new")) continue;
             if (!strcmp(r, "sys"))
-                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s holds part of %s's system: formatting it means %s no "
-                         "longer starts.", pname(p), BOOTS[k].name, BOOTS[k].name);
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s is part of %s: it would no longer start.", pname(p), BOOTS[k].name);
             else if (!strcmp(r, "data"))
-                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s keeps %s's apps and files: they are erased, and both "
-                         "systems would then write to it. Shrink it instead.", pname(p), BOOTS[k].name);
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s holds %s's files. Shrink it instead.", pname(p), BOOTS[k].name);
             else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s uses %s too: both systems would write to it.",
                           BOOTS[k].name, pname(p));
             wrap_text(wc, t, &lv_font_montserrat_20, C_RED);
         }
     }
     if (slot_super(&ST))
-        wrap_text(wc, "It holds the zip's system partitions (system, vendor, product...), like super: no filesystem "
-                      "of its own.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(wc, "Holds the zip's system partitions, like super.", &lv_font_montserrat_20, C_MUTED);
     else if (ST.role != R_SWAP && !(ST.src >= 0 && ST.act == 1)) {
         lv_obj_t *fr = row(wc, 10);
         text(fr, "Filesystem", &lv_font_montserrat_24, C_TEXT);
@@ -3163,8 +3124,8 @@ static lv_obj_t *build_bi_slot(void) {
                                                                     (*c >= 'A' && *c <= 'Z') ? (char)(*c + 32) : '-';
     *q = 0;
     if (ST.src >= 0)   /* renaming would break any system that finds it by name */
-        snprintf(t, sizeof t, "It keeps its name, %s: systems find partitions by name.", pname(&DK.part[ST.src]));
-    else snprintf(t, sizeof t, "Partition name on the disk: rb-%s-%s. The system finds it by this name.", lab,
+        snprintf(t, sizeof t, "Keeps its name, %s.", pname(&DK.part[ST.src]));
+    else snprintf(t, sizeof t, "Named rb-%s-%s on the disk.", lab,
                   ROLE[ST.role]);
     wrap_text(wc, t, &lv_font_montserrat_20, C_MUTED);
 
@@ -3344,7 +3305,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
             bool kp = shrink_keep && keep_ok(&DK.part[shrink_part], w, sizeof w);
             snprintf(t, sizeof t, "%s  Room made by shrinking %s by %d GiB: %s", kp ? LV_SYMBOL_OK : LV_SYMBOL_WARNING,
                      pname(&DK.part[shrink_part]), shrink_gib, kp ? "its files are kept" :
-                     "everything in it is erased (copy its files off first)");
+                     "its contents are erased");
             wrap_text(mc, t, &lv_font_montserrat_20, kp ? C_GREEN : C_RED);
         }
         on_pick(button(mc, LV_SYMBOL_EDIT "  Name and partitions", C_CARD2, C_TEXT, 60), SCR_BI_EDIT, &bi_back,
@@ -3429,15 +3390,12 @@ static void multiboot_gate(lv_obj_t *s) {
     lv_obj_set_style_border_color(g, lv_color_hex(C_ACCENT), 0);
     text(g, "Multi-boot needs RobustBoot in boot", &lv_font_montserrat_28, C_TEXT);
     char t[400];
-    snprintf(t, sizeof t, "The boot menu has to start first at power-up. Now %s starts directly from the boot "
-             "partition, so there is no menu and no second system.", data_os());
+    snprintf(t, sizeof t, "Needed for the boot menu. Now %s starts directly.", data_os());
     wrap_text(g, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *r = row(g, 12);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     text(r, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
-    snprintf(t, sizeof t, "Installing it does not break anything. %s's boot image is kept byte for byte and starts "
-             "exactly as before, from the menu. Its partitions and data are not touched. If a step fails, boot is put "
-             "back. You can uninstall at any time.", data_os());
+    snprintf(t, sizeof t, "%s's boot image is kept and starts from the menu. Uninstall any time.", data_os());
     lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_TEXT);
     lv_obj_set_flex_grow(w, 1);
     lv_obj_set_width(w, 1);
@@ -3527,8 +3485,7 @@ static lv_obj_t *build_layout(void) {
         snprintf(t, sizeof t, "Free space: %s", fr ? a : "none");
         text(c, t, &lv_font_montserrat_20, fr ? C_GREEN : C_MUTED);
     }
-    snprintf(t, sizeof t, "%d critical and do-not-touch partitions are not shown anywhere here (the grey parts of the "
-             "map). Only Backup & Restore " LV_SYMBOL_RIGHT " Advanced can save or restore them.", rb_hidden_count());
+    snprintf(t, sizeof t, "%d critical partitions are greyed out: they are never touched here.", rb_hidden_count());
     wrap_text(s, t, &lv_font_montserrat_20, C_MUTED);
     return s;
 }
@@ -3574,7 +3531,7 @@ static lv_obj_t *build_inst_review(void) {
     const rb_entry *e = chosen("zip");
     char t[400], how[200], a[32], b[32];
     if (!nsl || !e) {
-        wrap_text(card(s), "Choose a zip and plan the new boot item's partitions first.", &lv_font_montserrat_24,
+        wrap_text(card(s), "Choose a zip and plan the partitions first.", &lv_font_montserrat_24,
                   C_MUTED);
         if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  Partitions (sized from the zip)", C_CARD2, C_TEXT, 76),
                       SCR_BI_DISK);
@@ -3671,7 +3628,7 @@ static lv_obj_t *build_inst_review(void) {
         wrap_text(ack, t, &lv_font_montserrat_20, C_TEXT);
         label = "I copied off what I need";
     } else if (shrink_keeps()) {
-        snprintf(t, sizeof t, "Files in %s are moved: keep the charger in, and have a copy of what you cannot lose.",
+        snprintf(t, sizeof t, "Files in %s are moved: keep the charger in.",
                  pname(&DK.part[shrink_part]));
         wrap_text(ack, t, &lv_font_montserrat_20, C_TEXT);
         label = "Charger in, copy made";
@@ -3817,8 +3774,7 @@ static lv_obj_t *build_lock(void) {
         lv_obj_add_event_cb(b, lock_key, LV_EVENT_CLICKED, (void *)(intptr_t)k);
     }
     if (!lock_mode) {
-        wrap_text(s, "The boot menu works without the PIN: every system has its own lock.", &lv_font_montserrat_20,
-                  C_MUTED);
+        wrap_text(s, "The boot menu works without the PIN.", &lv_font_montserrat_20, C_MUTED);
     }
     return s;
 }
@@ -3842,8 +3798,7 @@ static void lock_settings(lv_obj_t *s) {
     if (!lock_on) lv_obj_set_style_opa(v, LV_OPA_50, 0);
     lv_obj_t *cp = value_row(c, "Change PIN", lock_pin[0] ? "set" : "not set");
     on_pick(cp, SCR_LOCK, &lock_mode, 1);
-    wrap_text(c, "It keeps people at the phone out of RobustBoot. It cannot stop a computer: with the bootloader "
-                 "unlocked, fastboot can start other software. Your data keeps its own encryption.",
+    wrap_text(c, "Keeps people at the phone out. It cannot stop a computer with fastboot.",
               &lv_font_montserrat_20, C_MUTED);
 }
 
@@ -4032,7 +3987,7 @@ static lv_obj_t *build_booting(void) {
             lv_obj_t *bk = button(s, "Back", C_CARD, C_TEXT, 72);
             lv_obj_add_event_cb(bk, boot_leave, LV_EVENT_CLICKED, NULL);
         } else {
-            lv_obj_t *n = text(s, "The screen goes dark for a moment while the system starts", &lv_font_montserrat_20,
+            lv_obj_t *n = text(s, "The screen goes dark for a moment", &lv_font_montserrat_20,
                                C_MUTED);
             lv_obj_set_width(n, LV_PCT(100));
             lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
@@ -4144,8 +4099,7 @@ static lv_obj_t *build_logs(void) {
     if (dk >= 0) {
         lv_obj_add_event_cb(button(c, LV_SYMBOL_SAVE "  Save logs", C_ACCENT, 0xffffff, 76), logs_save_cb,
                             LV_EVENT_CLICKED, NULL);
-        wrap_text(c, "Into RobustBoot-logs there, one folder each time.", &lv_font_montserrat_20, C_MUTED);
-    } else wrap_text(c, "No storage is mounted to save to.", &lv_font_montserrat_20, C_AMBER);
+    } else wrap_text(c, "No storage mounted.", &lv_font_montserrat_20, C_AMBER);
     return s;
 }
 
@@ -4318,25 +4272,22 @@ static lv_obj_t *build_settings(void) {
     lock_settings(s);
     lv_obj_t *c = card(s);
     section(c, "INSTALL");
-    setting_switch(c, "Keep RobustBoot as recovery", "When a zip brings its own recovery, RobustBoot is put back",
+    setting_switch(c, "Keep RobustBoot as recovery", "If a zip replaces it",
                    "keep_recovery", 1);
-    setting_switch(c, "Wipe caches after an install", "The default for each install", "install_wipe_cache", 0);
-    setting_switch(c, "Restart after an install", "The default for each install", "install_reboot", 0);
+    setting_switch(c, "Wipe caches after an install", NULL, "install_wipe_cache", 0);
+    setting_switch(c, "Restart after an install", NULL, "install_reboot", 0);
     section(c, "BACKUP");
-    wrap_text(c, "Snapshots are raw images of partitions, in RobustBoot-backup on the storage you choose. sha256 is "
-                 "always written and always checked, and free space is checked first.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(c, "Raw partition images, always sha256-checked.", &lv_font_montserrat_20, C_MUTED);
     section(c, "SAFETY");
     lv_obj_t *wg = row(c, 12);
     text(wg, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
-    lv_obj_t *wt = wrap_text(wg, "Write guard: always on. Bootloader and TrustZone partitions are never written; this "
-                                 "phone's identity partitions only by a restore of its own backup.",
+    lv_obj_t *wt = wrap_text(wg, "Write guard always on",
                              &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_flex_grow(wt, 1);
     lv_obj_set_width(wt, 1);
     section(c, "DISPLAY");
     lv_obj_t *ar = toggle_row(c, "Auto-rotate", rb_orient_sensor() ? rb_orient_sensor() :
-                              live ? "No motion sensor can be read here: on this phone it sits behind the sensor DSP, "
-                                     "which only Android starts. The orientation below is used." : NULL,
+                              live ? "No sensor readable here: uses the orientation below" : NULL,
                               rb_setting_int("auto_rotate", 1));
     lv_obj_add_event_cb(lv_obj_get_child(ar, -1), auto_rotate_cb, LV_EVENT_VALUE_CHANGED, NULL);
     bool manual = !rb_setting_int("auto_rotate", 1) || !rb_orient_sensor();
@@ -4363,6 +4314,198 @@ static lv_obj_t *build_settings(void) {
     cycle_row(c, "Screen off after", &SCREEN_OFF);
     lv_obj_add_event_cb(button(s, LV_SYMBOL_REFRESH "  Restore defaults", C_CARD, C_TEXT, 76), defaults_cb,
                         LV_EVENT_CLICKED, NULL);
+    return s;
+}
+
+/* ---------- Wi-Fi ----------
+ * rb-wifi.sh does the work in the background; this screen shows its state and the networks it found, and redraws
+ * when either file changes. Saved networks: the ssid="..." lines of /cache/robustboot/wifi/wpa.conf. */
+#define WIFI_MAX 24
+typedef struct { int dbm; bool lock, saved; char ssid[64]; } wifi_net;
+static wifi_net NETS[WIFI_MAX];
+static int nnets, wifi_pick = -1;
+static lv_timer_t *wifi_timer;
+static char wifi_seen[400];
+
+static void wifi_run(const char *cmd, const char *a, const char *b) {
+    if (!live) return;
+    char c[400] = "sh /system/bin/rb-wifi.sh ";
+    size_t n = strlen(c);
+    snprintf(c + n, sizeof c - n, "%s", cmd);
+    if (a) sh_arg(c, sizeof c, a);
+    if (b) sh_arg(c, sizeof c, b);
+    n = strlen(c);
+    snprintf(c + n, sizeof c - n, " </dev/null >/dev/null 2>&1 &");
+    if (system(c)) fprintf(stderr, "rb-ui: %s failed\n", c);
+}
+static bool wifi_saved(const char *ssid) {
+    FILE *f = fopen(live ? "/cache/robustboot/wifi/wpa.conf" : "/dev/null", "r");
+    char l[200], q[80];
+    snprintf(q, sizeof q, "ssid=\"%s\"", ssid);
+    bool found = !live && !strcmp(ssid, rb_get("wifi_saved_demo", ""));
+    while (f && fgets(l, sizeof l, f)) {
+        char *t = l;
+        while (*t == ' ' || *t == '\t') t++;
+        t[strcspn(t, "\n")] = 0;
+        if (!strcmp(t, q)) found = true;
+    }
+    if (f) fclose(f);
+    return found;
+}
+static void wifi_load(void) {
+    nnets = 0;
+    char l[200];
+    FILE *f = live ? fopen("/tmp/rb-wifi.scan", "r") : NULL;
+    for (int k = 0; nnets < WIFI_MAX; k++) {
+        const char *v;
+        if (f) { if (!fgets(l, sizeof l, f)) break; l[strcspn(l, "\n")] = 0; v = l; }
+        else if (live || !(v = rb_get_n("wifi_net", k))) break;
+        wifi_net *w = &NETS[nnets];
+        int lk = 0;
+        if (sscanf(v, "%d|%d|%63[^\n]", &w->dbm, &lk, w->ssid) == 3) {
+            w->lock = lk;
+            w->saved = wifi_saved(w->ssid);
+            nnets++;
+        }
+    }
+    if (f) fclose(f);
+}
+/* what the screen shows changed: the state line or the scan file */
+static void wifi_tick(lv_timer_t *t) {
+    if (current != SCR_WIFI) { lv_timer_delete(t); wifi_timer = NULL; return; }
+    char now[400] = "", st[200] = "";
+    struct stat sb;
+    rb_read_line("/tmp/rb-wifi.state", st, sizeof st);
+    snprintf(now, sizeof now, "%s|%ld", st, stat("/tmp/rb-wifi.scan", &sb) ? 0L : (long)sb.st_mtime);
+    if (strcmp(now, wifi_seen)) { snprintf(wifi_seen, sizeof wifi_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI); }
+}
+static void wifi_switch_cb(lv_event_t *e) {
+    bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
+    if (live) {   /* show the change at once; the script writes the real state */
+        FILE *f = fopen("/tmp/rb-wifi.state", "w");
+        if (f) { fputs(on ? "starting\n" : "off\n", f); fclose(f); }
+    }
+    wifi_run(on ? "on" : "off", NULL, NULL);
+    lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
+}
+static void wifi_scan_cb(lv_event_t *e) { (void)e; wifi_run("scan", NULL, NULL); }
+static void wifi_forget_cb(lv_event_t *e) {
+    wifi_run("forget", (const char *)lv_event_get_user_data(e), NULL);
+}
+static void wifi_net_cb(lv_event_t *e) {
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i < 0 || i >= nnets) return;
+    wifi_pick = i;
+    if (!NETS[i].lock || NETS[i].saved) {   /* open, or saved: join now */
+        wifi_run("connect", NETS[i].ssid, NULL);
+        return;
+    }
+    lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI_PASS);
+}
+static const char *signal_word(int dbm) { return dbm >= -55 ? "Strong" : dbm >= -70 ? "Good" : dbm >= -80 ? "Weak" : "Poor"; }
+
+static lv_obj_t *build_wifi(void) {
+    lv_obj_t *s = scroll_screen("Wi-Fi", SCR_HOME);
+    char d[200], t[240];
+    int ws = wifi_state(d, sizeof d);
+    lv_obj_t *c = card(s);
+    lv_obj_t *r = row(c, 12);
+    text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_28, ws == 3 ? C_GREEN : ws > 0 ? C_ACCENT : C_MUTED);
+    text(r, "Wi-Fi", &lv_font_montserrat_28, C_TEXT);
+    spacer(r);
+    lv_obj_t *sw = lv_switch_create(r);
+    lv_obj_set_size(sw, 96, 52);
+    lv_obj_set_ext_click_area(sw, 12);
+    if (ws != 0 && ws != -1) lv_obj_set_checked(sw, true);
+    lv_obj_set_style_bg_color(sw, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    lv_obj_add_event_cb(sw, wifi_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    char cur[64] = "", ip[40] = "";
+    if (ws == 3) sscanf(d, "%63[^|]|%39s", cur, ip);
+    if (ws == 3) snprintf(t, sizeof t, "Connected to %s  " LV_SYMBOL_BULLET "  %s", cur, ip);
+    else if (ws == 2) snprintf(t, sizeof t, "Connecting to %s ...", d);
+    else if (ws == -1) snprintf(t, sizeof t, "%s", d);
+    else if (ws == 0) snprintf(t, sizeof t, "Off");
+    else { wifi_load(); snprintf(t, sizeof t, "%s", nnets ? "Not connected" : "Starting ..."); }
+    wrap_text(c, t, &lv_font_montserrat_20, ws == -1 ? C_RED : ws == 3 ? C_GREEN : C_MUTED);
+    if (ws == 3) {
+        static char forget[64];
+        snprintf(forget, sizeof forget, "%s", cur);
+        lv_obj_t *fb = small_button(c, LV_SYMBOL_CLOSE " Forget", C_RED);
+        lv_obj_add_event_cb(fb, wifi_forget_cb, LV_EVENT_CLICKED, forget);
+    }
+
+    if (ws > 0) {
+        wifi_load();
+        lv_obj_t *n = card(s);
+        lv_obj_t *nh = row(n, 12);
+        text(nh, "Networks", &lv_font_montserrat_28, C_TEXT);
+        spacer(nh);
+        lv_obj_add_event_cb(small_button(nh, LV_SYMBOL_REFRESH " Scan", C_ACCENT), wifi_scan_cb, LV_EVENT_CLICKED, NULL);
+        if (!nnets) wrap_text(n, "Scanning ...", &lv_font_montserrat_20, C_MUTED);
+        for (int i = 0; i < nnets; i++) {
+            const wifi_net *w = &NETS[i];
+            bool here = ws == 3 && !strcmp(w->ssid, cur);
+            lv_obj_t *nr = row(n, 14);
+            lv_obj_set_style_pad_ver(nr, 10, 0);
+            text(nr, LV_SYMBOL_WIFI, &lv_font_montserrat_24, w->dbm >= -70 ? C_GREEN : w->dbm >= -80 ? C_AMBER : C_RED);
+            lv_obj_t *col = column(box(nr, C_CARD, 0), 2);
+            lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(col, 1);
+            lv_obj_set_width(col, 1);
+            lv_obj_t *nl = text(col, w->ssid, &lv_font_montserrat_24, here ? C_GREEN : C_TEXT);
+            lv_label_set_long_mode(nl, LV_LABEL_LONG_DOT);
+            lv_obj_set_width(nl, LV_PCT(100));
+            snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", here ? "Connected" : w->saved ? "Saved" : signal_word(w->dbm),
+                     w->lock ? "secured" : "open");
+            text(col, t, &lv_font_montserrat_20, C_MUTED);
+            if (!here && ws != 2) {
+                lv_obj_set_clickable(nr, true);
+                mark_control(nr);
+                lv_obj_add_event_cb(nr, wifi_net_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+            }
+        }
+    }
+    if (live && !wifi_timer) { wifi_seen[0] = 0; wifi_timer = lv_timer_create(wifi_tick, 1000, NULL); }
+    return s;
+}
+
+static lv_obj_t *wifi_ta;
+static void wifi_show_cb(lv_event_t *e) {
+    if (wifi_ta) lv_textarea_set_password_mode(wifi_ta, !lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
+}
+static void wifi_join_cb(lv_event_t *e) {
+    (void)e;
+    if (wifi_pick < 0 || wifi_pick >= nnets || !wifi_ta) return;
+    const char *pw = lv_textarea_get_text(wifi_ta);
+    if (strlen(pw) < 8) return;
+    wifi_run("connect", NETS[wifi_pick].ssid, pw);
+    wifi_ta = NULL;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
+}
+static lv_obj_t *build_wifi_pass(void) {
+    lv_obj_t *s = screen_base();
+    if (wifi_pick < 0 || wifi_pick >= nnets) { wifi_load(); wifi_pick = nnets ? 0 : -1; }
+    status_bar(s, wifi_pick >= 0 ? NETS[wifi_pick].ssid : "Wi-Fi", SCR_WIFI);
+    lv_obj_t *c = card(s);
+    text(c, "Password", &lv_font_montserrat_24, C_TEXT);
+    wifi_ta = lv_textarea_create(c);
+    lv_obj_set_size(wifi_ta, LV_PCT(100), 70);
+    lv_textarea_set_one_line(wifi_ta, true);
+    lv_textarea_set_password_mode(wifi_ta, true);
+    lv_textarea_set_max_length(wifi_ta, 63);
+    lv_obj_set_style_text_font(wifi_ta, &lv_font_montserrat_24, 0);
+    lv_obj_add_event_cb(wifi_ta, wifi_join_cb, LV_EVENT_READY, NULL);
+    lv_obj_t *sr = row(c, 12);
+    lv_obj_t *cb = lv_checkbox_create(sr);
+    lv_checkbox_set_text(cb, "Show");
+    lv_obj_set_style_text_font(cb, &lv_font_montserrat_20, 0);
+    lv_obj_set_style_text_color(cb, lv_color_hex(C_MUTED), 0);
+    lv_obj_add_event_cb(cb, wifi_show_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(button(s, LV_SYMBOL_OK "  Connect", C_ACCENT, 0xffffff, 80), wifi_join_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *kb = lv_keyboard_create(s);
+    lv_obj_set_size(kb, LV_PCT(100), 420);
+    lv_keyboard_set_textarea(kb, wifi_ta);
+    lv_obj_set_style_text_font(kb, &lv_font_montserrat_24, 0);
     return s;
 }
 
@@ -4421,14 +4564,12 @@ static lv_obj_t *build_about(void) {
 
     lv_obj_t *w = card(s);
     text(w, "What it does", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(w, "Backs up and restores partitions with sha256 checks, installs any OS from its zip or images, as the "
-                 "only system or as one more with its own partitions, and starts each from a boot menu. A write guard "
-                 "keeps the bootloader and the phone's identity safe.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(w, "Backup and restore, install any OS alone or alongside others, and a boot menu to start them.", &lv_font_montserrat_20, C_MUTED);
 
     lv_obj_t *b = card(s);
     text(b, "Built with", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(b, "LVGL, BusyBox, e2fsprogs, f2fs-tools, exfatprogs, dosfstools, gptfdisk, kexec-tools, libarchive, "
-                 "zstd, on a TWRP base image (kernel and drivers). Each under its own license.",
+    wrap_text(b, "LVGL, BusyBox, e2fsprogs, f2fs-tools, exfatprogs, dosfstools, gptfdisk, kexec-tools, wpa_supplicant, "
+                 "libarchive, zstd; TWRP base image.",
               &lv_font_montserrat_20, C_MUTED);
 
     lv_obj_t *f = text(s, "Made by srisurya", &lv_font_montserrat_20, C_MUTED);
@@ -4540,8 +4681,7 @@ static lv_obj_t *build_modules(void) {
         lv_obj_set_flex_grow(x, 1);
         on_tap(x, SCR_INSTALL_FROM);   /* Magisk is removed by its own uninstall zip */
     } else {
-        wrap_text(c, "Install the Magisk zip (or Magisk.apk renamed to .zip) from Install. Boot is stored first, so "
-                     "it can be put back.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(c, "Install the Magisk zip from Install.", &lv_font_montserrat_20, C_MUTED);
         on_tap(button(c, LV_SYMBOL_DOWNLOAD "  Install Magisk", C_ACCENT, 0xffffff, 72), SCR_INSTALL_FROM);
     }
 
@@ -4551,7 +4691,7 @@ static lv_obj_t *build_modules(void) {
     spacer(mh);
     if (rb_get("magisk_demo", NULL)) chip(mh, "demo modules", C_AMBER);
     if (nmods < 0) {
-        wrap_text(m, "They live in /data/adb/modules: unlock /data to see them.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(m, "Unlock /data to see them.", &lv_font_montserrat_20, C_MUTED);
         on_tap(button(m, LV_SYMBOL_EYE_OPEN "  Unlock data", C_ACCENT, 0xffffff, 68), SCR_UNLOCK);
         return s;
     }
@@ -4589,7 +4729,7 @@ static lv_obj_t *build_modules(void) {
     lv_obj_t *off = button(br, LV_SYMBOL_POWER "  Disable all", C_CARD2, C_AMBER, 68);
     lv_obj_set_flex_grow(off, 1);
     lv_obj_add_event_cb(off, modules_off_cb, LV_EVENT_CLICKED, NULL);
-    wrap_text(m, "Phone stuck at the boot logo after a module? Disable all, reboot, then switch them back on one by one.",
+    wrap_text(m, "Stuck at the logo? Disable all, then enable one by one.",
               &lv_font_montserrat_20, C_MUTED);
     return s;
 }
@@ -4660,7 +4800,7 @@ static lv_obj_t *build_adb(void) {
     spacer(ur);
     if (!ADB.usb_adb) chip(ur, LV_SYMBOL_WARNING " Off, switching back on", C_RED);
     else chip(ur, ADB.usb_cable ? LV_SYMBOL_OK " Computer connected" : "No cable", ADB.usb_cable ? C_GREEN : C_MUTED);
-    wrap_text(u, "Always on in RobustBoot, so a cable reaches the phone even when it will not start.",
+    wrap_text(u, "Always on",
               &lv_font_montserrat_20, C_MUTED);
 
     /* Wireless */
@@ -4677,8 +4817,7 @@ static lv_obj_t *build_adb(void) {
     on_action(sw, LV_EVENT_VALUE_CHANGED, act_wireless, 0);
 
     if (!ADB.tcp_port) {
-        wrap_text(w, "Off. Switch on to let computers on the same Wi-Fi connect. Turning it on or off restarts adb, "
-                     "and USB reconnects by itself.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(w, "Off", &lv_font_montserrat_20, C_MUTED);
     } else {
         if (ADB.wifi_ip[0]) snprintf(t, sizeof t, "%s:%d", ADB.wifi_ip, ADB.tcp_port);
         else snprintf(t, sizeof t, "port %d", ADB.tcp_port);
@@ -4695,8 +4834,7 @@ static lv_obj_t *build_adb(void) {
         if (!ADB.secure) {
             lv_obj_t *wa = row(w, 12);
             text(wa, LV_SYMBOL_WARNING, &lv_font_montserrat_24, C_AMBER);
-            wrap_text(wa, "No key check (ro.adb.secure=0): anyone who can reach this port gets a root shell. "
-                          "Switch off when done.", &lv_font_montserrat_20, C_AMBER);
+            wrap_text(wa, "No key check: anyone on this network gets a root shell.", &lv_font_montserrat_20, C_AMBER);
             lv_obj_set_flex_grow(lv_obj_get_child(wa, 1), 1);
         }
     }
@@ -4802,11 +4940,11 @@ static lv_obj_t *build_reboot(void) {
     reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", rb_get("os_name", "Android"), C_ACCENT), "reboot,");
     reboot_to(reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT), "reboot,recovery");
     reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT), "reboot,bootloader");
-    reboot_to(reboot_item(s, LV_SYMBOL_DRIVE, "Fastboot (userspace)", "fastbootd: flash the logical partitions inside super",
+    reboot_to(reboot_item(s, LV_SYMBOL_DRIVE, "Fastboot (userspace)", "fastbootd, for partitions inside super",
                           C_ACCENT), "reboot,fastboot");
     reboot_to(reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT), "shutdown,");
     reboot_to(reboot_item(s, LV_SYMBOL_WARNING, "Emergency download (EDL)",
-                          "Qualcomm 9008 mode. Only for unbricking with a firehose loader.", C_RED), "reboot,edl");
+                          "Qualcomm 9008, for unbricking", C_RED), "reboot,edl");
     const char *slot = rb_get("slot", NULL);   /* A/B phones only (BOOT_AB in the device profile) */
     if (slot) {
         char t[64];
@@ -4948,9 +5086,11 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"boot-item-role", build_bi_slot},
     {"operation", build_op},
     {"about", build_about},
+    {"wifi", build_wifi},
+    {"wifi-password", build_wifi_pass},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
-_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_ABOUT + 1, "SCREENS[] does not match the screen enum");
+_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_WIFI_PASS + 1, "SCREENS[] does not match the screen enum");
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
  * or left, wireless switched, cable plugged). Only screens that show adb state are redrawn. */
