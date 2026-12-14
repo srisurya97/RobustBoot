@@ -35,7 +35,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_PLACE };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -1312,6 +1312,34 @@ static lv_obj_t *build_wipe_confirm(void) {
 
 /* ---------- Install a zip (TWRP: flash_confirm, zip queue, options) ---------- */
 
+/* Installing: update a system already in the boot menu, or add a new one. A new system needs its own space;
+ * where it goes is chosen here (see docs/BOOT-MENU.md, "Installing a system"). */
+static int inst_target = 0;     /* 0: update the default system, 1: a new system */
+static int inst_place = 0;      /* 0: new internal partition (userdata shrinks), 1: SD card ext4 partition */
+static int inst_gib = 8;        /* size of the new system's space */
+static lv_obj_t *build_place(void);
+
+static const char *place_name(char *out, int len) {
+    if (inst_place == 0) snprintf(out, len, "Internal storage, new %d GiB partition", inst_gib);
+    else snprintf(out, len, "SD card, %d GiB ext4 partition", inst_gib);
+    return out;
+}
+
+static void choice_row(lv_obj_t *parent, bool on, const char *title, const char *sub, int *dst, int val, int target) {
+    lv_obj_t *r = row_box(parent, C_CARD2, 16, 14);
+    lv_obj_set_style_pad_all(r, 16, 0);
+    lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
+    lv_obj_set_style_border_color(r, lv_color_hex(C_ACCENT), 0);
+    text(r, on ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
+    lv_obj_t *c = column(box(r, C_CARD2, 0), 2);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    lv_obj_set_width(c, 1);
+    text(c, title, &lv_font_montserrat_24, C_TEXT);
+    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    on_pick(r, target, dst, val);
+}
+
 static lv_obj_t *build_install(void) {
     lv_obj_t *s = scroll_screen("Install", SCR_FILES);
     files_enter();
@@ -1335,15 +1363,135 @@ static lv_obj_t *build_install(void) {
     lv_obj_t *clr = button(qr, LV_SYMBOL_CLOSE "  Clear", C_CARD2, C_MUTED, 68);
     lv_obj_set_flex_grow(clr, 1);
 
+    lv_obj_t *tg = card(s);
+    text(tg, "Install to", &lv_font_montserrat_28, C_TEXT);
+    load_boots();
+    char t[160], pl[96];
+    int d = default_boot();
+    snprintf(t, sizeof t, "%s (update)", d >= 0 ? BOOTS[d].name : "The current system");
+    choice_row(tg, inst_target == 0, t, "Replaces that system; its entry in the boot menu gets the new boot image",
+               &inst_target, 0, SCR_INSTALL);
+    choice_row(tg, inst_target == 1, "A new system", "Gets its own space and its own entry in the boot menu",
+               &inst_target, 1, SCR_INSTALL);
+    if (inst_target == 1) {
+        lv_obj_t *w = row(tg, 12);
+        lv_obj_set_style_pad_ver(w, 6, 0);
+        text(w, "Lives in", &lv_font_montserrat_24, C_TEXT);
+        lv_obj_t *v = wrap_text(w, place_name(pl, sizeof pl), &lv_font_montserrat_20, C_ACCENT);
+        lv_obj_set_flex_grow(v, 1);
+        lv_obj_set_width(v, 1);
+        lv_obj_set_style_text_align(v, LV_TEXT_ALIGN_RIGHT, 0);
+        text(w, LV_SYMBOL_RIGHT, &lv_font_montserrat_20, C_MUTED);
+        on_tap(w, SCR_PLACE);
+    }
+
     lv_obj_t *o = card(s);
     text(o, "Options", &lv_font_montserrat_28, C_TEXT);
     toggle_row(o, "Verify the signature", "Shows who signed the zip before anything is written", true);
-    toggle_row(o, "Keep RobustBoot as recovery", "Puts it back if the zip replaced the recovery partition", true);
+    toggle_row(o, "Keep RobustBoot in boot", "The zip's boot image goes into the boot menu instead of the boot partition",
+               true);
     toggle_row(o, "Wipe caches afterwards", "/cache and the ART cache", false);
     toggle_row(o, "Reboot when done", NULL, false);
     wrap_text(o, "A snapshot of boot and system is offered first, so a bad zip can be undone.", &lv_font_montserrat_20,
               C_MUTED);
     slide_to(s, "Slide to install");
+    return s;
+}
+
+/* Where a new system lives. Sizes in GiB; the internal option takes the space from the end of userdata. */
+static lv_obj_t *build_place(void) {
+    lv_obj_t *s = scroll_screen("Where it lives", SCR_INSTALL);
+    uint64_t ud = 0;
+    for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "userdata")) ud = M->parts[i].bytes;
+    const rb_storage *sd = NULL;
+    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+    for (int k = 0; k < nstor; k++) if (!strcmp(STOR[k].kind, "sd")) sd = &STOR[k];
+    uint64_t want = (uint64_t)inst_gib << 30;
+    char t[220], a[32], b[32], c2[32];
+
+    /* B: a new partition after a smaller userdata */
+    lv_obj_t *ic = card(s);
+    choice_row(ic, inst_place == 0, "Internal storage: a new partition", "Fastest. Taken from the end of userdata",
+               &inst_place, 0, SCR_PLACE);
+    if (ud) {
+        rb_human_size(ud, a, sizeof a);
+        rb_human_size(ud > want ? ud - want : 0, b, sizeof b);
+        snprintf(t, sizeof t, "userdata (LineageOS's data) %s " LV_SYMBOL_RIGHT " %s", a, b);
+        text(ic, t, &lv_font_montserrat_20, C_TEXT);
+        bar(ic, ud ? (int)((ud - want) * 100 / ud) : 0, C_ACCENT, 14);
+    }
+    if (inst_place == 0) {
+        wrap_text(ic, LV_SYMBOL_WARNING "  Erases LineageOS's data: apps, settings, and the photos and downloads in "
+                      "internal storage. Copy your files off first; a snapshot of the rest is made before.",
+                  &lv_font_montserrat_20, C_RED);
+        wrap_text(ic, "Only the end of the partition table changes: userdata gets smaller and the new partition goes "
+                      "after it.", &lv_font_montserrat_20, C_MUTED);
+    }
+
+    /* A: an ext4 partition on the SD card */
+    lv_obj_t *sc = card(s);
+    choice_row(sc, inst_place == 1, "SD card: an ext4 partition", "LineageOS and internal storage stay untouched",
+               &inst_place, 1, SCR_PLACE);
+    if (sd && sd->mounted) {
+        rb_human_size(sd->total, a, sizeof a);
+        rb_human_size(sd->avail, b, sizeof b);
+        snprintf(t, sizeof t, "Card: %s, %s free", a, b);
+        text(sc, t, &lv_font_montserrat_20, C_TEXT);
+        if (inst_place == 1) {
+            if (sd->total < want + (1ull << 30)) {
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Too small for %d GiB: use a bigger card or a smaller size",
+                         inst_gib);
+                wrap_text(sc, t, &lv_font_montserrat_20, C_RED);
+            } else {
+                rb_human_size(sd->total - want, c2, sizeof c2);
+                snprintf(t, sizeof t, "The card is split: %s stays for your files, %d GiB for the system. Its files "
+                         "are copied off and back.", c2, inst_gib);
+                wrap_text(sc, t, &lv_font_montserrat_20, C_MUTED);
+                uint64_t used = sd->total - sd->avail;
+                if (used > sd->total - want) {
+                    char u[32];
+                    rb_human_size(used, u, sizeof u);
+                    snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Your files (%s) will not fit in the %s left: move some "
+                             "off the card first", u, c2);
+                    wrap_text(sc, t, &lv_font_montserrat_20, C_AMBER);
+                }
+            }
+            wrap_text(sc, "Slower than internal storage. Without the card, the system is not in the menu.",
+                      &lv_font_montserrat_20, C_MUTED);
+        }
+    } else {
+        text(sc, "No SD card in the phone", &lv_font_montserrat_20, C_MUTED);
+    }
+
+    /* C: not yet */
+    lv_obj_t *cc = card(s);
+    lv_obj_t *cr = row(cc, 14);
+    text(cr, " ", &lv_font_montserrat_24, C_MUTED);
+    lv_obj_t *ccol = column(box(cr, C_CARD, 0), 2);
+    lv_obj_set_size(ccol, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(ccol, 1);
+    lv_obj_set_width(ccol, 1);
+    text(ccol, "Inside LineageOS's data", &lv_font_montserrat_24, C_MUTED);
+    wrap_text(ccol, "Later: needs Android's encryption keys outside Android", &lv_font_montserrat_20, C_MUTED);
+
+    /* Size */
+    lv_obj_t *zc = card(s);
+    lv_obj_t *zr = row(zc, 12);
+    text(zr, "Size", &lv_font_montserrat_28, C_TEXT);
+    spacer(zr);
+    lv_obj_t *mi = small_button(zr, LV_SYMBOL_MINUS, inst_gib > 4 ? C_TEXT : C_MUTED);
+    if (inst_gib > 4) on_pick(mi, SCR_PLACE, &inst_gib, inst_gib - 4);
+    snprintf(t, sizeof t, "%d GiB", inst_gib);
+    text(zr, t, &lv_font_montserrat_28, C_ACCENT);
+    lv_obj_t *pl = small_button(zr, LV_SYMBOL_PLUS, inst_gib < 16 ? C_TEXT : C_MUTED);
+    if (inst_gib < 16) on_pick(pl, SCR_PLACE, &inst_gib, inst_gib + 4);
+    wrap_text(zc, "Holds the system and its own data. The installer says how much it needs before anything is written.",
+              &lv_font_montserrat_20, C_MUTED);
+    bool fits = inst_place == 0 ? ud > want + (8ull << 30)   /* LineageOS keeps at least 8 GiB */
+                                : sd && sd->mounted && sd->total >= want + (1ull << 30);
+    lv_obj_t *use = button(s, fits ? LV_SYMBOL_OK "  Use this" : "Does not fit: change the size or the place",
+                           fits ? C_ACCENT : C_CARD, fits ? 0xffffff : C_MUTED, 84);
+    if (fits) on_tap(use, SCR_INSTALL);
     return s;
 }
 
@@ -2173,6 +2321,7 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"modules", build_modules},
     {"boot-menu", build_bootmenu},
     {"booting", build_booting},
+    {"new-system-place", build_place},
 };
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected

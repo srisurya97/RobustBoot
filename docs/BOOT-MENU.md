@@ -72,3 +72,32 @@ comes back to itself; RobustBoot rewrites that command-line option when it fills
   default entry with that mode so its charging screen appears. (On `fastboot boot`, LK appends that word even
   when it is not true: RobustBoot uses the power-on reason, see PLAN.md.)
 - Entries are checked against their sha256 before every start.
+
+## Installing a system
+
+Install (a zip, or a sideload) asks **Install to**:
+- **an existing system** in the boot menu (an update): it replaces that system; its entry gets the new boot image;
+- **a new system**: it gets its own space and its own entry.
+
+Every installer writes its boot image to the `boot` partition. With "Keep RobustBoot in boot" (on by default) rbd
+gives the installer a file in place of `boot` and stores that file as the system's entry. RobustBoot stays in boot.
+LineageOS's own updates go the same way (through RobustBoot's Install), not through Android's updater, which would
+replace RobustBoot.
+
+### Where a new system lives (chosen when installing)
+
+A system needs a root filesystem and its own data. On santoni super (3.5 GiB) is full and userdata (24.5 GiB)
+takes the rest of the eMMC; LineageOS's /data is encrypted, so another system cannot share it.
+
+| Choice | What happens | Cost |
+|---|---|---|
+| **Internal storage: a new partition** (the default) | userdata, the last partition, is made smaller; the new partition goes after it (GPT edit of the last entries only) | erases LineageOS's data (apps, settings, internal-storage files); a snapshot is made first; LineageOS keeps at least 8 GiB |
+| **SD card: an ext4 partition** | the card becomes vfat (your files) + ext4 (the system); files are copied off and back | slower; the system is missing from the menu without the card; files must fit in what is left |
+| Inside LineageOS's data | not offered yet | needs Android's encryption keys outside Android |
+
+The size is chosen in 4 GiB steps (4 to 16). The screen refuses a place that cannot hold the size.
+The new system's kernel command line is pointed at its partition (by GPT/partition label), so it does not depend on
+partition numbers.
+
+Removing a system deletes its entry and frees its space (internal: userdata can grow back only by formatting it).
+

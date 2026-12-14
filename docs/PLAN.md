@@ -161,6 +161,11 @@ Rules:
   and `kexec` in rb-tools (2.0.32).
 - [x] 2026-12-14 Boot menu screens: power-up menu (countdown, touch to wait, remember choice), starting screen,
   Boot screen (running now + where from, systems, power-up settings). Home's Boot tile shows systems + default.
+- [x] 2026-12-14 Install asks "Install to": update a system in the menu, or a new system; for a new system, where it
+  lives (new internal partition from the end of userdata — default, chosen by the user — or an SD ext4 partition),
+  with size 4–16 GiB and the real cost of each (live SD numbers, userdata before/after).
+- [ ] rbd: install with boot redirected to a file; userdata shrink + new partition (GPT end only, after a
+  snapshot); SD split with copy off/back.
 - [ ] rbd: boot entries on SD/cache (entry.prop, sha256), menu.prop, kexec start, "trying" marker for crash
   fallback, charger mode, Volume Up/Down at power-up; "Add a system" from a boot.img.
 - twrp-14.1 base (no MSM8937 tree exists yet)
