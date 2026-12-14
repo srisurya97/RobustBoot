@@ -32,7 +32,12 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "bootimg=${OS:-Android}|from the backup of $(basename "$BK" | cut -c1-10)|active"          # demo
   echo "bootimg=Sailfish test|hybris kernel, 22 MiB|stored"                                     # demo
   echo "bootimg=RobustBoot|this environment, 31 MiB|stored"                                     # demo
-  echo "fs_cache=/dev/block/mmcblk0p25|ext4|/cache"                                              # as the phone reported it
+  # the partition sheet's example (cache): device from the backup's GPT table, filesystem from its image's superblock
+  CDEV=$(awk '$2=="cache"{print $1}' "$BK/meta/gpt-table.txt")
+  CFS=$(python3 -c 'import sys
+b=open(sys.argv[1],"rb").read(2048)
+print("ext4" if b[1080:1082]==bytes([0x53,0xEF]) else "f2fs" if b[1024:1028]==bytes([0x10,0x20,0xF5,0xF2]) else "")' "$BK/cache.img" 2>/dev/null || true)
+  [ -n "$CDEV" ] && echo "fs_cache=/dev/block/$CDEV|$CFS|"
   echo "demo_klog=(on the phone: the newest kernel messages, read live)"
   # partitions in backup order: backup-first, the rest, skipped last
   awk '{split($4,a,"="); print $2, a[2]*512}' "$BK/meta/gpt-table.txt" > "$OUTDIR/.parts"
