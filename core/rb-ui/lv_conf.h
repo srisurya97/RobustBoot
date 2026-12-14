@@ -10,6 +10,7 @@
 #define LV_DPI_DEF 294                         /* a 5" 720p phone; layout sizes in rb-ui are in pixels anyway */
 #define LV_USE_LOG 0
 
+#define LV_FONT_MONTSERRAT_16 1   /* live logs */
 #define LV_FONT_MONTSERRAT_20 1
 #define LV_FONT_MONTSERRAT_24 1
 #define LV_FONT_MONTSERRAT_28 1

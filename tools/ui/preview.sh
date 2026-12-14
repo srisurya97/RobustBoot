@@ -117,6 +117,7 @@ b=open(sys.argv[1],"rb").read(2048)
 print("ext4" if b[1080:1082]==bytes([0x53,0xEF]) else "f2fs" if b[1024:1028]==bytes([0x10,0x20,0xF5,0xF2]) else "")' "$BK/cache.img" 2>/dev/null || true)
   [ -n "$CDEV" ] && echo "fs_cache=/dev/block/$CDEV|$CFS|"
   echo "demo_klog=(on the phone: the newest kernel messages, read live)"
+  echo "demo_oplog=[10:41:02] == Backup to the SD card\\n[10:41:02] -> boot\\n[10:41:02] + dd if=/dev/block/by-name/boot of=.../boot.img \\n[10:41:03]    ok boot  64.0 MiB\\n[10:41:03] -> system\\n[10:41:05]    412 of 3072 MiB  (13%)\\n[10:41:07]    798 of 3072 MiB  (25%)"
   # partitions in backup order: backup-first, the rest, skipped last
   awk '{split($4,a,"="); print $2, a[2]*512}' "$BK/meta/gpt-table.txt" > "$OUTDIR/.parts"
   for p in $(rb_parts backup-first); do awk -v n="$p" '$1==n' "$OUTDIR/.parts"; done > "$OUTDIR/.ordered"

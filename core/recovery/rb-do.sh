@@ -37,9 +37,39 @@ BYNAME=$(sed -n 's/^BYNAME=//p' /rb/device.env 2>/dev/null)
 BYNAME=${BYNAME:-/dev/block/by-name}
 export MKE2FS_CONFIG=/rb/etc/mke2fs.conf
 
-say() { echo "$*" >> $ST; }
-fail() { say "fail $*"; echo "FAIL: $*" >> $LOG; exit 1; }
-run() { echo "+ $*" >> $LOG; "$@" >> $LOG 2>&1; }
+# The log is shown live on the Operation screen: each step and result goes there too, with the time
+say() {
+    l="$*"; echo "$l" >> $ST
+    case $1 in
+    title) echo "[$(date +%T)] == ${l#* }" ;;
+    step) STEP=${l#* }; echo "[$(date +%T)] -> $STEP" ;;
+    ok) echo "[$(date +%T)]    ok ${l#* }" ;;
+    done) echo "[$(date +%T)] DONE ${l#* }" ;;
+    esac >> $LOG
+}
+fail() { echo "fail $*" >> $ST; echo "[$(date +%T)] FAIL $*" >> $LOG; exit 1; }
+run() { echo "[$(date +%T)] + $*" >> $LOG; "$@" >> $LOG 2>&1; }
+# dd that shows how far it is: the step gets "  45%" and the log a line, every 2 s. Measured by the bytes dd has
+# read (/proc/<pid>/io rchar), against the size of if=.
+copy() {
+    src=""; for a in "$@"; do case $a in if=*) src=${a#if=} ;; esac; done
+    if [ -b "$src" ]; then total=$(size_of "$src"); else total=$(stat -c %s "$src" 2>/dev/null); fi
+    echo "[$(date +%T)] + dd $*" >> $LOG
+    dd "$@" >> $LOG 2>&1 &
+    pid=$!; base=$STEP; last=-1
+    while kill -0 $pid 2>/dev/null; do
+        sleep 2
+        r=$(sed -n 's/^rchar: //p' /proc/$pid/io 2>/dev/null)
+        [ -n "$r" ] && [ "${total:-0}" -gt 0 ] || continue
+        pct=$((r * 100 / total)); [ $pct -gt 100 ] && pct=100
+        [ $pct = $last ] && continue
+        last=$pct
+        if [ $pct -ge 100 ]; then echo "step $base  (flushing to disk)" >> $ST
+        else echo "step $base  $pct%" >> $ST; fi
+        echo "[$(date +%T)]    $((r / 1048576)) of $((total / 1048576)) MiB  ($pct%)" >> $LOG
+    done
+    wait $pid
+}
 
 # ---- partitions ----
 dev_of() {   # a by-name partition or a /dev/block path -> the block device
@@ -94,7 +124,7 @@ op_flash() {
     say "ok checked sha256 ${want%${want#????????????}}"
     unmount_dev $d
     say "step Writing $((sz / 1048576)) MiB"
-    run dd if="$f" of=$d bs=1048576 conv=fsync || fail "write failed (see the log)"
+    copy if="$f" of=$d bs=1048576 conv=fsync || fail "write failed (see the log)"
     sync
     say "ok written"
     say "step Reading it back"
@@ -204,7 +234,7 @@ op_backup() {
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
         say "step $p"
-        run dd if=$d of="$dir/$p.img" bs=1048576 || fail "read of $p failed"
+        copy if=$d of="$dir/$p.img" bs=1048576 || fail "read of $p failed"
         h=$(sha256sum "$dir/$p.img" | cut -d' ' -f1)
         [ "$(sha_of_dev $d $(stat -c %s "$dir/$p.img"))" = "$h" ] || fail "$p changed while it was read"
         grep -v "  $p.img\$" "$sums" > "$sums.new" 2>/dev/null; echo "$h  $p.img" >> "$sums.new"; mv "$sums.new" "$sums"
@@ -241,7 +271,7 @@ op_restore() {
         [ "$sz" -le "$(size_of $d)" ] || fail "$p.img is bigger than the partition"
         unmount_dev $d
         say "step $p"
-        run dd if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
+        copy if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
         echo 3 > /proc/sys/vm/drop_caches
         [ "$(sha_of_dev $d $sz)" = "$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")" ] || fail "$p reads back differently"
         say "ok $p written and read back"
@@ -332,7 +362,7 @@ rb_self_image() {   # -> /tmp/rb-self.img, with rb.slot=boot added to its comman
 }
 write_verify() {   # file device
     sz=$(stat -c %s "$1"); want=$(sha256sum "$1" | cut -d' ' -f1)
-    run dd if="$1" of=$2 bs=1048576 conv=fsync || fail "write failed"
+    copy if="$1" of=$2 bs=1048576 conv=fsync || fail "write failed"
     echo 3 > /proc/sys/vm/drop_caches
     [ "$(sha_of_dev $2 $sz)" = "$want" ] || fail "read back differs"
 }

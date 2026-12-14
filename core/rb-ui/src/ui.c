@@ -882,11 +882,44 @@ static void slide_do(lv_obj_t *sl, void (*fn)(void)) {
     lv_obj_add_event_cb(sl, slide_released, LV_EVENT_RELEASED, (void *)fn);
 }
 
+/* ---- A live log: the newest lines of a log file written from byte <from> on (this operation's part) ---- */
+static long file_size(const char *path) { struct stat sb; return stat(path, &sb) ? 0 : (long)sb.st_size; }
+static void log_tail(const char *path, long from, int lines, char *buf, size_t len) {
+    buf[0] = 0;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    long size = file_size(path), at = from > size ? 0 : from;   /* a log that was emptied starts again at 0 */
+    bool cut = size - at > (long)len - 1;
+    if (cut) at = size - (long)len + 1;
+    fseek(f, at, SEEK_SET);
+    size_t n = fread(buf, 1, len - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    while (n && buf[n - 1] == '\n') buf[--n] = 0;
+    char *p = buf + n;   /* back <lines> line starts from the end */
+    for (int k = 0; p > buf; p--) if (p[-1] == '\n' && ++k == lines) break;
+    if (p == buf && cut) { char *nl = strchr(buf, '\n'); if (nl) p = nl + 1; }   /* no half first line */
+    memmove(buf, p, strlen(p) + 1);
+}
+static lv_obj_t *log_card(lv_obj_t *parent, const char *path, long from, int lines, lv_event_cb_t hide) {
+    static char buf[6000];
+    lv_obj_t *c = card(parent);
+    lv_obj_set_style_bg_color(c, lv_color_hex(0x0b0e13), 0);
+    lv_obj_t *h = row(c, 12);
+    text(h, LV_SYMBOL_LIST "  Log", &lv_font_montserrat_24, C_TEXT);
+    spacer(h);
+    if (hide) lv_obj_add_event_cb(small_button(h, "Hide", C_MUTED), hide, LV_EVENT_CLICKED, NULL);
+    log_tail(path, from, lines, buf, sizeof buf);
+    wrap_text(c, buf[0] ? buf : "(nothing yet)", &lv_font_montserrat_16, C_MUTED);
+    return c;
+}
+
 /* ---- Real actions: core/recovery/rb-do.sh runs one at a time; the Operation screen follows its progress ----
  * /tmp/rb-op.status: title / step / ok / fail / done lines; /tmp/rb-op.exit: its exit code once it has ended.
  * Afterwards the model is built again from the phone (rb-model.sh), so every screen shows what is there now. */
 static int op_back = SCR_HOME;
 static bool op_reloaded;
+static long op_log_from;   /* where this operation's part of /tmp/rb-op.log starts */
 static lv_timer_t *op_timer;
 static void load_snapshots(void);
 #define MODEL_LIVE "/tmp/rb-model.txt"
@@ -932,6 +965,7 @@ static void op_start(int back, const char *cmd) {
     if (live) {
         unlink("/tmp/rb-op.status");
         unlink("/tmp/rb-op.exit");
+        op_log_from = file_size("/tmp/rb-op.log");
         static char full[4200];
         snprintf(full, sizeof full, "(%s; echo $? > /tmp/rb-op.exit) </dev/null >/dev/null 2>&1 &", cmd);
         fprintf(stderr, "rb-ui: %s\n", cmd);
@@ -4340,8 +4374,10 @@ static int nnets, wifi_pick = -1;
 static lv_timer_t *wifi_timer;
 static char wifi_seen[400];
 
+static long wifi_log_from;   /* where the last join attempt's part of wpa_supplicant's log starts */
 static void wifi_run(const char *cmd, const char *a, const char *b) {
     if (!live) return;
+    if (!strcmp(cmd, "connect")) wifi_log_from = file_size("/tmp/rb-wpa.log");
     char c[400] = "sh /system/bin/rb-wifi.sh ";
     size_t n = strlen(c);
     snprintf(c + n, sizeof c - n, "%s", cmd);
@@ -4458,6 +4494,7 @@ static lv_obj_t *build_wifi(void) {
         lv_obj_add_event_cb(fb, wifi_forget_cb, LV_EVENT_CLICKED, forget);
     }
 
+    if (live && (ws == 2 || ws == 4)) log_card(s, "/tmp/rb-wpa.log", wifi_log_from, 8, NULL);
     if (ws > 0) {
         wifi_load();
         lv_obj_t *n = card(s);
@@ -4986,11 +5023,15 @@ static lv_obj_t *build_reboot(void) {
 /* ---------- registry ---------- */
 
 typedef struct { const char *name; lv_obj_t *(*build)(void); } screen_def;
+static char op_seen[64];
 static void op_poll_cb(lv_timer_t *t) {
     if (current != SCR_OP) { lv_timer_delete(t); op_timer = NULL; return; }
-    lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+    char now[64];   /* redrawn only when the status or the log grew, or it ended */
+    snprintf(now, sizeof now, "%ld|%ld|%d", file_size("/tmp/rb-op.status"), file_size("/tmp/rb-op.log"),
+             access("/tmp/rb-op.exit", F_OK) == 0);
+    if (strcmp(now, op_seen)) { snprintf(op_seen, sizeof op_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_OP); }
 }
-static bool op_show_log;
+static bool op_show_log = true;
 static void op_log_cb(lv_event_t *e) {
     (void)e;
     op_show_log = !op_show_log;
@@ -5049,21 +5090,29 @@ static lv_obj_t *build_op(void) {
         lv_obj_t *t = wrap_text(c, done[0] ? done : "Finished", &lv_font_montserrat_24, C_GREEN);
         lv_obj_set_width(t, LV_PCT(100));
     }
-    if (op_show_log && live) {
-        lv_obj_t *lg = card(s);
-        static char buf[3000];
-        buf[0] = 0;
-        FILE *l = popen("tail -n 30 /tmp/rb-op.log", "r");
-        size_t n = l ? fread(buf, 1, sizeof buf - 1, l) : 0;
-        buf[n] = 0;
-        if (l) pclose(l);
-        wrap_text(lg, buf, &lv_font_montserrat_20, C_MUTED);
+    if (op_show_log) {
+        if (live) log_card(s, "/tmp/rb-op.log", op_log_from, ended ? 40 : 14, op_log_cb);
+        else {
+            lv_obj_t *lg = card(s);
+            text(lg, LV_SYMBOL_LIST "  Log", &lv_font_montserrat_24, C_TEXT);
+            static char demo[1200];
+            size_t k = 0;   /* the model keeps one line per key: \n stands for a line break */
+            for (const char *q = rb_get("demo_oplog", "(the live log of the operation)"); *q && k < sizeof demo - 1; q++)
+                demo[k++] = q[0] == '\\' && q[1] == 'n' ? (q++, '\n') : *q;
+            demo[k] = 0;
+            wrap_text(lg, demo, &lv_font_montserrat_16, C_MUTED);
+        }
+    }
+    if (!op_show_log || ended) {
+        lv_obj_t *r = row(s, 12);
+        if (!op_show_log) {
+            lv_obj_t *lb = button(r, LV_SYMBOL_LIST "  Show the log", C_CARD, C_TEXT, 76);
+            lv_obj_set_flex_grow(lb, 1);
+            lv_obj_add_event_cb(lb, op_log_cb, LV_EVENT_CLICKED, NULL);
+        }
     }
     if (ended) {
         lv_obj_t *r = row(s, 12);
-        lv_obj_t *lb = button(r, op_show_log ? "Hide the log" : LV_SYMBOL_LIST "  Log", C_CARD, C_TEXT, 76);
-        lv_obj_set_flex_grow(lb, 1);
-        lv_obj_add_event_cb(lb, op_log_cb, LV_EVENT_CLICKED, NULL);
         lv_obj_t *d = button(r, "Done", why[0] ? C_CARD : C_ACCENT, why[0] ? C_TEXT : 0xffffff, 76);
         lv_obj_set_flex_grow(d, 1);
         on_tap(d, op_back);
