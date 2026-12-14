@@ -244,3 +244,25 @@ Limits:
 
 An existing partition given a role keeps its name (systems find partitions by name). A partition that holds part of
 another system (on santoni, cust is half of LineageOS's super) is flagged in red when it would be formatted.
+
+## Install: what the zip writes
+
+After a zip is chosen, Install lists every partition its install script (`updater-script`) writes, read on the phone
+without unpacking anything: `block_image_update(map_partition("X"))` lines are partitions inside super (size from the
+zip's `dynamic_partitions_op_list`), `package_extract_file("F.img", "/dev/block/.../P")` lines are raw images. Each
+has a checkbox, ticked by default; unticking one says what that costs (an old vendor with a new system may not start).
+
+"Install to" picks what they are written to:
+
+- **Update <system>**: its own partitions (inside super; boot goes into the boot menu when RobustBoot is in boot).
+- **New boot item (multi-boot)**: choose eMMC, SD card or USB; the partitions are planned there from the zip (shrinking
+  a partition if needed, with whether its files are kept), and every listed write goes into them. Boot is kept for the
+  menu; the boot partition is not touched.
+
+## Auto-rotate
+
+Settings > Display: **Auto-rotate** (on by default) and **Orientation** (Portrait, Landscape, Reversed). Saved in
+`/cache/robustboot/settings.conf`, so they survive a reboot. rb-ui reads gravity from `--accel`, else the first IIO
+accelerometer, else an input device marked as an accelerometer; with none (santoni: see its NOTES.md), the chosen
+orientation is used. The display is turned in software by LVGL, touches are turned to match, and the screen is laid out
+again for 1280 x 720.

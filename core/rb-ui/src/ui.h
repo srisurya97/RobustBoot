@@ -6,4 +6,6 @@ void rb_ui_init(rb_model *m, bool on_phone);   /* on_phone: live adb state and r
 int rb_ui_count(void);
 const char *rb_ui_name(int i);
 lv_obj_t *rb_ui_build(int i);
+void rb_ui_set_size(int w, int h);   /* before building (the PC preview) */
+void rb_ui_resize(int w, int h);     /* the display turned: rebuild the current screen */
 #endif

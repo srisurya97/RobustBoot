@@ -51,3 +51,14 @@ Bugs found and fixed while testing:
   only at power-up.
 - tools/host/tap.sh: a repeated tap at the same point reached a freshly started rb-ui at 0,0 (the kernel drops
   repeated positions); fixed.
+
+## 2026-12-14: install list and rotation (`robustboot-recovery-2026-12-14d.img`, sha256 `28f38e8c...`)
+
+| Test | Result |
+|---|---|
+| Install with the LineageOS zip, Update LineageOS 22.2 | lists system 1.0 GiB, vendor 275 MiB, product 1.7 GiB, odm 4.1 MiB, system_ext 466 MiB (inside super), boot 21.8 MiB, all ticked; unticking vendor shows the mixed-versions warning |
+| New boot item, eMMC | system 4.0 GiB + userdata 4.0 GiB; room from shrinking userdata by 8 GiB, files kept (green) |
+| New boot item, SD card | system 4.0 GiB + userdata 2.0 GiB (4 does not fit); shrinking mmcblk1p1 erases its files (red) |
+| Settings > Orientation > Landscape | the screen turns, every screen is laid out for 1280 x 720, taps and scrolling land where shown |
+| Landscape, then reboot into recovery | comes back in landscape (`/cache/robustboot/settings.conf`) |
+| Auto-rotate | santoni: no readable accelerometer in recovery (behind the ADSP); the switch says so and the chosen orientation is used. The sensor path is untested on a phone that has one |

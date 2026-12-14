@@ -17,3 +17,11 @@ Measured on 2026-12-13 (LineageOS 22.2, kernel 4.19.325; TWRP 3.7.1 in recovery)
   bytes (736 px: 16 px padding per line). MDSS needs a display update (FBIOPUT_VSCREENINFO) to show new pixels.
 - Touch: `fts_ts-mi8937` (event4), multitouch protocol B only (no ABS_X/ABS_Y), range 0..720 x 0..1280 = pixels.
   Keys: `qpnp_pon` (power, event0), `soc:gpio_keys` (volume, event5).
+
+## Accelerometer (auto-rotate)
+
+The ICM20607 accelerometer is wired to the ADSP (Qualcomm sensor hub, `CONFIG_SENSORS_SSC`), not to the kernel: no IIO
+accelerometer, no input device, and nothing answers on the application processor's I2C buses (checked 2026-12-14).
+The ADSP is only started by Android (in recovery `/sys/bus/msm_subsys` shows it OFFLINING), and the readings come
+through Qualcomm's sensor daemon over QMI. So in RobustBoot, auto-rotate finds no sensor here and the orientation
+chosen in Settings is used.
