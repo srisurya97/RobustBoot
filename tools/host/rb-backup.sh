@@ -47,6 +47,7 @@ log "collecting metadata"
 "${A[@]}" shell 'zcat /proc/config.gz'        > meta/kernel.config 2>/dev/null || true
 [ -n "${SUPER_METADATA_PART:-}" ] && { "${A[@]}" shell "lpdump --slot=0 $BYNAME/$SUPER_METADATA_PART" > meta/lpdump.txt 2>&1 || true; }
 "${A[@]}" shell mount                         > meta/mounts.txt
+"${A[@]}" shell df -k /data                    > meta/df.txt  # how full userdata is (for resizing with files kept)
 "${A[@]}" shell 'cat /proc/partitions'        > meta/proc_partitions.txt 2>&1 || true
 "${A[@]}" shell "for p in /sys/block/$SYSDISK/${SYSDISK}p*; do n=\${p##*/}; echo \"\$n \$(grep PARTNAME \$p/uevent | cut -d= -f2) start=\$(cat \$p/start) sectors=\$(cat \$p/size)\"; done" \
   | sort -V > meta/gpt-table.txt

@@ -205,3 +205,42 @@ When a zip is queued in Install, Plan partitions shows a card "Suggested by the 
 
 "Use this suggestion" replaces the plan; every partition can still be changed or removed afterwards, and leftover
 space stays free. The install check also offers "Plan partitions (the zip suggests them)" when nothing is planned.
+
+## Shrinking a partition and keeping its files
+
+Making room usually means shrinking a partition that is in use, most often the current Android's userdata. The
+shrink offers **Keep its files** whenever that can be done safely, and **Erase it** (quicker) always.
+
+What decides it is the filesystem and how it is encrypted. Facts come from the model line
+`fsinfo=<partition>|<fs>|<encryption>|<used bytes>`, which preview.sh builds from the backup's mounts, getprop and
+`meta/df.txt` (rb-backup.sh now records `df -k /data`); on santoni: `fsinfo=userdata|f2fs|metadata|7899062272`.
+
+| Filesystem | Files kept? | How |
+|---|---|---|
+| f2fs (encrypted or not) | yes | unlock metadata encryption first (keymaster; **no PIN needed**), mount, then the kernel's own f2fs shrink (`F2FS_IOC_RESIZE_FS`) moves the files that sit past the new end; unmount, check, then shrink the partition entry |
+| ext4, unencrypted | yes | `e2fsck`, then `resize2fs` (unmounted), then the partition entry |
+| ext4 under metadata encryption | no | only erasing |
+| anything else | no | only erasing |
+
+Why only the kernel can do it on an encrypted phone: Android here has two layers. **Metadata encryption**
+(`dm-default-key`) covers the whole partition, keyed by sector; **file-based encryption** (FBE v2,
+`inlinecrypt_optimized`) encrypts each file's contents, keyed by inode and logical block, so its blocks can be moved.
+But a file's blocks skip the dm-default-key layer. A tool outside the kernel that read them through dm-default-key
+would "decrypt" what was never encrypted by it and write it back changed. The f2fs kernel code moves them raw (it
+must do this anyway for its own garbage collection, before you unlock the phone), so the kernel's shrink is safe.
+
+Checked on santoni's LineageOS 22.2 kernel (4.19.325): it contains the f2fs resize code (its messages
+"Should run fsck to repair first" and "resize_fs failed, should run fsck to repair!", and the CP_RESIZE checkpoint)
+and dm-default-key. The /data mount has `inlinecrypt`; getprop has `ro.crypto.metadata.enabled=true`.
+
+Limits:
+
+- The partition keeps what it holds + 10% + 1 GiB (userdata on santoni: 7.4 GiB used, so at least 9.1 GiB).
+  The used size is measured again after unlocking; if the chosen size no longer fits, nothing is changed.
+- Only the end moves; the partition start stays, so nothing else on the disk shifts.
+- Files are moved: a power cut in the middle can damage them. The install check asks for the charger and a copy of
+  what cannot be lost ("Charger in, copy made").
+- Not done yet: rb-decrypt (unlocking metadata encryption) and the resize in rbd. Nothing is shrunk today.
+
+An existing partition given a role keeps its name (systems find partitions by name). A partition that holds part of
+another system (on santoni, cust is half of LineageOS's super) is flagged in red when it would be formatted.

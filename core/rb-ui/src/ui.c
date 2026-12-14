@@ -1939,6 +1939,66 @@ typedef struct { int role, disk, src, act, fs, gib; } bi_slot;   /* src: DK inde
 static bi_slot SL[8];
 static int nsl;
 static int shrink_part = -1, shrink_gib = 4;   /* one partition shrunk to make room: frees shrink_gib */
+static int shrink_keep = 1;                    /* 1: shrink its filesystem and keep the files; 0: erase it */
+
+/* What is known about a partition's filesystem. Model: fsinfo=<partition>|<fs>|<encryption>|<used bytes, 0 unknown>
+ * (encryption: none, or metadata = Android metadata encryption, dm-default-key over the whole partition). Without a
+ * line: the superblock read from the disk, unencrypted, used unknown. */
+static void fsinfo(const rb_dpart *p, char *fs, int fl, bool *meta, uint64_t *used) {
+    const char *v;
+    snprintf(fs, fl, "%s", p->fs);
+    *meta = false;
+    *used = 0;
+    for (int k = 0; (v = rb_get_n("fsinfo", k)); k++) {
+        char n[40], f[16], c[16];
+        unsigned long long u = 0;
+        if (sscanf(v, "%39[^|]|%15[^|]|%15[^|]|%llu", n, f, c, &u) >= 3 && !strcmp(n, p->name)) {
+            snprintf(fs, fl, "%s", f);
+            *meta = !strcmp(c, "metadata");
+            *used = u;
+        }
+    }
+}
+
+/* Can the partition be shrunk with its files kept? why: how, or why not.
+ * f2fs: the kernel's own shrink (F2FS_IOC_RESIZE_FS, mounted): it moves blocks itself, encrypted files included,
+ *   without their keys. Under metadata encryption the partition is unlocked first (keymaster; no PIN needed).
+ * ext4, unencrypted: resize2fs, unmounted. ext4 under metadata encryption: no; a tool outside the kernel would read
+ *   per-file-encrypted blocks through dm-default-key and write them back changed. */
+static bool keep_ok(const rb_dpart *p, char *why, int wl) {
+    char fs[16];
+    bool meta;
+    uint64_t used;
+    fsinfo(p, fs, sizeof fs, &meta, &used);
+    if (!strcmp(fs, "f2fs")) {
+        snprintf(why, wl, meta ? "f2fs, encrypted: unlocked first (no PIN needed), then the kernel's f2fs shrink moves "
+                                 "the files that sit past the new end."
+                               : "f2fs: the kernel's f2fs shrink moves the files that sit past the new end.");
+        return true;
+    }
+    if (!strcmp(fs, "ext4") && !meta) {
+        snprintf(why, wl, "ext4: checked, then shrunk with resize2fs, which moves the files past the new end.");
+        return true;
+    }
+    if (!strcmp(fs, "ext4"))
+        snprintf(why, wl, "ext4 under metadata encryption cannot be shrunk safely with its files: only erasing works.");
+    else snprintf(why, wl, "RobustBoot cannot shrink a %s filesystem with its files: only erasing works.", fs);
+    return false;
+}
+
+/* The size a kept partition cannot go below: what is used, +10% to grow, +1 GiB; 1 GiB when erased */
+static uint64_t keep_min(const rb_dpart *p, bool keep) {
+    char fs[16];
+    bool meta;
+    uint64_t used;
+    fsinfo(p, fs, sizeof fs, &meta, &used);
+    if (!keep) return 1ull << 30;
+    return used + used / 10 + (1ull << 30);
+}
+static bool shrink_keeps(void) {
+    char w[160];
+    return shrink_part >= 0 && shrink_part < DK.nparts && shrink_keep && keep_ok(&DK.part[shrink_part], w, sizeof w);
+}
 static int sl_edit = -1;                       /* slot being edited (nsl: a new one) */
 static bi_slot ST;                             /* the slot editor's copy */
 
@@ -2020,11 +2080,16 @@ static const char *main_role_missing(void) {
     return !has_role(R_ROOT) ? "root" : NULL;
 }
 
+/* An Android boot item's system partition holds the zip's system partitions (like super): no filesystem of its own */
+static bool slot_super(const bi_slot *s) { return bi_kind == 0 && s->role == R_SYSTEM; }
+
 static void slot_text(const bi_slot *s, char *out, int len) {
     char a[32];
     rb_human_size(slot_bytes(s), a, sizeof a);
-    if (s->src < 0) snprintf(out, len, "new %s %s on the %s", a, FSN[s->fs], DK.disk[s->disk].label);
+    if (s->src < 0) snprintf(out, len, "new %s %s on the %s", a, slot_super(s) ? "(super)" : FSN[s->fs],
+                             DK.disk[s->disk].label);
     else if (s->act == 1) snprintf(out, len, "%s (%s) as it is", pname(&DK.part[s->src]), a);
+    else if (slot_super(s)) snprintf(out, len, "%s (%s), erased for super", pname(&DK.part[s->src]), a);
     else snprintf(out, len, "%s (%s), formatted %s", pname(&DK.part[s->src]), a, FSN[s->fs]);
 }
 
@@ -2122,7 +2187,8 @@ static lv_obj_t *build_bi_edit(void) {
         char a[32], b[32];
         rb_human_size(p->bytes, a, sizeof a);
         rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
-        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s shrinks %s " LV_SYMBOL_RIGHT " %s to make room (erased)", pname(p), a, b);
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s shrinks %s " LV_SYMBOL_RIGHT " %s to make room (%s)", pname(p), a, b,
+                 shrink_keeps() ? "its files are kept" : "erased");
         wrap_text(pc, t, &lv_font_montserrat_20, C_AMBER);
     }
     for (int i = 0; i < nsl; i++) {
@@ -2296,7 +2362,9 @@ static bool suggest(suggestion *g) {
                 const char *r = uses_role(BOOTS[k].id, p->name);
                 sys_of_other |= r && !strcmp(r, "sys");
             }
-            if (sys_of_other || (int)(p->bytes >> 30) - 1 < deficit) continue;
+            char w[200];
+            uint64_t mn = keep_min(p, keep_ok(p, w, sizeof w));
+            if (sys_of_other || p->bytes < mn || (int)((p->bytes - mn) >> 30) < deficit) continue;
             if (best < 0 || p->bytes > DK.part[best].bytes) best = i;
         }
         if (best < 0) return false;
@@ -2314,7 +2382,11 @@ static void suggest_apply(lv_event_t *e) {
     nsl = 0;
     for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i]};
     shrink_part = g.shrink;
-    if (g.shrink >= 0) shrink_gib = g.shrink_gib;
+    if (g.shrink >= 0) {
+        char w[200];
+        shrink_gib = g.shrink_gib;
+        shrink_keep = keep_ok(&DK.part[g.shrink], w, sizeof w);
+    }
     bi_part = -1;
     lv_async_call(go_now, (void *)(intptr_t)SCR_BI_DISK);
 }
@@ -2339,7 +2411,9 @@ static void suggest_card(lv_obj_t *s) {
     }
     if (g.shrink >= 0) {
         size_t l = strlen(t);
-        snprintf(t + l, sizeof t - l, ". Room: %s shrinks by %d GiB (erased).", pname(&DK.part[g.shrink]), g.shrink_gib);
+        char w[200];
+        snprintf(t + l, sizeof t - l, ". Room: %s shrinks by %d GiB (%s).", pname(&DK.part[g.shrink]), g.shrink_gib,
+                 keep_ok(&DK.part[g.shrink], w, sizeof w) ? "its files are kept" : "erased");
     } else {
         size_t l = strlen(t);
         snprintf(t + l, sizeof t - l, ", in free space.");
@@ -2388,8 +2462,8 @@ static lv_obj_t *build_bi_disk(void) {
         const rb_dpart *p = &DK.part[shrink_part];
         rb_human_size(p->bytes, a, sizeof a);
         rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
-        snprintf(t, sizeof t, "Shrink %s %s " LV_SYMBOL_RIGHT " %s: %d GiB of room (it is erased)", pname(p), a, b,
-                 shrink_gib);
+        snprintf(t, sizeof t, "Shrink %s %s " LV_SYMBOL_RIGHT " %s: %d GiB of room (%s)", pname(p), a, b,
+                 shrink_gib, shrink_keeps() ? "its files are kept" : "it is erased");
         lv_obj_t *r = row_box(pc, C_CARD2, 12, 12);
         lv_obj_set_style_pad_all(r, 12, 0);
         lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_AMBER);
@@ -2455,11 +2529,16 @@ static lv_obj_t *build_bi_disk(void) {
         text(nr, a, &lv_font_montserrat_20, C_MUTED);
         const char *user = NULL;
         for (int k = 0; k < nboots && !user; k++) if (uses_role(BOOTS[k].id, p->name)) user = BOOTS[k].name;
+        char fsd[32], fs[16];
+        bool meta;
+        uint64_t used;
+        fsinfo(p, fs, sizeof fs, &meta, &used);
+        snprintf(fsd, sizeof fsd, "%s%s", fs, meta ? ", encrypted" : "");
         int sl = slot_of_part(i);
         if (lk) snprintf(t, sizeof t, LV_SYMBOL_CLOSE " %s", lk);
         else if (sl >= 0) snprintf(t, sizeof t, "Planned: %s", ROLE[SL[sl].role]);
-        else if (user) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  used by %s", p->fs, user);
-        else snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", p->fs, p->dev);
+        else if (user) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  used by %s", fsd, user);
+        else snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", fsd, p->dev);
         wrap_text(col, t, &lv_font_montserrat_20, lk ? C_MUTED : sl >= 0 ? C_AMBER : user ? C_ACCENT : C_MUTED);
         if (!lk) on_pick(r, SCR_BI_DISK, &bi_part, i);
     }
@@ -2486,9 +2565,22 @@ static lv_obj_t *build_bi_disk(void) {
             lv_obj_t *ub = button(ac, LV_SYMBOL_OK "  Use it for a role", C_CARD2, C_TEXT, 64);
             lv_obj_add_event_cb(ub, slot_new, LV_EVENT_CLICKED, (void *)(intptr_t)bi_part);
         }
-        int maxg = (int)(p->bytes >> 30) - 1;   /* it keeps at least 1 GiB */
-        if (sl < 0 && maxg >= 1 && (shrink_part < 0 || shrink_part == bi_part)) {
+        char kwhy[200];
+        bool kok = keep_ok(p, kwhy, sizeof kwhy);
+        bool keep = kok && shrink_keep;
+        uint64_t kmin = keep_min(p, keep);
+        int maxg = p->bytes > kmin ? (int)((p->bytes - kmin) >> 30) : 0;
+        if (sl < 0 && (maxg >= 1 || shrink_part == bi_part) && (shrink_part < 0 || shrink_part == bi_part)) {
             bool on = shrink_part == bi_part;
+            if (on) {
+                char hd[160];
+                snprintf(hd, sizeof hd, "Shrinking keeps %s's files", pname(p));
+                if (kok) choice_row(ac, keep, "Keep its files", kwhy, &shrink_keep, 1, SCR_BI_DISK);
+                else wrap_text(ac, kwhy, &lv_font_montserrat_20, C_MUTED);
+                snprintf(hd, sizeof hd, "Everything in %s is erased; quicker", pname(p));
+                choice_row(ac, !keep, "Erase it", hd, &shrink_keep, 0, SCR_BI_DISK);
+                if (maxg < 1) maxg = 1;
+            }
             if (shrink_gib > maxg) shrink_gib = maxg;
             lv_obj_t *zr = row(ac, 12);
             text(zr, on ? "Shrink by" : "Or shrink it to make room", &lv_font_montserrat_24, C_TEXT);
@@ -2505,12 +2597,47 @@ static lv_obj_t *build_bi_disk(void) {
                 snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s. The room goes to the plan; what you do not use "
                          "stays free.", pname(p), a, b);
                 wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
+                if (keep) {
+                    char fs[16], u[32], m[32];
+                    bool meta;
+                    uint64_t used;
+                    fsinfo(p, fs, sizeof fs, &meta, &used);
+                    rb_human_size(kmin, m, sizeof m);
+                    if (used) {
+                        rb_human_size(used, u, sizeof u);
+                        snprintf(t, sizeof t, "%s holds %s, so it keeps at least %s (room to grow included).",
+                                 pname(p), u, m);
+                    } else {
+                        snprintf(t, sizeof t, "How full %s is is read after unlocking it. It keeps what it holds + 10%% "
+                                 "+ 1 GiB; if the size chosen is below that, nothing is changed.", pname(p));
+                    }
+                    wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
+                }
                 on_pick(button(ac, "Do not shrink it", C_CARD2, C_MUTED, 60), SCR_BI_DISK, &shrink_part, -1);
             } else {
                 on_pick(small_button(zr, "Shrink", C_ACCENT), SCR_BI_DISK, &shrink_part, bi_part);
             }
         }
-        if (shrink_part == bi_part || sl >= 0) {
+        if (shrink_part == bi_part && keep) {
+            /* kept: how it is done, and what still matters */
+            lv_obj_t *wc = box(ac, C_CARD, 0);
+            lv_obj_set_size(wc, LV_PCT(100), LV_SIZE_CONTENT);
+            lv_obj_set_flex_flow(wc, LV_FLEX_FLOW_COLUMN);
+            snprintf(t, sizeof t, LV_SYMBOL_OK "  %s's files are kept", pname(p));
+            text(wc, t, &lv_font_montserrat_24, C_GREEN);
+            for (int k = 0; k < nboots; k++) {
+                const char *r = uses_role(BOOTS[k].id, p->name);
+                if (r && !strcmp(r, "data")) {
+                    snprintf(t, sizeof t, "%s starts as before, with its apps, settings and files, just less free "
+                             "space.", BOOTS[k].name);
+                    wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
+                }
+            }
+            wrap_text(wc, LV_SYMBOL_WARNING "  Files are moved, so a power cut in the middle can damage them. Keep the "
+                          "charger in, and back the files up first if you cannot lose them.",
+                      &lv_font_montserrat_20, C_AMBER);
+        }
+        if ((shrink_part == bi_part && !keep) || sl >= 0) {
             /* what is lost */
             lv_obj_t *wc = box(ac, C_CARD, 0);
             lv_obj_set_size(wc, LV_PCT(100), LV_SIZE_CONTENT);
@@ -2609,8 +2736,25 @@ static lv_obj_t *build_bi_slot(void) {
         snprintf(t, sizeof t, "Everything in %s is erased", pname(p));
         choice_row(wc, ST.act == 0, "Format it", t, &ST.act, 0, SCR_BI_SLOT);
         if (usable && !used) choice_row(wc, ST.act == 1, "Use it as it is", "Nothing is erased", &ST.act, 1, SCR_BI_SLOT);
+        /* what formatting it costs the systems that use it */
+        for (int k = 0; k < nboots && ST.act == 0; k++) {
+            const char *r = uses_role(BOOTS[k].id, p->name);
+            if (!r || !strcmp(BOOTS[k].id, "new")) continue;
+            if (!strcmp(r, "sys"))
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s holds part of %s's system: formatting it means %s no "
+                         "longer starts.", pname(p), BOOTS[k].name, BOOTS[k].name);
+            else if (!strcmp(r, "data"))
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s keeps %s's apps and files: they are erased, and both "
+                         "systems would then write to it. Shrink it instead.", pname(p), BOOTS[k].name);
+            else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s uses %s too: both systems would write to it.",
+                          BOOTS[k].name, pname(p));
+            wrap_text(wc, t, &lv_font_montserrat_20, C_RED);
+        }
     }
-    if (ST.role != R_SWAP && !(ST.src >= 0 && ST.act == 1)) {
+    if (slot_super(&ST))
+        wrap_text(wc, "It holds the zip's system partitions (system, vendor, product...), like super: no filesystem "
+                      "of its own.", &lv_font_montserrat_20, C_MUTED);
+    else if (ST.role != R_SWAP && !(ST.src >= 0 && ST.act == 1)) {
         lv_obj_t *fr = row(wc, 10);
         text(fr, "Filesystem", &lv_font_montserrat_24, C_TEXT);
         spacer(fr);
@@ -2625,7 +2769,10 @@ static lv_obj_t *build_bi_slot(void) {
     for (const char *c = bi_name; *c && q < lab + 20; c++) *q++ = (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') ? *c :
                                                                     (*c >= 'A' && *c <= 'Z') ? (char)(*c + 32) : '-';
     *q = 0;
-    snprintf(t, sizeof t, "Partition name on the disk: rb-%s-%s. The system finds it by this name.", lab, ROLE[ST.role]);
+    if (ST.src >= 0)   /* renaming would break any system that finds it by name */
+        snprintf(t, sizeof t, "It keeps its name, %s: systems find partitions by name.", pname(&DK.part[ST.src]));
+    else snprintf(t, sizeof t, "Partition name on the disk: rb-%s-%s. The system finds it by this name.", lab,
+                  ROLE[ST.role]);
     wrap_text(wc, t, &lv_font_montserrat_20, C_MUTED);
 
     lv_obj_t *br = row(s, 12);
@@ -2894,15 +3041,24 @@ static lv_obj_t *build_inst_review(void) {
         const rb_dpart *p = &DK.part[shrink_part];
         rb_human_size(p->bytes, a, sizeof a);
         rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
-        snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s, then formatted: everything in it is erased.", pname(p), a, b);
+        bool kp = shrink_keeps();
+        if (kp) {
+            char w[200];
+            keep_ok(p, w, sizeof w);
+            snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s, files kept. %s Checked before and after; charger in.",
+                     pname(p), a, b, w);
+        } else {
+            snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s, then formatted: everything in it is erased.", pname(p),
+                     a, b);
+        }
         for (int k = 0; k < nboots; k++) {
             const char *r = uses_role(BOOTS[k].id, p->name);
             if (r && !strcmp(r, "data")) {
                 size_t l = strlen(t);
-                snprintf(t + l, sizeof t - l, " %s starts like new.", BOOTS[k].name);
+                snprintf(t + l, sizeof t - l, kp ? " %s keeps its files." : " %s starts like new.", BOOTS[k].name);
             }
         }
-        checkpoint(c, 0, "Shrink", t);
+        checkpoint(c, 0, kp ? "Shrink, files kept" : "Shrink", t);
     }
     uint64_t left = 0;
     for (int k = 0; k < DK.ndisks; k++) left += disk_left(k, -1);
@@ -2922,14 +3078,25 @@ static lv_obj_t *build_inst_review(void) {
             size_t l = strlen(lose);
             snprintf(lose + l, sizeof lose - l, "%s%s", l ? ", " : "", pname(&DK.part[SL[i].src]));
         }
-    if (shrink_part >= 0 && shrink_part < DK.nparts) {
+    if (shrink_part >= 0 && shrink_part < DK.nparts && !shrink_keeps()) {
         size_t l = strlen(lose);
         snprintf(lose + l, sizeof lose - l, "%s%s", l ? ", " : "", pname(&DK.part[shrink_part]));
     }
+    /* a checkbox label does not wrap: the details go in a line above it, the box gets a short label */
     lv_obj_t *ack = card(s);
+    const char *label = "I checked the plan";
+    if (lose[0]) {
+        snprintf(t, sizeof t, "Everything in %s is erased.", lose);
+        wrap_text(ack, t, &lv_font_montserrat_20, C_TEXT);
+        label = "I copied off what I need";
+    } else if (shrink_keeps()) {
+        snprintf(t, sizeof t, "Files in %s are moved: keep the charger in, and have a copy of what you cannot lose.",
+                 pname(&DK.part[shrink_part]));
+        wrap_text(ack, t, &lv_font_montserrat_20, C_TEXT);
+        label = "Charger in, copy made";
+    }
     lv_obj_t *cb = lv_checkbox_create(ack);
-    if (lose[0]) snprintf(t, sizeof t, "I copied off what I need from %s", lose);
-    else snprintf(t, sizeof t, "I checked the plan");
+    snprintf(t, sizeof t, "%s", label);
     lv_checkbox_set_text(cb, t);
     lv_obj_set_style_text_font(cb, &lv_font_montserrat_24, 0);
     lv_obj_set_style_text_color(cb, lv_color_hex(C_TEXT), 0);

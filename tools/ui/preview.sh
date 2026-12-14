@@ -57,6 +57,17 @@ for l in open(m+'/mounts.txt'):
         if r: roles.append((gpt[dev],r))
 seen=[]; [seen.append(x) for x in roles if x not in seen]
 print('bootuses=lineage|'+','.join(f'{n}:{r}' for n,r in seen))
+# The /data filesystem: type from the mounts, metadata encryption from getprop, used space from df.txt if recorded
+meta='metadata' if '[ro.crypto.metadata.enabled]: [true]' in open(m+'/getprop.txt').read() else 'none'
+used=0
+if os.path.exists(m+'/df.txt'):
+    for l in open(m+'/df.txt'):
+        f=l.split()
+        if len(f)>=6 and f[5].startswith('/data') or (len(f)>=6 and f[0].startswith('/dev/block/dm')):
+            used=int(f[2])*1024; break
+for l in open(m+'/mounts.txt'):
+    f=l.split()
+    if len(f)>=5 and f[2]=='/data': print(f'fsinfo=userdata|{f[4]}|{meta}|{used}')
 PY
   # Disks and partitions for the boot item editor (on the phone rb-ui reads them live): the eMMC from the backup's
   # GPT table, each filesystem from the backed-up image's superblock; the SD card as a demo (one vfat partition)
