@@ -27,7 +27,8 @@ static rb_adb_state ADB;
 
 /* ---------- navigation (touch) ---------- */
 /* The order here is the order of SCREENS[] at the bottom */
-enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_BACKUP_RUNNING, SCR_RESTORE_CONFIRM, SCR_ADB, SCR_REBOOT };
+enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
+       SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_ADB, SCR_REBOOT };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -48,6 +49,37 @@ static void on_tap(lv_obj_t *o, int target) {
     if (target < 0) return;
     lv_obj_set_clickable(o, true);
     lv_obj_add_event_cb(o, go_cb, LV_EVENT_CLICKED, (void *)(intptr_t)target);
+}
+
+/* Snapshots: one complete backup each, found on the SD card, internal storage or a computer */
+typedef struct { char id[32], where[32], state[16]; uint64_t bytes; int nparts, nadv; } snapshot;
+static snapshot SNAPS[16];
+static int nsnaps, sel_snap;
+
+static void load_snapshots(void) {
+    const char *v;
+    nsnaps = 0;
+    for (int k = 0; (v = rb_get_n("snapshot", k)) && nsnaps < 16; k++) {
+        snapshot *p = &SNAPS[nsnaps];
+        unsigned long long b = 0;
+        memset(p, 0, sizeof *p);
+        if (sscanf(v, "%31[^|]|%31[^|]|%llu|%d|%15[^|]|%d", p->id, p->where, &b, &p->nparts, p->state, &p->nadv) >= 5) {
+            p->bytes = b;
+            nsnaps++;
+        }
+    }
+}
+
+/* A tap that also chooses a snapshot: user data packs (snapshot << 8) | screen */
+static void go_sel_cb(lv_event_t *e) {
+    intptr_t v = (intptr_t)lv_event_get_user_data(e);
+    sel_snap = (int)(v >> 8);
+    lv_async_call(go_now, (void *)(v & 0xff));
+}
+
+static void on_tap_sel(lv_obj_t *o, int target, int snap) {
+    lv_obj_set_clickable(o, true);
+    lv_obj_add_event_cb(o, go_sel_cb, LV_EVENT_CLICKED, (void *)(intptr_t)((snap << 8) | target));
 }
 
 /* Run fn(arg) after the current event, on the phone only: previews never act */
@@ -157,13 +189,13 @@ static lv_obj_t *screen_base(void) {
 }
 
 /* Status bar: title on the left; adb, battery, clock on the right */
-static void status_bar(lv_obj_t *s, const char *title, bool back) {
+static void status_bar(lv_obj_t *s, const char *title, int back) {
     lv_obj_t *r = row(s, 14);
     lv_obj_set_height(r, 64);
-    if (back) {
+    if (back >= 0) {
         lv_obj_t *b = text(r, LV_SYMBOL_LEFT, &lv_font_montserrat_28, C_TEXT);
         lv_obj_set_ext_click_area(b, 30);
-        on_tap(b, SCR_HOME);
+        on_tap(b, back);
     }
     text(r, title, &lv_font_montserrat_36, C_TEXT);
     spacer(r);
@@ -175,15 +207,6 @@ static void status_bar(lv_obj_t *s, const char *title, bool back) {
                           : bat > 25 ? LV_SYMBOL_BATTERY_2 : LV_SYMBOL_BATTERY_1, bat);
     text(r, b, &lv_font_montserrat_24, C_TEXT);
     text(r, rb_get("time", ""), &lv_font_montserrat_24, C_TEXT);
-}
-
-static const char *cls_badge(rb_part_class c, uint32_t *color) {
-    switch (c) {
-    case RB_PART_PROTECTED: *color = C_RED;   return "PROTECTED";
-    case RB_PART_IDENTITY:  *color = C_AMBER; return "IDENTITY";
-    case RB_PART_SKIP:      *color = C_MUTED; return "SKIPPED";
-    default:                *color = C_MUTED; return NULL;
-    }
 }
 
 /* ---------- Home ---------- */
@@ -233,7 +256,7 @@ static void adb_summary(char *out, int len) {
 
 static lv_obj_t *build_home(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "RobustBoot", false);
+    status_bar(s, "RobustBoot", -1);
 
     lv_obj_t *c = card(s);
     text(c, rb_get("device_name", "Unknown device"), &lv_font_montserrat_36, C_TEXT);
@@ -256,13 +279,15 @@ static lv_obj_t *build_home(void) {
     int protected_n = 0;
     for (int i = 0; i < M->nparts; i++) protected_n += M->parts[i].cls == RB_PART_PROTECTED;
     char br[128], adb[96], parts[96];
-    snprintf(br, sizeof br, "%d partitions, raw + sha256. Restores are checked before and after writing.", M->nparts);
+    if (nsnaps) snprintf(br, sizeof br, "%d snapshot%s  " LV_SYMBOL_BULLET "  latest %s on %s", nsnaps, nsnaps == 1 ? "" : "s",
+                         SNAPS[0].id, SNAPS[0].where);
+    else snprintf(br, sizeof br, "No snapshots yet");
     adb_summary(adb, sizeof adb);
     snprintf(parts, sizeof parts, "%d locked by the guard", protected_n);
 
     wide_tile(grid, LV_SYMBOL_SAVE, "Backup & Restore", br, SCR_BACKUP);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
-    tile(grid, LV_SYMBOL_LIST, "Boot images", rb_get("boot_store", "none stored"), C_ACCENT, -1);
+    tile(grid, LV_SYMBOL_LIST, "Boot", rb_get("boot_store", "none stored"), C_ACCENT, -1);
     tile(grid, LV_SYMBOL_DRIVE, "Partitions & filesystem", parts, C_ACCENT, -1);
     tile(grid, LV_SYMBOL_FILE, "Logs", rb_get("pstore", "pstore empty"), C_ACCENT, -1);
     tile(grid, LV_SYMBOL_KEYBOARD, "Terminal", "Shell with rb-tools", C_ACCENT, -1);
@@ -276,6 +301,8 @@ static lv_obj_t *build_home(void) {
 }
 
 /* ---------- Backup & Restore ---------- */
+/* The normal screens handle ordinary partitions only. Identity partitions (this phone's IMEI, calibration, MACs)
+ * and protected ones (boot chain, firmware) are reached only through Advanced. */
 
 /* Two-way switch at the top of the screen: the inactive half takes you to the other mode */
 static void segmented(lv_obj_t *parent, bool restore) {
@@ -291,96 +318,240 @@ static void segmented(lv_obj_t *parent, bool restore) {
     }
 }
 
-static void part_row(lv_obj_t *list, const rb_part *p, bool checkbox, bool restore, const char *right_override,
-                     uint32_t right_color) {
+/* check: -1 no box, 0 unticked, 1 ticked, 2 locked (cannot be chosen) */
+static void part_row(lv_obj_t *list, const rb_part *p, int check, const char *right_override, uint32_t right_color) {
     lv_obj_t *r = row(list, 12);
     lv_obj_set_style_pad_ver(r, 8, 0);
-    if (checkbox) {
+    if (check >= 0) {
         lv_obj_t *cb = lv_checkbox_create(r);
         lv_checkbox_set_text(cb, "");
-        /* backup: everything but skipped. restore: the guard never writes protected partitions, and identity
-         * ones are opt-in (each needs its own confirmation) */
-        bool on = restore ? p->cls == RB_PART_NORMAL : p->cls != RB_PART_SKIP;
-        if (on) lv_obj_set_checked(cb, true);
-        if (restore && p->cls == RB_PART_PROTECTED) lv_obj_add_state(cb, LV_STATE_DISABLED);
+        if (check == 1) lv_obj_set_checked(cb, true);
+        if (check == 2) lv_obj_add_state(cb, LV_STATE_DISABLED);
     }
-    bool dim = p->cls == RB_PART_SKIP || (restore && p->cls == RB_PART_PROTECTED);
-    text(r, p->name, &lv_font_montserrat_24, dim ? C_MUTED : C_TEXT);
-    uint32_t bc;
-    const char *badge = cls_badge(p->cls, &bc);
-    if (badge) chip(r, badge, bc);
+    text(r, p->name, &lv_font_montserrat_24, check == 2 || p->cls == RB_PART_SKIP ? C_MUTED : C_TEXT);
     spacer(r);
     char sz[32];
     rb_human_size(p->bytes, sz, sizeof sz);
-    if (restore && p->cls == RB_PART_PROTECTED) { right_override = LV_SYMBOL_CLOSE " never written"; right_color = C_MUTED; }
     text(r, right_override ? right_override : sz, &lv_font_montserrat_20, right_override ? right_color : C_MUTED);
 }
 
-static lv_obj_t *build_part_screen(bool restore) {
-    lv_obj_t *s = screen_base();
-    status_bar(s, "Backup & Restore", true);
-    segmented(s, restore);
+static uint64_t class_total(rb_part_class c, int *n) {
+    uint64_t t = 0;
+    *n = 0;
+    for (int i = 0; i < M->nparts; i++)
+        if (M->parts[i].cls == c) { t += M->parts[i].bytes; (*n)++; }
+    return t;
+}
 
-    lv_obj_t *dest = card(s);
-    if (!restore) {
-        text(dest, "Save to", &lv_font_montserrat_20, C_MUTED);
-        lv_obj_t *opts = row(dest, 12);
-        lv_obj_t *a = button(opts, LV_SYMBOL_SD_CARD "  SD card", C_ACCENT, 0xffffff, 72);
-        lv_obj_set_flex_grow(a, 1);
-        lv_obj_t *b = button(opts, LV_SYMBOL_USB "  Computer", C_CARD2, C_TEXT, 72);
-        lv_obj_set_flex_grow(b, 1);
-        wrap_text(dest, rb_get("sd_info", ""), &lv_font_montserrat_20, C_MUTED);
-    } else {
-        text(dest, "Restore from", &lv_font_montserrat_20, C_MUTED);
-        lv_obj_t *pick = row_box(dest, C_CARD2, 16, 14);
-        lv_obj_set_style_pad_all(pick, 18, 0);
-        text(pick, LV_SYMBOL_SD_CARD, &lv_font_montserrat_28, C_ACCENT);
-        lv_obj_t *pc = column(box(pick, C_CARD2, 0), 2);
-        lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-        lv_obj_set_flex_grow(pc, 1);
-        text(pc, rb_get("last_backup", "No backup found"), &lv_font_montserrat_24, C_TEXT);
-        text(pc, "SD card  " LV_SYMBOL_BULLET "  made on this phone", &lv_font_montserrat_20, C_MUTED);
-        text(pick, "Change", &lv_font_montserrat_20, C_ACCENT);
-    }
-
-    uint64_t total = 0;
-    int n = 0, skipped = 0, held = 0;
-    for (int i = 0; i < M->nparts; i++) {
-        rb_part_class c = M->parts[i].cls;
-        if (c == RB_PART_SKIP) { skipped++; continue; }
-        if (restore && c != RB_PART_NORMAL) { held++; continue; }
-        total += M->parts[i].bytes;
-        n++;
-    }
-    char tot[32], sum[160];
-    rb_human_size(total, tot, sizeof tot);
-    if (restore)
-        snprintf(sum, sizeof sum, "%d selected  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %d held back", n, tot, held);
-    else
-        snprintf(sum, sizeof sum, "%d partitions  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %d skipped", n, tot, skipped);
-
-    lv_obj_t *lc = card(s);
-    lv_obj_set_flex_grow(lc, 1);
-    lv_obj_set_height(lc, 1);
-    text(lc, sum, &lv_font_montserrat_24, C_TEXT);
-    wrap_text(lc, restore ? "Each image is checked against the backup's sha256 before writing, and the partition is "
-                            "read back after. Identity partitions are opt-in; protected ones are never written."
-                          : "Identity partitions go first. Every image is hashed on the phone before and after the copy.",
-              &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *list = column(box(lc, C_CARD, 0), 0);
+static lv_obj_t *scroll_list(lv_obj_t *parent) {
+    lv_obj_t *list = column(box(parent, C_CARD, 0), 0);
     lv_obj_set_width(list, LV_PCT(100));
     lv_obj_set_flex_grow(list, 1);
     lv_obj_set_scrollable(list, true);
-    for (int i = 0; i < M->nparts; i++)
-        if (!(restore && M->parts[i].cls == RB_PART_SKIP)) part_row(list, &M->parts[i], true, restore, NULL, 0);
+    return list;
+}
 
-    lv_obj_t *go = button(s, restore ? LV_SYMBOL_UPLOAD "  Restore selected" : LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96);
-    on_tap(go, restore ? SCR_RESTORE_CONFIRM : SCR_BACKUP_RUNNING);   /* demo: shows the next screen, does nothing */
+static lv_obj_t *grow_card(lv_obj_t *s) {
+    lv_obj_t *c = card(s);
+    lv_obj_set_flex_grow(c, 1);
+    lv_obj_set_height(c, 1);
+    return c;
+}
+
+/* The way into identity and protected partitions */
+static void advanced_link(lv_obj_t *s, int target) {
+    lv_obj_t *a = row_box(s, C_CARD, 20, 16);
+    lv_obj_set_style_pad_all(a, 20, 0);
+    text(a, LV_SYMBOL_WARNING, &lv_font_montserrat_28, C_AMBER);
+    lv_obj_t *c = column(box(a, C_CARD, 0), 2);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    text(c, "Advanced", &lv_font_montserrat_28, C_TEXT);
+    int ni, np;
+    class_total(RB_PART_IDENTITY, &ni);
+    class_total(RB_PART_PROTECTED, &np);
+    char t[96];
+    snprintf(t, sizeof t, "%d critical  " LV_SYMBOL_BULLET "  %d do-not-touch partitions", ni, np);
+    text(c, t, &lv_font_montserrat_20, C_MUTED);
+    text(a, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+    on_tap(a, target);
+}
+
+static const char *where_symbol(const char *w) {
+    return !strncmp(w, "SD", 2) ? LV_SYMBOL_SD_CARD : !strncmp(w, "Internal", 8) ? LV_SYMBOL_DRIVE : LV_SYMBOL_USB;
+}
+
+static lv_obj_t *build_backup(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Backup & Restore", SCR_HOME);
+    segmented(s, false);
+
+    lv_obj_t *dest = card(s);
+    text(dest, "Save the new snapshot to", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *opts = row(dest, 10);
+    const char *names[3] = {LV_SYMBOL_SD_CARD " SD card", LV_SYMBOL_DRIVE " Internal", LV_SYMBOL_USB " Computer"};
+    for (int k = 0; k < 3; k++) {
+        lv_obj_t *b = button(opts, names[k], k == 0 ? C_ACCENT : C_CARD2, k == 0 ? 0xffffff : C_TEXT, 72);
+        lv_obj_set_flex_grow(b, 1);
+        lv_obj_set_width(b, 1);
+    }
+    wrap_text(dest, rb_get("dest_info", ""), &lv_font_montserrat_20, C_MUTED);
+
+    int n;
+    uint64_t total = class_total(RB_PART_NORMAL, &n);
+    char tot[32], t[160];
+    rb_human_size(total, tot, sizeof tot);
+    lv_obj_t *lc = grow_card(s);
+    snprintf(t, sizeof t, "New snapshot  %s", rb_get("today", ""));
+    text(lc, t, &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "%d partitions  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  userdata not included", n, tot);
+    text(lc, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *list = scroll_list(lc);
+    for (int i = 0; i < M->nparts; i++)
+        if (M->parts[i].cls == RB_PART_NORMAL) part_row(list, &M->parts[i], 1, NULL, 0);
+
+    advanced_link(s, SCR_ADV_BACKUP);
+    on_tap(button(s, LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96), SCR_BACKUP_RUNNING);   /* demo */
     return s;
 }
 
-static lv_obj_t *build_backup(void) { return build_part_screen(false); }
-static lv_obj_t *build_restore(void) { return build_part_screen(true); }
+/* Restore: first choose a snapshot */
+static lv_obj_t *build_restore(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Backup & Restore", SCR_HOME);
+    segmented(s, true);
+
+    lv_obj_t *c = grow_card(s);
+    char t[160];
+    snprintf(t, sizeof t, "Snapshots  (%d)", nsnaps);
+    text(c, t, &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, "Found on the SD card, internal storage and the connected computer. Choose one to see its partitions.",
+              &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *list = scroll_list(c);
+    lv_obj_set_style_pad_row(list, 12, 0);
+    if (!nsnaps) wrap_text(list, "No snapshots yet: make one with Backup.", &lv_font_montserrat_24, C_MUTED);
+    for (int k = 0; k < nsnaps; k++) {
+        const snapshot *p = &SNAPS[k];
+        lv_obj_t *r = row_box(list, C_CARD2, 16, 16);
+        lv_obj_set_style_pad_all(r, 18, 0);
+        text(r, where_symbol(p->where), &lv_font_montserrat_28, C_ACCENT);
+        lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        text(col, p->id, &lv_font_montserrat_28, C_TEXT);
+        char sz[32];
+        rb_human_size(p->bytes, sz, sizeof sz);
+        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", p->where, sz);
+        text(col, t, &lv_font_montserrat_20, C_MUTED);
+        bool ok = !strcmp(p->state, "verified");
+        chip(r, ok ? LV_SYMBOL_OK " verified" : p->state, ok ? C_GREEN : C_AMBER);
+        text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+        on_tap_sel(r, SCR_SNAPSHOT, k);
+    }
+    advanced_link(s, SCR_ADV_RESTORE);
+    return s;
+}
+
+static void snapshot_header(lv_obj_t *parent, const snapshot *p) {
+    lv_obj_t *r = row(parent, 14);
+    text(r, where_symbol(p->where), &lv_font_montserrat_36, C_ACCENT);
+    lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    text(col, p->id, &lv_font_montserrat_36, C_TEXT);
+    char t[96];
+    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  made on this phone", p->where);
+    text(col, t, &lv_font_montserrat_20, C_MUTED);
+}
+
+/* One snapshot: its partitions, ready to restore */
+static lv_obj_t *build_snapshot(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Snapshot", SCR_RESTORE);
+    if (!nsnaps) return s;
+    const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
+
+    lv_obj_t *h = card(s);
+    snapshot_header(h, p);
+    lv_obj_t *chips = row(h, 10);
+    bool ok = !strcmp(p->state, "verified");
+    chip(chips, ok ? LV_SYMBOL_OK " verified" : p->state, ok ? C_GREEN : C_AMBER);
+    char t[160], sz[32];
+    snprintf(t, sizeof t, "%d partitions", p->nparts);
+    chip(chips, t, C_ACCENT);
+    rb_human_size(p->bytes, sz, sizeof sz);
+    chip(chips, sz, C_ACCENT);
+    if (p->nadv) {
+        snprintf(t, sizeof t, "Also holds %d critical and do-not-touch images: restore those from Advanced.", p->nadv);
+        wrap_text(h, t, &lv_font_montserrat_20, C_MUTED);
+    }
+
+    lv_obj_t *lc = grow_card(s);
+    text(lc, "Partitions in this snapshot", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(lc, "Each image is checked against the snapshot's sha256 before writing, and the partition is read back after.",
+              &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *list = scroll_list(lc);
+    for (int i = 0; i < M->nparts; i++)
+        if (M->parts[i].cls == RB_PART_NORMAL) part_row(list, &M->parts[i], 1, NULL, 0);
+
+    on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore selected", C_ACCENT, 0xffffff, 96), SCR_RESTORE_CONFIRM);   /* demo */
+    return s;
+}
+
+/* Advanced: identity (critical) and protected (do-not-touch) partitions */
+static void adv_section(lv_obj_t *list, rb_part_class cls, bool restore) {
+    bool idn = cls == RB_PART_IDENTITY;
+    lv_obj_t *h = row(list, 10);
+    lv_obj_set_style_pad_top(h, 10, 0);
+    text(h, idn ? LV_SYMBOL_WARNING : LV_SYMBOL_CLOSE, &lv_font_montserrat_24, idn ? C_AMBER : C_RED);
+    text(h, idn ? "Critical" : "Do not touch", &lv_font_montserrat_28, idn ? C_AMBER : C_RED);
+    wrap_text(list, idn ? (restore ? "This phone's IMEI, radio calibration, MAC addresses and keys. Written only from this "
+                                     "phone's own snapshot, one at a time, after a slide to confirm."
+                                   : "This phone's IMEI, radio calibration, MAC addresses and keys. Back them up once and "
+                                     "keep the copy safe: they cannot be downloaded anywhere.")
+                        : (restore ? "Bootloaders and firmware. The write guard blocks writing them; it has to be switched "
+                                     "off first."
+                                   : "Bootloaders and firmware. Reading them is safe; a copy helps with unbricking."),
+              &lv_font_montserrat_20, C_MUTED);
+    for (int i = 0; i < M->nparts; i++) {
+        if (M->parts[i].cls != cls) continue;
+        if (!idn && restore) part_row(list, &M->parts[i], 2, LV_SYMBOL_CLOSE " write guard", C_MUTED);
+        else part_row(list, &M->parts[i], restore ? 0 : 1, NULL, 0);
+    }
+}
+
+static lv_obj_t *build_advanced(bool restore) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Advanced", restore ? SCR_RESTORE : SCR_BACKUP);
+    lv_obj_t *w = card(s);
+    lv_obj_set_style_border_width(w, 2, 0);
+    lv_obj_set_style_border_color(w, lv_color_hex(C_AMBER), 0);
+    lv_obj_t *wr = row(w, 12);
+    text(wr, LV_SYMBOL_WARNING, &lv_font_montserrat_28, C_AMBER);
+    text(wr, restore ? "Advanced restore" : "Advanced backup", &lv_font_montserrat_28, C_TEXT);
+    char t[160];
+    if (restore && nsnaps) {
+        const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
+        snprintf(t, sizeof t, "From snapshot %s on %s", p->id, p->where);
+    } else {
+        snprintf(t, sizeof t, restore ? "No snapshot to restore from" : "Saved with the next snapshot, kept apart");
+    }
+    text(w, t, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(w, "A wrong image here can lose the IMEI or Wi-Fi, or stop the phone from starting at all.",
+              &lv_font_montserrat_20, C_AMBER);
+
+    lv_obj_t *lc = grow_card(s);
+    lv_obj_t *list = scroll_list(lc);
+    adv_section(list, RB_PART_IDENTITY, restore);
+    adv_section(list, RB_PART_PROTECTED, restore);
+
+    if (restore) on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore selected", C_AMBER, 0x000000, 96), SCR_ADV_CONFIRM);
+    else on_tap(button(s, LV_SYMBOL_SAVE "  Back up selected", C_ACCENT, 0xffffff, 96), SCR_BACKUP_RUNNING);
+    return s;
+}
+
+static lv_obj_t *build_adv_backup(void) { return build_advanced(false); }
+static lv_obj_t *build_adv_restore(void) { return build_advanced(true); }
 
 /* ---------- Backup: running ---------- */
 
@@ -398,11 +569,11 @@ static lv_obj_t *bar(lv_obj_t *parent, int value, uint32_t color, int h) {
 
 static lv_obj_t *build_backup_running(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Backing up", false);
+    status_bar(s, "Backing up", -1);
     int done = rb_get_int("demo_done", 6);
     int total = 0, cur = -1, k = 0;
     for (int i = 0; i < M->nparts; i++) {
-        if (M->parts[i].cls == RB_PART_SKIP) continue;
+        if (M->parts[i].cls != RB_PART_NORMAL) continue;
         if (k == done) cur = i;
         k++;
         total++;
@@ -426,8 +597,8 @@ static lv_obj_t *build_backup_running(void) {
     lv_obj_set_flex_grow(list, 1);
     k = 0;
     for (int i = 0; i < M->nparts && k < done; i++) {
-        if (M->parts[i].cls == RB_PART_SKIP) continue;
-        part_row(list, &M->parts[i], false, false, LV_SYMBOL_OK " verified", C_GREEN);
+        if (M->parts[i].cls != RB_PART_NORMAL) continue;
+        part_row(list, &M->parts[i], -1, LV_SYMBOL_OK " verified", C_GREEN);
         k++;
     }
 
@@ -452,8 +623,8 @@ static void check_row(lv_obj_t *parent, const char *what, const char *detail) {
     wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
 }
 
-static lv_obj_t *build_restore_confirm(void) {
-    lv_obj_t *s = build_part_screen(true);   /* the dialog sits over the Restore screen, dimmed */
+/* A dialog over the screen it came from (dimmed): checks, then a slide instead of a tap */
+static lv_obj_t *confirm_dialog(lv_obj_t *s, const char *title, const char *body, const char *geometry, int cancel) {
     lv_obj_t *dim = box(s, 0x000000, 0);
     lv_obj_set_ignore_layout(dim, true);
     lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
@@ -467,13 +638,12 @@ static lv_obj_t *build_restore_confirm(void) {
 
     lv_obj_t *h = row(d, 14);
     text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_AMBER);
-    text(h, "Restore persist?", &lv_font_montserrat_36, C_TEXT);
-    wrap_text(d, "persist is an IDENTITY partition: it holds this phone's calibration, MAC addresses and keys. "
-                 "It is written only from this phone's own verified backup.", &lv_font_montserrat_20, C_MUTED);
-    check_row(d, "Same phone", "Backup was made on this device (device id and GPT match)");
-    check_row(d, "Image intact", "sha256 matches the backup manifest");
-    check_row(d, "Same geometry", "32 MiB, same start sector as in the current GPT");
-    check_row(d, "Read-back", "The partition will be re-read and hashed after writing");
+    text(h, title, &lv_font_montserrat_36, C_TEXT);
+    wrap_text(d, body, &lv_font_montserrat_20, C_MUTED);
+    check_row(d, "Same phone", "The snapshot was made on this device (device id and GPT match)");
+    check_row(d, "Images intact", "sha256 matches the snapshot's manifest");
+    check_row(d, "Same geometry", geometry);
+    check_row(d, "Read-back", "Each partition is re-read and hashed after writing");
 
     lv_obj_t *sl = lv_slider_create(d);
     lv_obj_set_size(sl, LV_PCT(100), 76);
@@ -488,8 +658,26 @@ static lv_obj_t *build_restore_confirm(void) {
     lv_obj_set_style_pad_all(sl, -6, LV_PART_KNOB);   /* knob inside the track, not larger than it */
     lv_obj_t *sll = text(sl, "Slide to restore  " LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
     lv_obj_center(sll);
-    on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), SCR_RESTORE);
+    on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), cancel);
     return s;
+}
+
+static lv_obj_t *build_restore_confirm(void) {
+    lv_obj_t *s = build_snapshot();
+    char t[96], b[200];
+    int n;
+    class_total(RB_PART_NORMAL, &n);
+    snprintf(t, sizeof t, "Restore %d partitions?", n);
+    snprintf(b, sizeof b, "Their current contents are replaced with snapshot %s from %s.",
+             nsnaps ? SNAPS[sel_snap < nsnaps ? sel_snap : 0].id : "-", nsnaps ? SNAPS[sel_snap < nsnaps ? sel_snap : 0].where : "-");
+    return confirm_dialog(s, t, b, "Every partition is the same size as in the current GPT", SCR_SNAPSHOT);
+}
+
+static lv_obj_t *build_adv_confirm(void) {
+    return confirm_dialog(build_adv_restore(), "Restore persist?",
+                          "persist is a CRITICAL partition: it holds this phone's calibration, MAC addresses and keys. "
+                          "It is written only from this phone's own verified snapshot.",
+                          "32 MiB, same start sector as in the current GPT", SCR_ADV_RESTORE);
 }
 
 /* ---------- ADB ---------- */
@@ -546,19 +734,18 @@ static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg) {
 static lv_obj_t *build_adb(void) {
     nactions = 0;
     lv_obj_t *s = screen_base();
-    status_bar(s, "ADB", true);
+    status_bar(s, "ADB", SCR_HOME);
     char t[160];
 
-    /* USB */
+    /* USB: one line of state, one line of why */
     lv_obj_t *u = card(s);
     lv_obj_t *ur = row(u, 12);
     text(ur, LV_SYMBOL_USB, &lv_font_montserrat_28, ADB.usb_adb ? C_GREEN : C_RED);
     text(ur, "USB", &lv_font_montserrat_28, C_TEXT);
     spacer(ur);
-    chip(ur, ADB.usb_adb ? LV_SYMBOL_OK " Always on" : LV_SYMBOL_WARNING " Off", ADB.usb_adb ? C_GREEN : C_RED);
-    text(u, ADB.usb_cable ? "A computer is connected by cable" : "No computer on the cable", &lv_font_montserrat_24,
-         ADB.usb_cable ? C_TEXT : C_MUTED);
-    wrap_text(u, "On from the first second of every boot, so a phone that does not start can still be reached.",
+    if (!ADB.usb_adb) chip(ur, LV_SYMBOL_WARNING " Off, switching back on", C_RED);
+    else chip(ur, ADB.usb_cable ? LV_SYMBOL_OK " Computer connected" : "No cable", ADB.usb_cable ? C_GREEN : C_MUTED);
+    wrap_text(u, "Always on in RobustBoot, so a cable reaches the phone even when it will not start.",
               &lv_font_montserrat_20, C_MUTED);
 
     /* Wireless */
@@ -602,25 +789,34 @@ static lv_obj_t *build_adb(void) {
     /* Who is connected over the network, live */
     lv_obj_t *k = card(s);
     lv_obj_t *kr = row(k, 12);
-    snprintf(t, sizeof t, "Connected computers  (%d)", ADB.npeers);
+    bool usb_peer = ADB.usb_cable && ADB.usb_adb;
+    snprintf(t, sizeof t, "Connected computers  (%d)", ADB.npeers + usb_peer);
     text(kr, t, &lv_font_montserrat_28, C_TEXT);
     spacer(kr);
     if (live) chip(kr, LV_SYMBOL_REFRESH " live", C_GREEN);
-    if (!ADB.npeers)
-        wrap_text(k, ADB.tcp_port ? "Nobody is connected over the network." : "None. USB sessions are not listed here.",
-                  &lv_font_montserrat_20, C_MUTED);
+    if (usb_peer) {
+        lv_obj_t *pr = row(k, 14);
+        lv_obj_set_style_pad_ver(pr, 4, 0);
+        text(pr, LV_SYMBOL_USB, &lv_font_montserrat_24, C_GREEN);
+        lv_obj_t *pc = column(box(pr, C_CARD, 0), 2);
+        lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(pc, 1);
+        text(pc, "USB cable", &lv_font_montserrat_24, C_TEXT);
+        text(pc, "Always allowed", &lv_font_montserrat_20, C_MUTED);
+    }
+    if (!ADB.npeers && !usb_peer) wrap_text(k, "None.", &lv_font_montserrat_20, C_MUTED);
     for (int i = 0; i < ADB.npeers; i++) {
         const rb_adb_peer *p = &ADB.peers[i];
         lv_obj_t *pr = row(k, 14);
         lv_obj_set_style_pad_ver(pr, 4, 0);
         bool local = !strcmp(p->addr, "127.0.0.1") || !strcmp(p->addr, "::1");
-        text(pr, local ? LV_SYMBOL_USB : LV_SYMBOL_WIFI, &lv_font_montserrat_24, C_GREEN);
+        text(pr, LV_SYMBOL_WIFI, &lv_font_montserrat_24, C_GREEN);
         lv_obj_t *pc = column(box(pr, C_CARD, 0), 2);
         lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(pc, 1);
         snprintf(t, sizeof t, "%s:%d", p->addr, p->port);
         text(pc, t, &lv_font_montserrat_24, C_TEXT);
-        text(pc, local ? "Through the cable (adb forward)" : "Over the network", &lv_font_montserrat_20, C_MUTED);
+        text(pc, local ? "Network, forwarded over the cable" : "Over the network", &lv_font_montserrat_20, C_MUTED);
         on_action(small_button(pr, "Disconnect", C_RED), LV_EVENT_CLICKED, act_disconnect, i);
     }
     if (ADB.npeers > 1)
@@ -664,7 +860,7 @@ static void reboot_item(lv_obj_t *parent, const char *sym, const char *title, co
 
 static lv_obj_t *build_reboot(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Reboot", true);
+    status_bar(s, "Reboot", SCR_HOME);
     reboot_item(s, LV_SYMBOL_HOME, "System", rb_get("os_name", "Android"), C_ACCENT);
     reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT);
     reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", rb_get("recovery_name", "Recovery partition"), C_ACCENT);
@@ -682,8 +878,12 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"home", build_home},
     {"backup", build_backup},
     {"restore", build_restore},
+    {"snapshot", build_snapshot},
+    {"advanced-backup", build_adv_backup},
+    {"advanced-restore", build_adv_restore},
     {"backup-running", build_backup_running},
     {"restore-confirm", build_restore_confirm},
+    {"advanced-confirm", build_adv_confirm},
     {"adb", build_adb},
     {"reboot", build_reboot},
 };
@@ -702,6 +902,7 @@ static void adb_tick(lv_timer_t *t) {
 void rb_ui_init(rb_model *m, bool on_phone) {
     M = m;
     live = on_phone;
+    load_snapshots();
     if (live) {
         rb_adb_ensure_usb();
         rb_adb_read(&ADB);

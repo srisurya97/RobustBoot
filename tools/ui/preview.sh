@@ -19,7 +19,8 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "guard=on"; echo "boot_from=Running from boot (RAM test)"
   echo "last_backup=Backup $(basename "$BK" | cut -c1-10) verified"
   echo "os_name=${OS:-Android}"; echo "recovery_name=TWRP (recovery partition)"
-  echo "sd_info=SD card (/sdcard1): a verified copy of the last backup is already there"
+  echo "today=$(date +%F)"
+  echo "dest_info=SD card: 21.4 GiB free (demo). Internal storage is /data/media: usable once /data is unlocked."
   echo "battery=78"; echo "time=14:32"                                                  # demo
   # adb as the phone would report it (live on the phone; demo here): USB on, wireless on, two computers
   echo "adb_usb=connected"; echo "adb_tcp_port=5555"; echo "adb_secure=0"; echo "adb_port=5555"
@@ -35,5 +36,13 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   while read -r n b; do c=$(cls "$n"); [ "$c" = skip ] && echo "part=$n $b $c"; done < "$OUTDIR/.ordered"
 } > "$MODEL"
 rm -f "$OUTDIR/.parts" "$OUTDIR/.ordered"
+# Snapshots, newest first: snapshot=<id>|<where>|<bytes of ordinary partitions>|<ordinary count>|<state>|<critical+protected count>
+# The backup dir given is real (on this computer); the SD-card copy and the older internal one are demo.
+read -r NN NB NA < <(awk -F'[= ]' '$1=="part"{ if($4=="normal"){n++; b+=$3} else if($4!="skip") a++ } END{print n+0, b+0, a+0}' "$MODEL")
+SID=$(basename "$BK" | cut -c1-10)
+{ echo "snapshot=$SID|Computer|$NB|$NN|verified|$NA"
+  echo "snapshot=$SID|SD card|$NB|$NN|verified|$NA"                                       # demo
+  echo "snapshot=2026-12-10|Internal storage|$NB|$NN|verified|0"                          # demo
+} >> "$MODEL"
 docker run --rm -v rb-tools-work:/work -v "$RB_ROOT:/rb:ro" -v "$OUTDIR:/out" -e MODEL=/out/model.txt -e SNAPSHOT=/out \
   -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" robustboot-rbtools:1 bash /rb/core/rb-ui/build.sh

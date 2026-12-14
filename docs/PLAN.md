@@ -97,6 +97,13 @@ Rules:
   sockets in /proc. Disconnect = SOCK_DESTROY of that connection + an iptables REJECT rule (chain `rb_adb`) so the
   redial is refused; Allow removes the rule. Verified on santoni over an `adb forward` (localhost blocks cover
   127.0.0.1 and ::1). Not yet tested over real Wi-Fi (no wlan0 in the TWRP build).
+- [x] 2026-12-14 UI round 2: Home shows snapshot count (one snapshot = one complete backup); Restore lists
+  snapshots and a snapshot shows its own partitions; ordinary partitions only on the normal screens. Critical
+  (identity) and do-not-touch (protected) partitions only through Advanced: backup ticks them, restore leaves
+  identity unticked and keeps protected locked by the write guard. Destinations: SD card, internal storage,
+  computer. "Boot images" became "Boot". ADB: the USB cable is listed with the other connected computers.
+- [ ] Internal storage as a destination needs /data unlocked (rb-decrypt) on an encrypted LineageOS /data.
+- [ ] Snapshot model from rbd: scan SD card, /data/media and the computer for RBF manifests (preview uses demo rows).
 - [ ] A computer with IPv4 and IPv6 on the same Wi-Fi can come back on the other address: block by MAC
   (`-m mac --mac-source`, needs CONFIG_NETFILTER_XT_MATCH_MAC) once Wi-Fi works and it can be tested.
 - [ ] rb-ui must be started by init as its own service: started from `adb shell` it sits in adbd's cgroup, and
