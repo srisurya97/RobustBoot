@@ -172,6 +172,11 @@ Rules:
 - [x] 2026-12-14 Critical/do-not-touch partitions hidden everywhere outside Backup & Restore > Advanced (rb_hidden);
   multi-boot gate with the install request and reassurance; Partitions and systems; install checkpoints (size read
   from the zip on the phone, partition, resize, snapshot, acknowledgement); lock screen (PIN, timeout) in Settings.
+- [x] 2026-12-14 Boot item partition plan: kind (Android/Linux), several partitions each linked to a role
+  (system/userdata/cache/metadata, root/home/swap, other), new ones in free space or room from shrinking one
+  partition, existing ones formatted or as is, leftover stays free; map shows the plan; checkpoints per role.
+  Same-screen redraws keep the scroll position. Tested on the phone up to two new partitions; still to check:
+  using an existing partition for a role, Remove, Linux kind, the review with several partitions; page not updated.
 - [ ] rbd: lock PIN hash storage; 30 s wait after 5 wrong PINs.
 - [ ] rbd: boot items (entry.prop + bootuses from the system's fstab), prepare the partition (sgdisk, mkfs) after a
   partition-table snapshot; rename and delete items.
