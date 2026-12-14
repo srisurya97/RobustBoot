@@ -16,7 +16,7 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
 {
   echo "# rb-ui model for $RB_DEVICE_ID (preview: values marked demo are invented)"
   echo "device_name=$DEVICE_NAME"; echo "codename=$DEVICE_CODENAME"; echo "kernel=${KVER:-$KERNEL_VERSION}"
-  echo "guard=on"; echo "boot_from=Running from boot (RAM test)"
+  echo "guard=on"
   echo "last_backup=Backup $(basename "$BK" | cut -c1-10) verified"
   echo "os_name=${OS:-Android}"; echo "recovery_name=TWRP (recovery partition)"
   echo "today=$(date +%F)"
@@ -38,6 +38,12 @@ print(k[i+14:k.index(b" ",i+14)].decode())' "$BK/boot.img" 2>/dev/null || echo "
   echo "bootentry=lineage|${OS:-Android}|android|$LKV|SD card: RobustBoot/boot/lineage|default"      # demo location
   echo "bootentry=sailfish|Sailfish OS (test)|linux|4.19.325 hybris|SD card: RobustBoot/boot/sailfish|"   # demo
   echo "bootmenu_show=multi"; echo "bootmenu_wait=5"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
+  echo "boot_holds=robustboot|RobustBoot (preview)"
+  # the backed-up boot image's real size (header + page-aligned kernel and ramdisk), for the "not installed yet" model
+  OSIMG=$(python3 -c 'import sys,struct
+b=open(sys.argv[1],"rb").read(48); ks,rs=struct.unpack("<I",b[8:12])[0],struct.unpack("<I",b[16:20])[0]
+ps=struct.unpack("<I",b[36:40])[0]; r=lambda x:(x+ps-1)//ps*ps
+print(ps+r(ks)+r(rs))' "$BK/boot.img" 2>/dev/null || echo 0)
   # the partition sheet's example (cache): device from the backup's GPT table, filesystem from its image's superblock
   CDEV=$(awk '$2=="cache"{print $1}' "$BK/meta/gpt-table.txt")
   CFS=$(python3 -c 'import sys
@@ -105,5 +111,11 @@ echo "magisk=$MAGISK" >> "$OUTDIR/model-phone.txt"
 # the same phone model with demo modules (pushed to /tmp/rb-demo-magisk), to show the module list on a phone without Magisk
 { grep -v '^magisk=' "$OUTDIR/model-phone.txt"; echo "magisk=installed|Magisk 27.0 in boot (demo: this phone has none)"
   echo "magisk_modules=/tmp/rb-demo-magisk"; echo "magisk_demo=1"; } > "$OUTDIR/model-phone-magisk-demo.txt"
+# RobustBoot started from recovery, boot still holds the system's own image (before installing to boot): no entries
+{ grep -v '^bootentry=\|^booted_from=\|^boot_holds=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery partition"
+  echo "boot_holds=os|${OS:-Android}|$LKV|$OSIMG"; } > "$OUTDIR/model-phone-fresh.txt"
+# RobustBoot started from recovery while it is installed in boot (uninstall)
+{ grep -v '^booted_from=' "$OUTDIR/model-phone.txt"; echo "booted_from=recovery partition"; } \
+  > "$OUTDIR/model-phone-recovery.txt"
 docker run --rm -v rb-tools-work:/work -v "$RB_ROOT:/rb:ro" -v "$OUTDIR:/out" -e MODEL=/out/model.txt -e SNAPSHOT=/out \
   -e RB_TOOLS_MARCH="$RB_TOOLS_MARCH" robustboot-rbtools:1 bash /rb/core/rb-ui/build.sh

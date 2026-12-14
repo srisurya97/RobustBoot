@@ -101,3 +101,45 @@ partition numbers.
 
 Removing a system deletes its entry and frees its space (internal: userdata can grow back only by formatting it).
 
+## Installing RobustBoot into boot, and uninstalling it
+
+RobustBoot normally starts first from the **recovery** partition (Volume Up + Power), while boot still holds the
+system's own image. rbd reads what boot holds from the image header and ramdisk (RobustBoot's ramdisk carries a
+marker) and reports `boot_holds=robustboot|...` or `boot_holds=os|<name>|<kernel>|<bytes>`. When boot does not hold
+RobustBoot, Home shows "RobustBoot is not in boot yet" and Boot offers **Install RobustBoot to boot**.
+
+### Install: why the current system keeps booting
+
+1. **Checks, before any write:** boot holds a valid Android boot image (header, kernel, ramdisk sizes); RobustBoot's
+   image fits in the boot partition; /cache and the SD card have room for the copy; battery is not low.
+2. **Save the system's boot image, unchanged:** the used part of boot (header + kernel + ramdisk + dtb, here 21.8 MiB)
+   is copied to `RobustBoot/boot/<id>/boot.img` on /cache **and** the SD card. Both are read back and their sha256
+   compared with the partition's. The entry (`entry.prop`: name and version from the system's build props, kernel
+   version, sha256) becomes the default. Anything Magisk patched into that image is kept as it is.
+3. **Write RobustBoot to boot** (the same image as in recovery), read back, compare. If the compare fails, the saved
+   image goes back into boot and the install stops: the phone is as it was.
+4. **Next power-up:** with one system there is no menu (`bootmenu_show=multi`); RobustBoot starts the system with
+   kexec. The system gets the same kernel, ramdisk and device tree, and the same command line it would get from LK:
+   the image header's cmdline plus the parameters LK appends (`androidboot.serialno`, `androidboot.baseband`, ...),
+   which rbd takes from its own /proc/cmdline. This is the setup tested on santoni (LineageOS 22.2 booted fully).
+5. **First start is watched:** a "trying" marker is written before kexec and cleared by the system reaching
+   boot_completed (an init hook in the saved ramdisk is not needed: rbd checks on the next power-up whether the
+   last start got through). If it did not, the next power-up shows the menu instead of trying again.
+
+The safety net is recovery: it keeps RobustBoot whatever happens to boot, so Volume Up + Power always reaches it,
+and from there the saved image can be put back.
+
+**Updates.** A system update from RobustBoot's Install updates the entry and leaves RobustBoot in boot. An update
+from inside Android (OTA/updater) writes boot and replaces RobustBoot: the phone then simply starts the updated
+system on its own; RobustBoot in recovery sees `boot_holds=os` and offers the install again, saving the new image.
+
+### Uninstall
+
+Offered on the Boot screen while RobustBoot is in boot (from recovery, or from boot itself). The user picks which
+system goes back (the default is preselected).
+1. The saved image's sha256 is checked against `entry.prop` (falls back to the second copy).
+2. It is written to boot, read back and compared; written again if different.
+3. Next power-up: LK starts that system directly, exactly as before RobustBoot. RobustBoot stays in recovery.
+Other systems' entries and partitions are kept (option "Keep the saved boot images"); they cannot be started until
+RobustBoot is installed again.
+

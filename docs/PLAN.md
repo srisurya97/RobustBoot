@@ -164,6 +164,10 @@ Rules:
 - [x] 2026-12-14 Install asks "Install to": update a system in the menu, or a new system; for a new system, where it
   lives (new internal partition from the end of userdata — default, chosen by the user — or an SD ext4 partition),
   with size 4–16 GiB and the real cost of each (live SD numbers, userdata before/after).
+- [x] 2026-12-14 Screens: "RobustBoot is not in boot yet" (Home, Boot) → Install to boot (what happens, checks,
+  updates); Uninstall from boot (choose the system to put back). Model key boot_holds.
+- [ ] rbd: install/uninstall RobustBoot in boot (save + verify, write + read back, roll back); kexec cmdline =
+  header cmdline + LK-appended params; trying marker.
 - [ ] rbd: install with boot redirected to a file; userdata shrink + new partition (GPT end only, after a
   snapshot); SD split with copy off/back.
 - [ ] rbd: boot entries on SD/cache (entry.prop, sha256), menu.prop, kexec start, "trying" marker for crash

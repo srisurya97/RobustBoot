@@ -35,7 +35,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE, SCR_BACKUP_RUNNING,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_PLACE };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_PLACE, SCR_RB_INSTALL, SCR_RB_UNINSTALL };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -280,14 +280,31 @@ typedef struct { char id[24], name[48], kind[12], kernel[64], where[96], flags[3
 static boot_entry BOOTS[8];
 static int nboots;
 static bool magisk_installed(void);
+static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg);
 
 /* The system whose data is in userdata: the first Android entry of the boot menu. Nothing about the OS is built
  * into RobustBoot; the name comes from the entries (read from the system's own build.prop when it is added). */
 static const char *data_os(void) {
     load_boots();
     for (int i = 0; i < nboots; i++) if (!strcmp(BOOTS[i].kind, "android")) return BOOTS[i].name;
-    return "Android";
+    static char held[48];
+    if (sscanf(rb_get("boot_holds", ""), "os|%47[^|]", held) == 1) return held;
+    return rb_get("os_name", "Android");
 }
+
+/* What the boot partition holds now, as rbd reads it from the image header and ramdisk:
+ *   boot_holds=robustboot|<version>           RobustBoot is installed there
+ *   boot_holds=os|<name>|<kernel>|<bytes>     a system's own boot image (RobustBoot not installed) */
+static bool rb_in_boot(void) { return !strncmp(rb_get("boot_holds", "robustboot"), "robustboot", 10); }
+static void boot_os(char *name, int nl, char *kern, int kl, uint64_t *bytes) {
+    char n[48] = "", k[64] = "";
+    unsigned long long b = 0;
+    sscanf(rb_get("boot_holds", ""), "os|%47[^|]|%63[^|]|%llu", n, k, &b);
+    snprintf(name, nl, "%s", n[0] ? n : "Android");
+    snprintf(kern, kl, "%s", k[0] ? k : "?");
+    *bytes = b;
+}
+static uint64_t part_bytes(const char *name);
 
 static void adb_summary(char *out, int len) {
     char wifi[48];
@@ -311,9 +328,28 @@ static lv_obj_t *build_home(void) {
     lv_obj_set_style_pad_row(chips, 10, 0);
     if (!strcmp(rb_get("guard", "on"), "on")) chip(chips, LV_SYMBOL_OK " Write guard on", C_GREEN);
     else chip(chips, LV_SYMBOL_WARNING " Write guard OFF", C_RED);
-    chip(chips, rb_get("boot_from", "running from boot"), C_ACCENT);
+    snprintf(line, sizeof line, "Running from the %s", rb_get("booted_from", "boot partition"));
+    chip(chips, line, C_ACCENT);
     snprintf(line, sizeof line, LV_SYMBOL_SAVE " %s", rb_get("last_backup", "no backup yet"));
     chip(chips, line, rb_get("last_backup", NULL) ? C_GREEN : C_AMBER);
+
+    if (!rb_in_boot()) {
+        /* Started from recovery and the boot partition still holds the system's own image */
+        lv_obj_t *ib = card(s);
+        lv_obj_set_style_border_width(ib, 2, 0);
+        lv_obj_set_style_border_color(ib, lv_color_hex(C_ACCENT), 0);
+        lv_obj_t *ir = row(ib, 14);
+        text(ir, LV_SYMBOL_DOWNLOAD, &lv_font_montserrat_28, C_ACCENT);
+        lv_obj_t *ic = column(box(ir, C_CARD, 0), 4);
+        lv_obj_set_size(ic, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(ic, 1);
+        lv_obj_set_width(ic, 1);
+        text(ic, "RobustBoot is not in boot yet", &lv_font_montserrat_24, C_TEXT);
+        snprintf(line, sizeof line, "Install it for the boot menu. %s keeps starting as it does now.", data_os());
+        wrap_text(ic, line, &lv_font_montserrat_20, C_MUTED);
+        lv_obj_t *go = small_button(ir, "Install", C_ACCENT);
+        on_tap(go, SCR_RB_INSTALL);
+    }
 
     lv_obj_t *grid = row(s, 16);
     lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
@@ -350,6 +386,7 @@ static lv_obj_t *build_home(void) {
     load_boots();
     if (nboots) snprintf(boots, sizeof boots, "%d system%s  " LV_SYMBOL_BULLET "  %s", nboots, nboots == 1 ? "" : "s",
                          BOOTS[default_boot()].name);
+    else if (!rb_in_boot()) snprintf(boots, sizeof boots, "%s starts directly", data_os());
     else snprintf(boots, sizeof boots, "Boot menu");
     tile(grid, LV_SYMBOL_LIST, "Boot", boots, C_ACCENT, SCR_BOOT);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
@@ -693,8 +730,10 @@ static void check_row(lv_obj_t *parent, const char *what, const char *detail) {
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     text(r, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
     lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
+    lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);   /* sits on a card or a dialog alike */
     lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_width(col, 1);
     text(col, what, &lv_font_montserrat_24, C_TEXT);
     wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
 }
@@ -1692,6 +1731,20 @@ static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
     if (target >= 0) on_pick(r, target, &sel_boot, i);
 }
 
+/* Running from recovery means RobustBoot is what recovery holds */
+static void recovery_card(lv_obj_t *s) {
+    lv_obj_t *rc = card(s);
+    text(rc, "Recovery partition", &lv_font_montserrat_28, C_TEXT);
+    if (strstr(rb_get("booted_from", ""), "recovery")) {
+        text(rc, "Now: RobustBoot (running from it)", &lv_font_montserrat_20, C_MUTED);
+        return;
+    }
+    char t[96];
+    snprintf(t, sizeof t, "Now: %s", rb_get("recovery_name", "?"));
+    text(rc, t, &lv_font_montserrat_20, C_MUTED);
+    button(rc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot as recovery", C_CARD2, C_TEXT, 72);
+}
+
 static lv_obj_t *build_boot(void) {
     lv_obj_t *s = scroll_screen("Boot", SCR_HOME);
     load_boots();
@@ -1705,6 +1758,24 @@ static lv_obj_t *build_boot(void) {
     snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  started from the %s  " LV_SYMBOL_BULLET "  kernel %s",
              rb_get("booted_from", "boot partition"), rb_get("kernel", "?"));
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+
+    if (!rb_in_boot()) {
+        char n[48], k[64];
+        uint64_t b;
+        boot_os(n, sizeof n, k, sizeof k, &b);
+        lv_obj_t *bp = card(s);
+        text(bp, "Boot partition", &lv_font_montserrat_28, C_TEXT);
+        lv_obj_t *r = row(bp, 12);
+        text(r, LV_SYMBOL_PLAY, &lv_font_montserrat_24, C_GREEN);
+        lv_obj_t *nm = wrap_text(r, n, &lv_font_montserrat_24, C_TEXT);
+        lv_obj_set_flex_grow(nm, 1);
+        lv_obj_set_width(nm, 1);
+        snprintf(t, sizeof t, "Its own boot image, kernel %s. It starts directly: there is no boot menu.", k);
+        wrap_text(bp, t, &lv_font_montserrat_20, C_MUTED);
+        on_tap(button(bp, LV_SYMBOL_DOWNLOAD "  Install RobustBoot to boot", C_ACCENT, 0xffffff, 76), SCR_RB_INSTALL);
+        recovery_card(s);
+        return s;
+    }
 
     lv_obj_t *m = card(s);
     lv_obj_t *mh = row(m, 12);
@@ -1729,11 +1800,143 @@ static lv_obj_t *build_boot(void) {
     wrap_text(p, "Hold Volume Up while powering on to get the menu anyway, or Volume Down for RobustBoot itself.",
               &lv_font_montserrat_20, C_MUTED);
 
-    lv_obj_t *rc = card(s);
-    text(rc, "Recovery partition", &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "Now: %s", rb_get("recovery_name", "?"));
-    text(rc, t, &lv_font_montserrat_20, C_MUTED);
-    button(rc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot as recovery", C_CARD2, C_TEXT, 72);
+    recovery_card(s);
+
+    lv_obj_t *uc = card(s);
+    text(uc, "RobustBoot in the boot partition", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(uc, "Uninstalling puts a system's own boot image back, so it starts directly again, without the menu.",
+              &lv_font_montserrat_20, C_MUTED);
+    on_tap(button(uc, LV_SYMBOL_TRASH "  Uninstall from boot", C_CARD2, C_RED, 72), SCR_RB_UNINSTALL);
+    return s;
+}
+
+/* ---------- Installing RobustBoot into the boot partition, and taking it out again ----------
+ * The system's boot image is never changed: it is copied, byte for byte, into the boot menu before boot is written,
+ * and it is what goes back on uninstall. Every write is read back and compared. docs/BOOT-MENU.md has the details. */
+static uint64_t part_bytes(const char *name) {
+    for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, name)) return M->parts[i].bytes;
+    return 0;
+}
+
+static void step_row(lv_obj_t *parent, int n, const char *what, const char *detail) {
+    lv_obj_t *r = row(parent, 14);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    char k[8];
+    snprintf(k, sizeof k, "%d", n);
+    lv_obj_t *num = box(r, C_CARD2, 18);
+    lv_obj_set_size(num, 36, 36);
+    lv_obj_center(text(num, k, &lv_font_montserrat_20, C_ACCENT));
+    lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    lv_obj_set_width(col, 1);
+    text(col, what, &lv_font_montserrat_24, C_TEXT);
+    wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
+}
+
+static lv_obj_t *safe_card(lv_obj_t *s, const char *title, const char *body) {
+    lv_obj_t *g = card(s);
+    lv_obj_set_style_border_width(g, 2, 0);
+    lv_obj_set_style_border_color(g, lv_color_hex(C_GREEN), 0);
+    lv_obj_t *r = row(g, 12);
+    text(r, LV_SYMBOL_OK, &lv_font_montserrat_28, C_GREEN);
+    lv_obj_t *tt = wrap_text(r, title, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_set_flex_grow(tt, 1);
+    lv_obj_set_width(tt, 1);
+    wrap_text(g, body, &lv_font_montserrat_20, C_MUTED);
+    return g;
+}
+
+static lv_obj_t *build_rb_install(void) {
+    lv_obj_t *s = scroll_screen("Install to boot", SCR_HOME);
+    char n[48], k[64], t[320], a[32], b2[32];
+    uint64_t img;
+    boot_os(n, sizeof n, k, sizeof k, &img);
+    rb_human_size(part_bytes("boot"), a, sizeof a);
+    rb_human_size(img, b2, sizeof b2);
+
+    snprintf(t, sizeof t, "%s will not stop booting", n);
+    lv_obj_t *g = safe_card(s, t, "");
+    snprintf(t, sizeof t, "Its boot image is not changed: the same kernel, ramdisk and settings start from the boot menu. "
+             "Its partitions and data are not touched. If any step fails, boot is left as it was, or put back from "
+             "the copy, before anything else happens.");
+    lv_label_set_text(lv_obj_get_child(g, -1), t);
+
+    lv_obj_t *c = card(s);
+    text(c, "What happens", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "%s's boot image (%s, kernel %s) is copied unchanged into the boot menu and made the "
+             "default. Two copies, /cache and the SD card, each checked by sha256.", n, b2, k);
+    step_row(c, 1, "Save the current boot image", t);
+    snprintf(t, sizeof t, "Copied from the recovery partition into boot (%s), then read back and compared.", a);
+    step_row(c, 2, "Write RobustBoot to boot", t);
+    snprintf(t, sizeof t, "With one system there is no menu: %s starts at once, with its own kernel. Hold Volume Up "
+             "for the menu.", n);
+    step_row(c, 3, "Next power-up", t);
+
+    lv_obj_t *ck = card(s);
+    text(ck, "Checked before anything is written", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "Android boot image, %s, kernel %s", b2, k);
+    check_row(ck, "Boot holds a system's own image", t);
+    snprintf(t, sizeof t, "Boot partition %s", a);
+    check_row(ck, "RobustBoot fits in boot", t);
+    rb_human_size(part_bytes("cache"), a, sizeof a);
+    snprintf(t, sizeof t, "/cache (%s) and the SD card", a);
+    check_row(ck, "Room for both copies", t);
+    snprintf(t, sizeof t, "If %s does not finish starting, the next power-up shows the menu instead of trying again",
+             n);
+    check_row(ck, "First start is watched", t);
+
+    lv_obj_t *u = card(s);
+    text(u, "Updates later", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "Install %s's updates from RobustBoot: its new boot image goes into the menu and RobustBoot "
+             "stays in boot. If an update from inside %s replaces RobustBoot, %s simply starts on its own; "
+             "RobustBoot in recovery then offers this install again, with the new image.", n, n, n);
+    wrap_text(u, t, &lv_font_montserrat_20, C_MUTED);
+    slide_to(s, "Slide to install RobustBoot");
+    return s;
+}
+
+static int un_pick = -1;
+static lv_obj_t *build_rb_uninstall(void) {
+    lv_obj_t *s = scroll_screen("Uninstall from boot", SCR_BOOT);
+    load_boots();
+    if (un_pick < 0 || un_pick >= nboots) un_pick = default_boot() >= 0 ? default_boot() : 0;
+    char t[320];
+    if (!nboots) {
+        wrap_text(card(s), "No saved boot image to put back. Install a system's boot image first.",
+                  &lv_font_montserrat_24, C_RED);
+        return s;
+    }
+    const boot_entry *e = &BOOTS[un_pick];
+    snprintf(t, sizeof t, "%s will start normally", e->name);
+    lv_obj_t *g = safe_card(s, t, "");
+    snprintf(t, sizeof t, "Its own boot image, the exact copy saved in the boot menu, goes back into boot. The phone then "
+             "starts %s directly, as before RobustBoot. Its partitions and data are not touched.", e->name);
+    lv_label_set_text(lv_obj_get_child(g, -1), t);
+
+    lv_obj_t *c = card(s);
+    text(c, "Put back into boot", &lv_font_montserrat_28, C_TEXT);
+    for (int i = 0; i < nboots; i++) {
+        snprintf(t, sizeof t, "Kernel %s  " LV_SYMBOL_BULLET "  %s", BOOTS[i].kernel, BOOTS[i].where);
+        choice_row(c, i == un_pick, BOOTS[i].name, t, &un_pick, i, SCR_RB_UNINSTALL);
+    }
+    if (nboots > 1) {
+        wrap_text(c, "The others stay saved, with their partitions, but cannot be started until RobustBoot is "
+                     "installed again.", &lv_font_montserrat_20, C_AMBER);
+    }
+
+    lv_obj_t *st = card(s);
+    text(st, "What happens", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "The saved copy's sha256 is checked against the one recorded when it was saved.");
+    step_row(st, 1, "Check the copy", t);
+    step_row(st, 2, "Write it to boot", "Then read back and compared. If it does not match, it is written again.");
+    snprintf(t, sizeof t, "%s starts by itself. RobustBoot stays in recovery.", e->name);
+    step_row(st, 3, "Next power-up", t);
+
+    lv_obj_t *o = card(s);
+    toggle_row(o, "Keep the saved boot images", "So RobustBoot can be installed again with the same menu", true);
+    slide_to(s, "Slide to uninstall");
     return s;
 }
 
@@ -2335,6 +2538,8 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"boot-menu", build_bootmenu},
     {"booting", build_booting},
     {"new-system-place", build_place},
+    {"install-robustboot", build_rb_install},
+    {"uninstall-robustboot", build_rb_uninstall},
 };
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
