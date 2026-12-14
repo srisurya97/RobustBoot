@@ -10,6 +10,9 @@ entry stays byte-identical, owners root, compression kept):
 | `/system/bin/rb-ui-start.sh` | from `core/recovery/rb-ui-start.sh.in`, filled from device.env (framebuffer, pixel format, touchscreen name, SD mount) |
 | `/system/etc/init/robustboot.rc` | `core/recovery/robustboot.rc`; TWRP's init loads every .rc there |
 | `/rb/model.txt` | what rb-ui shows until rbd builds it live |
+| `/system/bin/rb-kexec-boot.sh` | `core/recovery/rb-kexec-boot.sh`: starts a system from its boot image with kexec (Boot > Start it now, the boot menu) |
+| `/system/bin/kexec`, `/rb/bin/busybox` | from the rb-tools bundle |
+| `/rb/own-cmdline.txt` | the base image's own command line, so the kexec script can tell what the bootloader added |
 
 ## How it starts
 
@@ -33,6 +36,10 @@ fastbootd and EDL are not.
 - Before flashing, the recovery partition matched the backup exactly (sha256 `20dc5b94...`, the whole 64 MiB).
 - Flashed with `fastboot flash recovery`; LineageOS started normally; `adb reboot recovery` started RobustBoot; the
   read-back of the first 34,328,576 bytes matched; Reboot > System started LineageOS.
+
+Later flashes the same day: `robustboot-recovery-2026-12-14b.img` (kexec start), then
+`robustboot-recovery-2026-12-14c.img` (sha256 `b92d0d7f...`: pinned title bar), each tested with `fastboot boot` first and
+read back after flashing. See docs/TESTS.md.
 
 ## Putting TWRP back
 

@@ -22,3 +22,32 @@ to boot. RobustBoot gives it the new boot item's own "super" instead, and keeps 
 Still to design and build before a real second Android: lp metadata for the new super; the second system's fstab
 (its userdata and metadata partitions instead of LineageOS's, patched into its ramdisk); its kexec cmdline
 (`androidboot.super_partition=<its partition>`).
+
+## 2026-12-14: from the UI (flashed recovery)
+
+Recovery image `robustboot-recovery-2026-12-14c.img` (sha256 `b92d0d7f...`): tested with `fastboot boot`, flashed,
+read back (match), started by `adb reboot recovery`.
+
+| Test | Result |
+|---|---|
+| Boot > **Start it now** (LineageOS in the boot partition, RobustBoot not in boot): rb-kexec-boot.sh reads boot, unpacks the kernel, builds the command line, kexec | the screen shows each step with its details (18 MiB kernel, 3469 KiB ramdisk, 36 MiB Image, 25 parameters); LineageOS booted in 64-67 s on its own kernel |
+| The command line built for LineageOS vs a normal power-up | the same 25 parameters; only `board_vol` (battery voltage, read by LK at each boot) differs |
+| Reboot > RobustBoot | restarted into recovery; rb-ui up again |
+| Reboot > Bootloader | fastboot mode |
+| Reboot > System | LineageOS (tested earlier today) |
+| Reboot > TWRP | TWRP's own UI; stays until the next boot (tested earlier today) |
+| Every screen one tap from Home, and Restore, Partitions, the SD card browser, Settings, Install to boot, Partitions and systems | render with live data; no errors |
+| Not tested | Power off (needs a hand on the power key to come back); everything that writes (install, backup, restore, wipe, format, flash, partition plans) is still a demo |
+
+Bugs found and fixed while testing:
+
+- The bootloader changes values in the command line (`buildvariant=userdebug` became `buildvariant=user`), so the
+  kexec script finds RobustBoot's own parameters by name, not by exact text.
+- The booting screen's refresh timer was deleted with the screen it was made on: it now lives on its own and stops
+  when the screen is left.
+- Long screens scrolled their title bar (and Back) away: the bar is now pinned.
+- The Boot screen had no way to start the system in boot when RobustBoot is not in boot: **Start it now** added.
+- The boot menu opened from recovery counted down and would start the default system by itself: it now counts down
+  only at power-up.
+- tools/host/tap.sh: a repeated tap at the same point reached a freshly started rb-ui at 0,0 (the kernel drops
+  repeated positions); fixed.

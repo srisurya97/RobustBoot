@@ -287,6 +287,7 @@ static void modules_summary(char *out, int len);
 static int load_boots(void);
 static int default_boot(void);
 typedef struct { char id[24], name[48], kind[12], kernel[64], where[96], flags[32]; } boot_entry;
+static const char *boot_image_of(const boot_entry *b);
 static boot_entry BOOTS[8];
 static int nboots;
 static bool magisk_installed(void);
@@ -1295,11 +1296,24 @@ static lv_obj_t *value_row(lv_obj_t *parent, const char *title, const char *valu
     return r;
 }
 
+/* A long screen scrolls under its title bar: the bar is FLOATING (out of the layout, does not scroll), painted with
+ * the background, and kept on top (rb_ui_build raises it once the screen is built), so Back is always reachable. */
+static lv_obj_t *pinned_bar;
 static lv_obj_t *scroll_screen(const char *title, int back) {
     lv_obj_t *s = screen_base();
     lv_obj_set_scrollable(s, true);
     lv_obj_set_scroll_dir(s, LV_DIR_VER);
     status_bar(s, title, back);
+    lv_obj_t *bar = lv_obj_get_child(s, -1);
+    lv_obj_set_floating(bar, true);
+    lv_obj_set_style_pad_top(s, 12 + 64 + 18, 0);          /* room for the bar */
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(C_BG), 0);
+    lv_obj_set_style_pad_top(bar, 12, 0);
+    lv_obj_set_style_pad_hor(bar, PAD, 0);
+    lv_obj_set_size(bar, W, 12 + 64);
+    lv_obj_set_pos(bar, -PAD, -(12 + 64 + 18));
+    pinned_bar = bar;
     return s;
 }
 
@@ -1717,6 +1731,14 @@ static lv_obj_t *build_boot(void) {
         lv_obj_set_width(nm, 1);
         snprintf(t, sizeof t, "Its own boot image, kernel %s. It starts directly: there is no boot menu.", k);
         wrap_text(bp, t, &lv_font_montserrat_20, C_MUTED);
+        /* start it now, from here: the boot menu's kexec, with its boot image read from the boot partition */
+        load_boots();
+        if (nboots && boot_image_of(&BOOTS[0])) {
+            lv_obj_t *go = button(bp, LV_SYMBOL_PLAY "  Start it now", C_CARD2, C_GREEN, 64);
+            on_pick(go, SCR_BOOTING, &sel_boot, 0);
+            wrap_text(bp, "Without a restart: its kernel is loaded from the boot partition and started (kexec). "
+                          "Nothing is written.", &lv_font_montserrat_20, C_MUTED);
+        }
         multiboot_gate(s);
         on_tap(button(s, LV_SYMBOL_LIST "  Partitions and systems", C_CARD, C_TEXT, 72), SCR_LAYOUT);
         recovery_card(s);
@@ -3276,7 +3298,8 @@ static lv_obj_t *build_bootmenu(void) {
     lv_obj_set_width(hint, LV_PCT(100));
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
 
-    if (live && d >= 0) {   /* previews stay still; the phone counts down */
+    /* previews stay still; the phone counts down only at power-up (opened from recovery, it waits for a tap) */
+    if (live && d >= 0 && strstr(rb_get("booted_from", ""), "boot partition")) {
         menu_timer = lv_timer_create(menu_tick, 1000, NULL);
         lv_obj_add_event_cb(s, menu_stop, LV_EVENT_PRESSED, NULL);
         lv_obj_add_event_cb(s, menu_gone, LV_EVENT_DELETE, NULL);
@@ -3284,7 +3307,34 @@ static lv_obj_t *build_bootmenu(void) {
     return s;
 }
 
-/* Handing over to the chosen system */
+/* Handing over to the chosen system. On the phone: rb-kexec-boot.sh does it (RAM only) and reports each step in
+ * /tmp/rb-boot.status; this screen polls that file. Where a boot item's image is: bootimg=<id>|<file or partition> */
+static const char *boot_image_of(const boot_entry *b) {
+    static char path[160];
+    const char *v;
+    for (int k = 0; (v = rb_get_n("bootimg", k)); k++) {
+        char id[24];
+        if (sscanf(v, "%23[^|]|%159s", id, path) == 2 && !strcmp(id, b->id)) return path;
+    }
+    return NULL;
+}
+static int boot_run = -1;              /* the entry being started, -1 none */
+static lv_timer_t *boot_poll;
+/* redraws the booting screen while it is shown; it outlives each redraw and stops itself once the screen is left */
+static void boot_poll_cb(lv_timer_t *t) {
+    if (current != SCR_BOOTING) {
+        lv_timer_delete(t);
+        boot_poll = NULL;
+        return;
+    }
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BOOTING);
+}
+static void boot_leave(lv_event_t *e) {
+    (void)e;
+    boot_run = -1;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BOOT);
+}
+
 static lv_obj_t *build_booting(void) {
     lv_obj_t *s = screen_base();
     load_boots();
@@ -3308,6 +3358,60 @@ static lv_obj_t *build_booting(void) {
     snprintf(t, sizeof t, "from %s", b->where);
     text(col, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *c = card(s);
+    const char *img = boot_image_of(b);
+    if (live && img) {
+        if (boot_run != sel_boot) {   /* start it once; redraws only read the progress */
+            boot_run = sel_boot;
+            unlink("/tmp/rb-boot.status");
+            char cmd[300];
+            snprintf(cmd, sizeof cmd, "/system/bin/sh /system/bin/rb-kexec-boot.sh '%s' >/dev/null 2>&1 &", img);
+            if (system(cmd)) fprintf(stderr, "rb-ui: cannot start %s\n", cmd);
+        }
+        static const char *names[][2] = {{"read", "Boot image read"}, {"unpack", "Kernel unpacked"},
+                                         {"cmdline", "Command line built"}, {"loaded", "Loaded into memory (kexec)"},
+                                         {"go", "Handing over"}};
+        char line[200], st[5][160] = {{0}}, why[160] = "";
+        FILE *f = fopen("/tmp/rb-boot.status", "r");
+        while (f && fgets(line, sizeof line, f)) {
+            line[strcspn(line, "\n")] = 0;
+            if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
+            for (int i = 0; i < 5; i++) {
+                size_t l = strlen(names[i][0]);
+                if (!strncmp(line, "ok ", 3) && !strncmp(line + 3, names[i][0], l))
+                    snprintf(st[i], sizeof st[i], "%s", line[3 + l] ? line + 4 + l : "done");
+            }
+        }
+        if (f) fclose(f);
+        bool pending = true;
+        for (int i = 0; i < 5; i++) {
+            lv_obj_t *r = row(c, 12);
+            lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+            bool ok = st[i][0], now = !ok && pending;
+            if (!ok) pending = false;
+            text(r, ok ? LV_SYMBOL_OK : now ? (why[0] ? LV_SYMBOL_CLOSE : LV_SYMBOL_RIGHT) : LV_SYMBOL_DUMMY " ",
+                 &lv_font_montserrat_24, ok ? C_GREEN : now ? (why[0] ? C_RED : C_ACCENT) : C_MUTED);
+            lv_obj_t *col2 = column(box(r, C_CARD, 0), 2);
+            lv_obj_set_style_bg_opa(col2, LV_OPA_TRANSP, 0);
+            lv_obj_set_size(col2, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(col2, 1);
+            lv_obj_set_width(col2, 1);
+            text(col2, names[i][1], &lv_font_montserrat_24, ok || now ? C_TEXT : C_MUTED);
+            if (ok && strcmp(st[i], "done")) wrap_text(col2, st[i], &lv_font_montserrat_20, C_MUTED);
+            if (now && why[0]) wrap_text(col2, why, &lv_font_montserrat_20, C_RED);
+        }
+        spacer(s);
+        if (why[0]) {
+            lv_obj_t *bk = button(s, "Back", C_CARD, C_TEXT, 72);
+            lv_obj_add_event_cb(bk, boot_leave, LV_EVENT_CLICKED, NULL);
+        } else {
+            lv_obj_t *n = text(s, "The screen goes dark for a moment while the system starts", &lv_font_montserrat_20,
+                               C_MUTED);
+            lv_obj_set_width(n, LV_PCT(100));
+            lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+            if (!boot_poll) boot_poll = lv_timer_create(boot_poll_cb, 400, NULL);
+        }
+        return s;
+    }
     const char *steps[4] = {"Boot image read, sha256 checked", "Kernel unpacked", "This phone's device tree passed on",
                             "Handing over (kexec)"};
     for (int i = 0; i < 4; i++) {
@@ -3318,7 +3422,8 @@ static lv_obj_t *build_booting(void) {
     if (strstr(b->flags, "default") == NULL && rb_get_int("bootmenu_remember", 1))
         text(c, LV_SYMBOL_SAVE "  Saved as the default", &lv_font_montserrat_20, C_GREEN);
     spacer(s);
-    lv_obj_t *n = text(s, "Demo build: nothing is started", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *n = text(s, live ? "Not installed yet: there is nothing to start" : "Preview: nothing is started",
+                       &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(n, LV_PCT(100));
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
     on_tap(button(s, "Back", C_CARD, C_MUTED, 72), SCR_BOOT);
@@ -3877,5 +3982,9 @@ lv_obj_t *rb_ui_build(int i) {
         lock_mode = 0;
         current = i = SCR_LOCK;
     }
-    return SCREENS[i].build();
+    pinned_bar = NULL;
+    lv_obj_t *scr = SCREENS[i].build();
+    if (pinned_bar) lv_obj_move_foreground(pinned_bar);
+    pinned_bar = NULL;
+    return scr;
 }

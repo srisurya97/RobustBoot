@@ -1,5 +1,5 @@
 /* rb-f2fs-shrink: shrink a mounted f2fs filesystem in place, keeping its files, with the kernel's own resize
- * (F2FS_IOC_RESIZE_FS, Linux 5.3+, backported to santoni's 4.19). The kernel moves the data that sits past the new
+ * (F2FS_IOC_RESIZE_FS, Linux 5.3+, backported to some 4.19 kernels). The kernel moves the data that sits past the new
  * end itself, so files stay intact; encrypted files are moved without their keys.
  *
  *   rb-f2fs-shrink <mountpoint> <new size in bytes>
