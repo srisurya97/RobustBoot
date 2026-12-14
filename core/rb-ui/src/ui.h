@@ -15,5 +15,6 @@ int rb_ui_power_up(bool vol_down, bool vol_up);   /* the first screen at power-u
 void rb_ui_keys(lv_group_t *g);
 bool rb_ui_key_wake(void);
 void rb_ui_key_activity(void);
-bool rb_ui_key_first(void);   /* the first key on a screen: show the focus only (true) */
+bool rb_ui_key_first(void);
+int rb_ui_splash_screen(void);   /* the splash screen's index (rb-ui --splash) */   /* the first key on a screen: show the focus only (true) */
 #endif

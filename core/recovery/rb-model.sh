@@ -5,6 +5,12 @@
 # Boot items live in /cache/robustboot/items/<id>/: item (key=value lines) and boot.img.
 B=/rb/bin
 BB=$B/busybox
+# Android's toybox, started through its linker, costs ~65 ms a call in recovery; busybox (static) a few ms. These
+# text tools are called hundreds of times here: busybox's come first.
+BBDIR=/tmp/rb-bb
+[ -d $BBDIR ] || { mkdir -p $BBDIR
+    for a in cat tr sed awk grep cut sort head tail wc basename dirname ls od readlink stat uniq; do ln -sf $BB $BBDIR/$a; done; }
+PATH=$BBDIR:$PATH
 . /rb/device.env
 PCONF=/rb/partitions.conf
 ITEMS=/cache/robustboot/items
@@ -12,27 +18,44 @@ SET=/cache/robustboot/settings.conf
 BK=$STORAGE_SD/RobustBoot-backup
 
 get_set() { v=$(sed -n "s/^$1=//p" $SET 2>/dev/null | tail -1); echo "${v:-$2}"; }
-in_class() { grep -E "^$1[[:space:]]" $PCONF | tr ' \t' '\n\n' | grep -qx "$2"; }
-cls() { if in_class protected $1; then echo protected; elif in_class identity $1; then echo identity;
-        elif in_class skip $1; then echo skip; else echo normal; fi; }
+# Partition classes, read once (a grep per partition took seconds): CLS_<name> (- and . as _)
+eval "$(awk '$1 ~ /^(protected|identity|skip)$/ { for (i = 2; i <= NF; i++) { n = $i; gsub(/[^A-Za-z0-9_]/, "_", n)
+        if (!(n in c)) { c[n] = 1; print "CLS_" n "=" $1 } } }' $PCONF 2>/dev/null)"
+cls() { n=$(echo "$1" | tr -c 'A-Za-z0-9_\n' '_'); eval "c=\${CLS_$n:-normal}"; echo $c; }
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
 u64() { $BB od -An -tu8 -j"$2" -N8 "$1" 2>/dev/null | tr -d ' \n'; }
 
-# What a block device holds, from its first bytes
+# Filesystems of every block device, from one blkid (one per partition took most of the start): FS_<dev>
+eval "$($B/blkid -s TYPE $(ls -d /dev/block/mmcblk* /dev/block/sd* /dev/block/dm-* 2>/dev/null) 2>/dev/null |
+        sed -n 's|^/dev/block/\([A-Za-z0-9_-]*\): .*TYPE="\([^"]*\)".*|FS_\1=\2|p' | tr - _)"
+# What a block device holds: its filesystem, else from its first bytes (a boot image, super, nothing)
 fs_of() {
-    d=$1
-    [ "$($BB dd if=$d bs=8 count=1 2>/dev/null)" = "ANDROID!" ] && { echo "boot image"; return; }
-    [ "$(u32 $d 4096)" = 1634485351 ] && { echo super; return; }   # lp metadata geometry magic 0x616c4467
-    t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
+    d=$($BB readlink -f "$1"); n=$(echo "${d##*/}" | tr - _)
+    eval "t=\${FS_$n:-}"
     [ -n "$t" ] && { echo $t; return; }
-    [ -z "$($BB dd if=$d bs=4096 count=1 2>/dev/null | tr -d '\000')" ] && { echo empty; return; }
-    echo unknown
+    h=$($BB dd if=$d bs=4100 count=1 2>/dev/null | $BB od -An -v -tx1 | tr -d ' \n')
+    case $h in 414e44524f494421*) echo "boot image"; return ;; esac
+    [ "${h:8192:8}" = 67446c61 ] && { echo super; return; }   # lp metadata geometry magic 0x616c4467 at 4096
+    case ${h:0:8192} in *[!0]*) echo unknown ;; *) echo empty ;; esac
 }
 
 # Kernel version inside a boot image (Image.gz-dtb or a plain Image)
 boot_kver() {
     img=$1; ks=$(u32 $img 8); ps=$(u32 $img 36)
     [ -n "$ks" ] && [ "$ks" -gt 0 ] || return
+    # Unpacking the kernel takes seconds: the answer is kept per image, by the header's id (mkbootimg's checksum of
+    # its contents) and kernel size
+    id=$($BB od -An -tx1 -j576 -N32 "$img" 2>/dev/null | tr -d ' \n')$ks
+    kc=/cache/robustboot/kver.cache
+    v=$(sed -n "s/^$id //p" $kc 2>/dev/null | head -1)
+    [ -n "$v" ] && { echo "$v"; return; }
+    v=$(boot_kver_read "$img" "$ks" "$ps")
+    [ -n "$v" ] && [ -d /cache/robustboot ] && { grep -v "^$id " $kc 2>/dev/null | tail -n 20; echo "$id $v"; } > $kc.new &&
+        mv $kc.new $kc
+    echo "$v"
+}
+boot_kver_read() {
+    img=$1; ks=$2; ps=$3
     $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | head -c $ks > /tmp/rbm.k
     if [ "$($BB od -An -tx1 -N2 /tmp/rbm.k | tr -d ' ')" = 1f8b ]; then $BB gunzip -c /tmp/rbm.k 2>/dev/null; else cat /tmp/rbm.k; fi |
         $BB grep -a -o -m1 'Linux version [^ ]*' | sed 's/^Linux version //'   # grep stops at the first: 10x faster than strings
@@ -76,6 +99,7 @@ os_detect() {
 os_detect
 
 # ---- the device ----
+echo "reading the device" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
 echo "# rb-ui model, built on the phone by rb-model.sh $(date '+%F %T')"
 echo "device_name=$DEVICE_NAME"
 echo "codename=$DEVICE_CODENAME"
@@ -95,6 +119,7 @@ done
 mkdir -p /tmp/rb-sideload; echo "storage=From a computer|/tmp/rb-sideload|pc"   # adb push target (RAM)
 
 # ---- disks and partitions ----
+echo "reading the partitions" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
 for dsk in /sys/block/mmcblk* /sys/block/sd*; do
     [ -e $dsk ] || continue
     n=$(basename $dsk)
@@ -134,6 +159,7 @@ c=$($BB readlink -f $BYNAME/cache 2>/dev/null)
 [ -n "$c" ] && echo "fs_cache=$c|$(fs_of $c)|"
 
 # ---- what boot holds, where RobustBoot runs from ----
+echo "reading the boot image" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
 case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) echo "booted_from=boot partition" ;; *) echo "booted_from=recovery" ;; esac
 bi=$BYNAME/boot
 bk=$(boot_kver $bi)   # once: it unpacks the kernel
@@ -165,6 +191,7 @@ echo "magisk=none|not checked"
 echo "boot_kernel=$bk"
 
 # ---- snapshots (backups): RobustBoot-backup/<id>/SHA256SUMS on every storage ----
+echo "looking for snapshots" > /tmp/rb-start.status 2>/dev/null   # the splash shows it
 last=""
 for w in "SD card:$STORAGE_SD" "Internal storage:$STORAGE_INTERNAL" "USB drive:$STORAGE_USB"; do
     wn=${w%%:*}; root=${w#*:}

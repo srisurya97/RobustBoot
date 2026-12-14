@@ -29,7 +29,25 @@ zstd -dc "$RBT" | tar -x -C "$T"
 WIFI_FILES=$(for f in devices/$DEV/wifi/*; do [ -f "$f" ] && printf ' rb/wifi/%s=%s:644' "$(basename "$f")" "$f"; done)
 # every rb-tools binary in /rb/bin (kexec also in /system/bin, where the scripts call it)
 TOOLS=$(for f in "$T"/rb-tools/bin/*; do printf ' rb/bin/%s=%s:755' "$(basename "$f")" "$f"; done)
+# TWRP's splash shows RobustBoot's (the preview's splash screen, made with the same model): the first thing on the
+# screen at start is RobustBoot, and rb-ui --splash takes over with the same picture
+SPNG=$(ls "$(dirname "$MODEL")"/*-splash.png 2>/dev/null | head -1)
+[ -n "$SPNG" ] || { echo "no *-splash.png next to $MODEL: run tools/ui/preview.sh first"; exit 1; }
+read -r SW SH < <(python3 -c "import struct,sys; d=open(sys.argv[1],'rb').read(24); print(*struct.unpack('>II', d[16:24]))" "$SPNG")
+cat > "$T/splash.xml" <<XML
+<?xml version="1.0"?>
+<recovery>
+	<details><resolution width="$SW" height="$SH"/><author>RobustBoot</author><title>RobustBoot</title>
+		<description>splash screen</description><themeversion>6</themeversion></details>
+	<resources><image name="rbsplash" filename="rbsplash" retainaspect="1"/></resources>
+	<pages><page name="splash">
+		<background color="#03070a"/>
+		<image><image resource="rbsplash"/><placement x="0" y="0"/></image>
+	</page></pages>
+</recovery>
+XML
 python3 tools/host/bootimg.py ramdisk-add "$BASE" "$OUT" \
+  "twres/splash.xml=$T/splash.xml:644" "twres/images/rbsplash.png=$SPNG:644" \
   "system/bin/kexec=$T/rb-tools/bin/kexec:755" $TOOLS "rb/etc/mke2fs.conf=$T/rb-tools/etc/mke2fs.conf:644" \
   "system/bin/rb-do.sh=core/recovery/rb-do.sh:755" "system/bin/rb-model.sh=core/recovery/rb-model.sh:755" \
   "system/bin/rb-wifi.sh=core/recovery/rb-wifi.sh:755" $WIFI_FILES \

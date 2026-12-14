@@ -2,25 +2,44 @@
 # Started by robustboot.rc once TWRP's UI runs. Values in @...@ are filled from the device profile (device.env).
 # Started from the boot partition (rb.slot=boot in the command line): power-up, so the boot menu, as fast as possible
 UP=""; case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) UP=--power-up ;; esac
-# 1. Let TWRP finish its startup: wait for the SD card mount (at most 10 s; there may be no card), then 2 s more.
-#    At power-up only /cache matters (boot items and settings): at most 5 s for it.
+# 1. Let TWRP do its startup work (mounts, decryption) behind its splash, which is RobustBoot's (twres/splash.xml).
+#    It is done when it loads its own theme (ui.xml): it is stopped right then, before it draws a screen of its own.
+#    At most 20 s; at power-up only /cache matters (boot items and settings), so at most 5 s for that.
+ST=/tmp/rb-start.status; LG=/tmp/recovery.log
 i=0
 if [ -n "$UP" ]; then
-    while [ $i -lt 10 ] && ! grep -q " /cache " /proc/mounts; do sleep 0.5; i=$((i + 1)); done
+    while [ $i -lt 50 ] && ! grep -q " /cache " /proc/mounts; do sleep 0.1; i=$((i + 1)); done
 else
-    while [ $i -lt 20 ] && ! grep -q " @STORAGE_SD@ " /proc/mounts; do sleep 0.5; i=$((i + 1)); done
-    sleep 2
+    while [ $i -lt 200 ] && ! grep -q "Loading package: TWRP" $LG 2>/dev/null; do sleep 0.1; i=$((i + 1)); done
 fi
-# 2. Take the screen: TWRP's UI and rb-ui share the framebuffer and the touchscreen
+# 2. Take the screen (TWRP's UI and rb-ui share the framebuffer and the touchscreen), and show the splash at once
 setprop ctl.stop recovery
-sleep 1
-# 3. The model (what is on the phone now; falls back to the one in the image), then rb-ui. If it ever exits (a crash),
-#    it is started again; only after 5 crashes in a row do the base image's own screens come back, as an emergency.
+echo "starting" > $ST
+S="--fb @DISPLAY_DEVICE@ --fb-format @DISPLAY_PIXEL_FORMAT@"
+/system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
+SPLASH=$!
+# 3. What TWRP may not have mounted yet: /cache, and the SD card (the MMC disk whose type is SD; its first partition)
+B=/rb/bin
+if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
+    mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache
+fi
+if ! grep -q " @STORAGE_SD@ " /proc/mounts; then
+    echo "looking for the SD card" > $ST
+    for d in /sys/block/mmcblk*; do
+        [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
+        n=$(basename $d); p=/dev/block/${n}p1; [ -e $p ] || p=/dev/block/$n
+        t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
+        case $t in vfat|exfat|ext4|f2fs) mkdir -p @STORAGE_SD@; mount -t $t $p @STORAGE_SD@ ;; esac
+    done
+fi
+# 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
+#    If rb-ui ever exits (a crash), it is started again; only after 5 crashes in a row do the base image's own
+#    screens come back, as an emergency.
 n=0
 while [ $n -lt 5 ]; do
     sh /system/bin/rb-model.sh > /tmp/rb-model.txt 2>/tmp/rb-model.err || cp /rb/model.txt /tmp/rb-model.txt
-    /system/bin/rb-ui --model /tmp/rb-model.txt --fb @DISPLAY_DEVICE@ --fb-format @DISPLAY_PIXEL_FORMAT@ \
-        --touch-name "@INPUT_TOUCH_NAME@" $UP >> /tmp/rb-ui.log 2>&1
+    [ -n "$SPLASH" ] && { kill $SPLASH; wait $SPLASH 2>/dev/null; SPLASH=""; }
+    /system/bin/rb-ui --model /tmp/rb-model.txt $S --touch-name "@INPUT_TOUCH_NAME@" $UP >> /tmp/rb-ui.log 2>&1
     echo "rb-ui exited with $?" >> /tmp/rb-ui.log
     UP=""; n=$((n + 1)); sleep 1
 done

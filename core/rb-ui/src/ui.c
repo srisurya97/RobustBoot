@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <stdio.h>
 #include <string.h>
+#include "brand.h"
 
 /* Palette */
 #define C_BG      0x0e1116
@@ -46,7 +47,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS, SCR_SPLASH };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -4580,65 +4581,148 @@ static lv_obj_t *build_wifi_pass(void) {
 #ifndef RB_BUILD
 #define RB_BUILD "local build"
 #endif
-static void about_row(lv_obj_t *c, const char *k, const char *v) {
-    lv_obj_t *r = row(c, 12);
-    lv_obj_set_style_pad_ver(r, 6, 0);
-    text(r, k, &lv_font_montserrat_24, C_MUTED);
-    spacer(r);
-    lv_obj_t *l = text(r, v, &lv_font_montserrat_24, C_TEXT);
-    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_max_width(l, W * 3 / 5, 0);
+/* RobustBoot's brand: a dark blue background with a soft light streak, thin steel-blue name, Roboto and Roboto Mono
+ * (tools/ui/make-assets.py). About and the splash share it. */
+#define B_NAME  0x3d6a8c   /* the name, the markers */
+#define B_LABEL 0x7a8590
+#define B_HEAD  0x5d646b   /* "design principles" */
+#define B_MONO  0xaab3bb
+#define B_FAINT 0x3a434b
+static lv_obj_t *brand_base(void) {
+    lv_obj_t *s = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(s, lv_color_hex(0x03070a), 0);
+    lv_obj_set_scrollable(s, false);
+    lv_obj_t *bg = lv_image_create(s);
+    lv_image_set_src(bg, &rb_bg);
+    lv_obj_set_size(bg, W, H);
+    lv_image_set_inner_align(bg, LV_IMAGE_ALIGN_STRETCH);   /* a blur: stretching it cannot be seen */
+    lv_image_set_antialias(bg, true);
+    lv_obj_set_clickable(bg, false);
+    return s;
+}
+static lv_obj_t *btext(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t color, bool right) {
+    lv_obj_t *l = lv_label_create(p);
+    lv_label_set_text(l, t);
+    lv_obj_set_style_text_font(l, f, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    if (right) { lv_obj_set_width(l, LV_PCT(100)); lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0); }
+    return l;
+}
+static lv_obj_t *bcol(lv_obj_t *p, int gap) {
+    lv_obj_t *c = lv_obj_create(p);
+    lv_obj_remove_style_all(c);
+    lv_obj_set_size(c, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(c, gap, 0);
+    return c;
 }
 
 static lv_obj_t *build_about(void) {
-    lv_obj_t *s = scroll_screen("About", SCR_SETTINGS);
-    lv_obj_t *h = card(s);
-    lv_obj_set_flex_align(h, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_ver(h, 36, 0);
-    /* the mark: a rounded tile with RB, on a ring */
-    lv_obj_t *ring = box(h, C_CARD, 80);
-    lv_obj_set_size(ring, 168, 168);
-    lv_obj_set_style_border_width(ring, 4, 0);
-    lv_obj_set_style_border_color(ring, lv_color_hex(C_ACCENT), 0);
-    lv_obj_set_style_border_opa(ring, LV_OPA_50, 0);
-    lv_obj_t *tile = box(ring, C_ACCENT, 34);
-    lv_obj_set_size(tile, 120, 120);
-    lv_obj_center(tile);
-    lv_obj_set_style_bg_grad_color(tile, lv_color_hex(C_GREEN), 0);
-    lv_obj_set_style_bg_grad_dir(tile, LV_GRAD_DIR_VER, 0);
-    lv_obj_center(text(tile, "RB", &lv_font_montserrat_48, 0xffffff));
-    lv_obj_t *nm = text(h, "RobustBoot", &lv_font_montserrat_48, C_TEXT);
-    lv_obj_set_style_margin_top(nm, 16, 0);
-    text(h, "Recovery and boot manager", &lv_font_montserrat_24, C_MUTED);
-    lv_obj_t *cr = row(h, 10);
-    lv_obj_set_width(cr, LV_SIZE_CONTENT);
-    chip(cr, "Version " RB_VERSION, C_ACCENT);
-    chip(cr, LV_SYMBOL_OK " Write guard on", C_GREEN);
+    lv_obj_t *s = brand_base();
+    lv_obj_t *c = bcol(s, 0);   /* the content scrolls over the still background */
+    lv_obj_set_size(c, W, H);
+    lv_obj_set_style_pad_hor(c, 26, 0);
+    lv_obj_set_style_pad_ver(c, 18, 0);
+    lv_obj_set_scrollable(c, true);
+    lv_obj_set_scrollbar_mode(c, LV_SCROLLBAR_MODE_OFF);
 
-    lv_obj_t *c = card(s);
-    char t[96];
-    about_row(c, "Developer", "srisurya");
-    about_row(c, "Version", RB_VERSION);
-    about_row(c, "Build", RB_BUILD);
-    snprintf(t, sizeof t, "%s (%s)", rb_get("device_name", "?"), rb_get("codename", "?"));
-    about_row(c, "Device", t);
-    about_row(c, "Kernel", rb_get("kernel", "?"));
-    snprintf(t, sizeof t, "LVGL %d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
-    about_row(c, "Interface", t);
+    lv_obj_t *top = lv_obj_create(c);   /* "about", tap to go back */
+    lv_obj_remove_style_all(top);
+    lv_obj_set_size(top, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(top, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(top, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(top, 14, 0);
+    btext(top, LV_SYMBOL_LEFT, &lv_font_montserrat_28, B_LABEL, false);
+    btext(top, "about", &rb_font_reg_80, 0xf0f4f8, false);
+    lv_obj_set_ext_click_area(top, 16);
+    on_tap(top, SCR_SETTINGS);
 
-    lv_obj_t *w = card(s);
-    text(w, "What it does", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(w, "Backup and restore, install any OS alone or alongside others, and a boot menu to start them.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *g = lv_obj_create(c); lv_obj_remove_style_all(g); lv_obj_set_size(g, 1, H > W ? H / 5 : 40);
+    btext(c, "RobustBoot", &rb_font_light_88, B_NAME, true);
 
-    lv_obj_t *b = card(s);
-    text(b, "Built with", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(b, "LVGL, BusyBox, e2fsprogs, f2fs-tools, exfatprogs, dosfstools, gptfdisk, kexec-tools, wpa_supplicant, "
-                 "libarchive, zstd; TWRP base image.",
-              &lv_font_montserrat_20, C_MUTED);
+    g = lv_obj_create(c); lv_obj_remove_style_all(g); lv_obj_set_size(g, 1, 70);
+    lv_obj_t *vb = lv_obj_create(c);   /* version | built by */
+    lv_obj_remove_style_all(vb);
+    lv_obj_set_size(vb, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(vb, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(vb, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+    lv_obj_t *l = bcol(vb, 6), *r = bcol(vb, 6);
+    lv_obj_set_width(l, LV_SIZE_CONTENT);
+    lv_obj_set_width(r, LV_SIZE_CONTENT);
+    lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    btext(l, "version", &rb_font_reg_28, B_LABEL, false);
+    btext(l, RB_VERSION, &rb_font_light_56, 0xf0f4f8, false);
+    btext(r, "built by", &rb_font_reg_28, B_LABEL, false);
+    btext(r, "srisurya", &rb_font_light_56, 0xf0f4f8, false);
 
-    lv_obj_t *f = text(s, "Made by srisurya", &lv_font_montserrat_20, C_MUTED);
-    lv_obj_set_width(f, LV_PCT(100));
-    lv_obj_set_style_text_align(f, LV_TEXT_ALIGN_CENTER, 0);
+    g = lv_obj_create(c); lv_obj_remove_style_all(g); lv_obj_set_size(g, 1, 80);
+    btext(c, "design principles", &rb_font_reg_48, B_HEAD, true);
+    lv_obj_t *pl = bcol(c, 30);
+    lv_obj_set_style_pad_top(pl, 34, 0);
+    static const char *const P[] = {"productive", "robust", "creative", "interesting"};
+    for (unsigned i = 0; i < 4; i++) {
+        lv_obj_t *pr = lv_obj_create(pl);
+        lv_obj_remove_style_all(pr);
+        lv_obj_set_size(pr, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(pr, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(pr, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(pr, 22, 0);
+        btext(pr, P[i], &rb_font_mono_24, B_MONO, false);
+        lv_obj_t *sq = lv_obj_create(pr);
+        lv_obj_remove_style_all(sq);
+        lv_obj_set_size(sq, 10, 10);
+        lv_obj_set_style_bg_color(sq, lv_color_hex(B_NAME), 0);
+        lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
+    }
+
+    g = lv_obj_create(c); lv_obj_remove_style_all(g); lv_obj_set_size(g, 1, 90);
+    btext(c, "\xc2\xa9 2026 srisurya. all rights reserved.", &rb_font_mono_18, B_FAINT, true);
+    char t[160];
+    snprintf(t, sizeof t, "build %s  lvgl %d.%d.%d", RB_BUILD, LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
+    lv_obj_t *bl = btext(c, t, &rb_font_mono_18, 0x2a3138, true);
+    lv_obj_set_style_pad_top(bl, 10, 0);
+    return s;
+}
+
+/* The splash: RobustBoot starting (rb-ui --splash, until the model is built), and as a picture in TWRP's own splash
+ * (made from this screen's preview), so the first thing on the screen is RobustBoot. Status: /tmp/rb-start.status */
+static lv_obj_t *splash_status;
+static void splash_tick(lv_timer_t *t) {
+    (void)t;
+    char l[120];
+    if (splash_status && !rb_read_line("/tmp/rb-start.status", l, sizeof l) && l[0] &&
+        strcmp(l, lv_label_get_text(splash_status))) lv_label_set_text(splash_status, l);
+}
+static lv_obj_t *build_splash(void) {
+    lv_obj_t *s = brand_base();
+    lv_obj_t *mid = bcol(s, 26);
+    lv_obj_set_flex_align(mid, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_align(mid, LV_ALIGN_CENTER, 0, -H / 14);
+    btext(mid, "RobustBoot", &rb_font_light_88, B_NAME, false);
+    lv_obj_t *st = lv_obj_create(mid);
+    lv_obj_remove_style_all(st);
+    lv_obj_set_size(st, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(st, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(st, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(st, 16, 0);
+    lv_obj_t *sq = lv_obj_create(st);
+    lv_obj_remove_style_all(sq);
+    lv_obj_set_size(sq, 10, 10);
+    lv_obj_set_style_bg_color(sq, lv_color_hex(B_NAME), 0);
+    lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
+    splash_status = btext(st, "starting", &rb_font_mono_24, B_MONO, false);
+
+    lv_obj_t *foot = bcol(s, 8);
+    lv_obj_set_style_pad_hor(foot, 26, 0);
+    lv_obj_align(foot, LV_ALIGN_BOTTOM_MID, 0, -30);
+    lv_obj_t *vb = lv_obj_create(foot);
+    lv_obj_remove_style_all(vb);
+    lv_obj_set_size(vb, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(vb, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(vb, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
+    btext(vb, "version " RB_VERSION, &rb_font_reg_28, B_LABEL, false);
+    btext(vb, "built by srisurya", &rb_font_reg_28, B_LABEL, false);
+    if (live) lv_timer_create(splash_tick, 250, NULL);
     return s;
 }
 
@@ -5164,9 +5248,10 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"about", build_about},
     {"wifi", build_wifi},
     {"wifi-password", build_wifi_pass},
+    {"splash", build_splash},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
-_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_WIFI_PASS + 1, "SCREENS[] does not match the screen enum");
+_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_SPLASH + 1, "SCREENS[] does not match the screen enum");
 
 /* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
  * or left, wireless switched, cable plugged). Only screens that show adb state are redrawn. */
@@ -5263,6 +5348,8 @@ bool rb_ui_key_first(void) {
     return true;
 }
 void rb_ui_keys(lv_group_t *g) { keys = g; keys_fill(lv_screen_active()); }   /* after the first screen */
+
+int rb_ui_splash_screen(void) { return current = SCR_SPLASH; }
 
 lv_obj_t *rb_ui_build(int i) {
     npicks = 0;

@@ -177,7 +177,7 @@ static uint32_t tick_ms(void) {
 int main(int argc, char **argv) {
     const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
     const char *accel = NULL, *settings = "/cache/robustboot/settings.conf";
-    bool power_up = false;   /* started from the boot partition at power-up: the boot menu (or the default system) */
+    bool power_up = false, splash = false;   /* started from the boot partition at power-up: the boot menu (or the default system) */
     int w = 720, h = 1280;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--model") && i + 1 < argc) model = argv[++i];
@@ -189,6 +189,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--accel") && i + 1 < argc) accel = argv[++i];
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings = argv[++i];
         else if (!strcmp(argv[i], "--power-up")) power_up = true;
+        else if (!strcmp(argv[i], "--splash")) splash = true;   /* RobustBoot starting: the splash until killed */
         else if (!strcmp(argv[i], "--width") && i + 1 < argc) w = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--height") && i + 1 < argc) h = atoi(argv[++i]);
         else { fprintf(stderr, "usage: see the top of main.c\n"); return 2; }
@@ -234,6 +235,10 @@ int main(int argc, char **argv) {
     lv_linux_fbdev_set_force_refresh(d, true);
     lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(0x3b82f6), lv_color_hex(0x22c55e), true,
                                                   &lv_font_montserrat_24));
+    if (splash) {   /* no input: it only shows /tmp/rb-start.status, and rb-ui-start.sh stops it */
+        lv_screen_load(rb_ui_build(rb_ui_splash_screen()));
+        for (;;) usleep(lv_timer_handler() * 1000);
+    }
     if (touch) {
         lv_indev_t *in = lv_evdev_create(LV_INDEV_TYPE_POINTER, touch);
         if (in) fix_touch_range(in, touch);
