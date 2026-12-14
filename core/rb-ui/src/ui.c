@@ -291,13 +291,6 @@ static int load_boots(void);
 static int default_boot(void);
 typedef struct { char id[24], name[48], kind[12], kernel[64], where[96], flags[32]; } boot_entry;
 static const char *boot_image_of(const boot_entry *b);
-/* Boot in RAM: a boot image file (or a ROM zip's boot.img) started with kexec, like "fastboot boot": nothing is
- * written, and the next restart is the phone as it was. Set from Files or Install; empty: start a boot item. */
-static char ram_img[300], ram_name[160];
-static int ram_back = SCR_FILES;
-static void ram_boot_cb(lv_event_t *e);
-static bool is_boot_image(const char *dir, const char *name);
-static uint32_t boot_ramdisk_bytes(const char *dir, const char *name);
 static boot_entry BOOTS[8];
 static int nboots;
 static bool magisk_installed(void);
@@ -1115,23 +1108,8 @@ static lv_obj_t *build_file(void) {
         on_tap(button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
         wrap_text(d, "Runs the package's installer, like TWRP. Its signature and contents are shown before anything "
                      "is written.", &lv_font_montserrat_20, C_MUTED);
-        lv_obj_add_event_cb(button(d, LV_SYMBOL_PLAY "  Boot its kernel in RAM", C_CARD, C_ACCENT, 72), ram_boot_cb,
-                            LV_EVENT_CLICKED, (void *)(intptr_t)SCR_FILES);
     } else if (!strcmp(k, "img")) {
-        if (is_boot_image(cwd, e->name)) {
-            lv_obj_add_event_cb(button(d, LV_SYMBOL_PLAY "  Boot in RAM", C_ACCENT, 0xffffff, 84), ram_boot_cb,
-                                LV_EVENT_CLICKED, (void *)(intptr_t)SCR_FILES);
-            wrap_text(d, "Like fastboot boot: starts it without writing anything, to try it before flashing.",
-                      &lv_font_montserrat_20, C_MUTED);
-            /* Tested on the first device (docs/BOOT-MENU.md): a 3.4 MiB ramdisk starts; a 17 MiB one (TWRP and other recovery images, or the same
-             * kernel with its ramdisk padded to 17 MiB) restarts the phone into the installed system instead. */
-            if (boot_ramdisk_bytes(cwd, e->name) > (8u << 20))
-                wrap_text(d, LV_SYMBOL_WARNING "  Large ramdisk (like a recovery image): these do not start this way "
-                             "yet; the phone restarts into what is installed. Nothing is written either way.",
-                          &lv_font_montserrat_20, C_AMBER);
-        }
-        on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", is_boot_image(cwd, e->name) ? C_CARD : C_ACCENT,
-                      is_boot_image(cwd, e->name) ? C_TEXT : 0xffffff, 84), SCR_FLASH);
+        on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
     }
     const char *names[6] = {LV_SYMBOL_COPY " Copy", LV_SYMBOL_CUT " Move", LV_SYMBOL_EDIT " Rename",
                             LV_SYMBOL_SETTINGS " chmod", LV_SYMBOL_KEYBOARD " Terminal", LV_SYMBOL_TRASH " Delete"};
@@ -1495,14 +1473,6 @@ static lv_obj_t *build_install(void) {
     zip_writes_card(s, inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new"),
                     inst_target < nboots ? &BOOTS[inst_target] : NULL);
 
-    if (e) {
-        lv_obj_t *rc = card(s);
-        lv_obj_add_event_cb(button(rc, LV_SYMBOL_PLAY "  Try its kernel in RAM first", C_CARD2, C_ACCENT, 64),
-                            ram_boot_cb, LV_EVENT_CLICKED, (void *)(intptr_t)SCR_INSTALL);
-        wrap_text(rc, "Starts the zip's boot.img with the system installed now; nothing is written. Useful for a "
-                      "kernel or a same-version update, not for a different system.", &lv_font_montserrat_20, C_MUTED);
-    }
-
     lv_obj_t *o = card(s);
     text(o, "Options", &lv_font_montserrat_28, C_TEXT);
     toggle_row(o, "Verify the signature", "Shows who signed the zip before anything is written", true);
@@ -1738,21 +1708,8 @@ static void recovery_card(lv_obj_t *s) {
     button(rc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot as recovery", C_CARD2, C_TEXT, 72);
 }
 
-/* Boot in RAM: try a boot or recovery image (or a ROM zip's kernel) without flashing it */
-static void ram_card(lv_obj_t *s) {
-    lv_obj_t *c = card(s);
-    lv_obj_t *r = row(c, 12);
-    text(r, LV_SYMBOL_PLAY, &lv_font_montserrat_28, C_ACCENT);
-    text(r, "Boot in RAM", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, "Try a boot image, a recovery image or a ROM zip's kernel before flashing it, like fastboot boot: it "
-                 "is started from memory and nothing is written. A restart brings back what is installed.",
-              &lv_font_montserrat_20, C_MUTED);
-    on_tap(button(c, LV_SYMBOL_DIRECTORY "  Choose a file", C_CARD2, C_TEXT, 64), SCR_INSTALL_FROM);
-}
-
 static lv_obj_t *build_boot(void) {
     lv_obj_t *s = scroll_screen("Boot", SCR_HOME);
-    ram_img[0] = 0;
     load_boots();
     /* What is running right now, and where it came from */
     lv_obj_t *c = card(s);
@@ -1786,7 +1743,6 @@ static lv_obj_t *build_boot(void) {
             wrap_text(bp, "Without a restart: its kernel is loaded from the boot partition and started (kexec). "
                           "Nothing is written.", &lv_font_montserrat_20, C_MUTED);
         }
-        ram_card(s);
         multiboot_gate(s);
         on_tap(button(s, LV_SYMBOL_LIST "  Partitions and systems", C_CARD, C_TEXT, 72), SCR_LAYOUT);
         recovery_card(s);
@@ -1807,8 +1763,6 @@ static lv_obj_t *build_boot(void) {
     lv_obj_set_flex_grow(show, 1);
     on_tap(show, SCR_BOOTMENU);
     on_tap(button(m, LV_SYMBOL_LIST "  Partitions and systems", C_CARD2, C_TEXT, 68), SCR_LAYOUT);
-
-    ram_card(s);
 
     lv_obj_t *p = card(s);
     text(p, "At power-up", &lv_font_montserrat_28, C_TEXT);
@@ -3578,53 +3532,15 @@ static void boot_poll_cb(lv_timer_t *t) {
 static void boot_leave(lv_event_t *e) {
     (void)e;
     boot_run = -1;
-    int back = ram_img[0] ? ram_back : SCR_BOOT;
-    ram_img[0] = 0;
-    lv_async_call(go_now, (void *)(intptr_t)back);
-}
-/* "Boot in RAM" on a file (an image, or a zip: user data = the screen to come back to) */
-static void ram_boot_cb(lv_event_t *e) {
-    if (sel_entry < 0 || sel_entry >= nent) return;
-    snprintf(ram_img, sizeof ram_img, "%s/%s", cwd, ENT[sel_entry].name);
-    snprintf(ram_name, sizeof ram_name, "%s%s", ENT[sel_entry].name,
-             !strcmp(rb_file_kind(ENT[sel_entry].name), "zip") ? " (its boot.img)" : "");
-    ram_back = (int)(intptr_t)lv_event_get_user_data(e);
-    boot_run = -1;
-    lv_async_call(go_now, (void *)(intptr_t)SCR_BOOTING);
-}
-/* an Android boot image starts with "ANDROID!" (the PC preview cannot look: it says yes) */
-static bool is_boot_image(const char *dir, const char *name) {
-    if (!live) return true;
-    char p[400], m[8] = {0};
-    snprintf(p, sizeof p, "%s/%s", dir, name);
-    FILE *f = fopen(p, "rb");
-    bool ok = f && fread(m, 1, 8, f) == 8 && !memcmp(m, "ANDROID!", 8);
-    if (f) fclose(f);
-    return ok;
-}
-/* the ramdisk size in a boot image header (offset 16); 0 when unknown */
-static uint32_t boot_ramdisk_bytes(const char *dir, const char *name) {
-    if (!live) return 0;
-    char p[400];
-    unsigned char h[20];
-    snprintf(p, sizeof p, "%s/%s", dir, name);
-    FILE *f = fopen(p, "rb");
-    bool ok = f && fread(h, 1, 20, f) == 20;
-    if (f) fclose(f);
-    return ok ? (uint32_t)h[16] | (uint32_t)h[17] << 8 | (uint32_t)h[18] << 16 | (uint32_t)h[19] << 24 : 0;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BOOT);
 }
 
 static lv_obj_t *build_booting(void) {
     lv_obj_t *s = screen_base();
-    const boot_entry *b = NULL;
-    bool ram = ram_img[0];
-    if (!ram) {
-        load_boots();
-        if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
-        if (sel_boot < 0) return build_boot();
-        b = &BOOTS[sel_boot];
-    }
-    int run_id = ram ? 1000 : sel_boot;
+    load_boots();
+    if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
+    if (sel_boot < 0) return build_boot();
+    const boot_entry *b = &BOOTS[sel_boot];
     spacer(s);
     lv_obj_t *col = column(box(s, C_BG, 0), 6);
     lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);
@@ -3637,25 +3553,15 @@ static lv_obj_t *build_booting(void) {
     lv_obj_set_style_arc_color(sp, lv_color_hex(C_CARD2), LV_PART_MAIN);
     lv_obj_set_style_margin_bottom(sp, 24, 0);
     char t[200];
-    snprintf(t, sizeof t, ram ? "Starting in RAM" : "Starting %s", ram ? "" : b->name);
+    snprintf(t, sizeof t, "Starting %s", b->name);
     text(col, t, &lv_font_montserrat_36, C_TEXT);
-    if (ram) {
-        lv_obj_t *fn = wrap_text(col, ram_name, &lv_font_montserrat_20, C_TEXT);
-        lv_obj_set_width(fn, LV_PCT(100));
-        lv_obj_set_style_text_align(fn, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_t *nw = wrap_text(col, "Nothing is written. Restarting the phone brings back what is installed.",
-                                 &lv_font_montserrat_20, C_GREEN);
-        lv_obj_set_width(nw, LV_PCT(100));
-        lv_obj_set_style_text_align(nw, LV_TEXT_ALIGN_CENTER, 0);
-    } else {
-        snprintf(t, sizeof t, "from %s", b->where);
-        text(col, t, &lv_font_montserrat_20, C_MUTED);
-    }
+    snprintf(t, sizeof t, "from %s", b->where);
+    text(col, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *c = card(s);
-    const char *img = ram ? ram_img : boot_image_of(b);
+    const char *img = boot_image_of(b);
     if (live && img) {
-        if (boot_run != run_id) {   /* start it once; redraws only read the progress */
-            boot_run = run_id;
+        if (boot_run != sel_boot) {   /* start it once; redraws only read the progress */
+            boot_run = sel_boot;
             unlink("/tmp/rb-boot.status");
             char cmd[300];
             snprintf(cmd, sizeof cmd, "/system/bin/sh /system/bin/rb-kexec-boot.sh '%s' >/dev/null 2>&1 &", img);
@@ -3713,14 +3619,14 @@ static lv_obj_t *build_booting(void) {
         text(r, i < 3 ? LV_SYMBOL_OK : LV_SYMBOL_RIGHT, &lv_font_montserrat_24, i < 3 ? C_GREEN : C_ACCENT);
         text(r, steps[i], &lv_font_montserrat_24, C_TEXT);
     }
-    if (b && strstr(b->flags, "default") == NULL && rb_get_int("bootmenu_remember", 1))
+    if (strstr(b->flags, "default") == NULL && rb_get_int("bootmenu_remember", 1))
         text(c, LV_SYMBOL_SAVE "  Saved as the default", &lv_font_montserrat_20, C_GREEN);
     spacer(s);
     lv_obj_t *n = text(s, live ? "Not installed yet: there is nothing to start" : "Preview: nothing is started",
                        &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(n, LV_PCT(100));
     lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_add_event_cb(button(s, "Back", C_CARD, C_MUTED, 72), boot_leave, LV_EVENT_CLICKED, NULL);
+    on_tap(button(s, "Back", C_CARD, C_MUTED, 72), SCR_BOOT);
     return s;
 }
 

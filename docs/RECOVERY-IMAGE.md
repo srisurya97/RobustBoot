@@ -39,7 +39,8 @@ fastbootd and EDL are not.
 
 Later flashes the same day: `robustboot-recovery-2026-12-14b.img` (kexec start), then
 `robustboot-recovery-2026-12-14c.img` (sha256 `b92d0d7f...`: pinned title bar), then
-`robustboot-recovery-2026-12-14d.img` (sha256 `28f38e8c...`: what the zip writes, auto-rotate), each tested with `fastboot boot` first and
+`robustboot-recovery-2026-12-14d.img` (sha256 `28f38e8c...`: what the zip writes, auto-rotate), then `-14e` (Boot in RAM, since removed) and
+`robustboot-recovery-2026-12-14f.img` (sha256 `f3656747...`), each tested with `fastboot boot` first and
 read back after flashing. See docs/TESTS.md.
 
 ## Putting TWRP back

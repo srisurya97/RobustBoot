@@ -62,12 +62,3 @@ Bugs found and fixed while testing:
 | Settings > Orientation > Landscape | the screen turns, every screen is laid out for 1280 x 720, taps and scrolling land where shown |
 | Landscape, then reboot into recovery | comes back in landscape (`/cache/robustboot/settings.conf`) |
 | Auto-rotate | santoni: no readable accelerometer in recovery (behind the ADSP); the switch says so and the chosen orientation is used. The sensor path is untested on a phone that has one |
-
-## 2026-12-14: Boot in RAM (`robustboot-recovery-2026-12-14e.img`, sha256 `58d89220...`)
-
-| Test | Result |
-|---|---|
-| Files > SD card > boot-lineage.img (LineageOS's boot.img) > Boot in RAM | "Starting in RAM ... Nothing is written"; LineageOS up in 67 s |
-| Files > the LineageOS zip > Boot its kernel in RAM | boot.img unpacked into /tmp; LineageOS up in 68 s |
-| Boot > Boot in RAM > Choose a file | opens Install's storage list, then Files |
-| TWRP 3.7.1 image > Boot in RAM | warning shown (large ramdisk); when started anyway the phone restarts into LineageOS; see BOOT-MENU.md |

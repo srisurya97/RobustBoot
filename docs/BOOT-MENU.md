@@ -267,31 +267,11 @@ accelerometer, else an input device marked as an accelerometer; with none (santo
 orientation is used. The display is turned in software by LVGL, touches are turned to match, and the screen is laid out
 again for 1280 x 720.
 
-## Boot in RAM
+## kexec limit: large ramdisks
 
-Like `fastboot boot`, from the phone: a boot image is started from memory with kexec and nothing is written; a restart
-brings back what is installed. To try an image before flashing it.
-
-- Files: an `.img` that is an Android boot image (starts with `ANDROID!`) gets **Boot in RAM**; a ROM zip gets **Boot its
-  kernel in RAM** (its `boot.img` is unpacked into /tmp). Install has **Try its kernel in RAM first**. Boot has a
-  **Boot in RAM** card that opens the file picker.
-- rb-kexec-boot.sh takes the image file (or the zip). The command line is the bootloader's around the image's own;
-  only the bootloader's `androidboot.mode` is left out, so a recovery image keeps its own `androidboot.mode=recovery`.
-  `DTB=<file>` passes a device tree to kexec (a test hook; default: the running one).
-
-Tested on santoni (2026-12-14): LineageOS's boot.img from the SD card, and from inside the LineageOS zip: up in 67-68 s.
-
-**Not working yet: large ramdisks.** TWRP 3.7.1 (17 MiB ramdisk) does not start: the phone restarts cold into the
-installed system (nothing written). What was ruled out, one test each:
-
-| Tried | Result |
-|---|---|
-| TWRP's own device tree (the image's matching DTB, memory node and /chosen copied from the running tree) | restart |
-| The newer kernel (RobustBoot's own recovery image: 4.19.325 + the TWRP-based ramdisk) | restart |
-| LineageOS's kernel + the TWRP-based ramdisk | restart |
-| **LineageOS's kernel + its own ramdisk zero-padded to 17 MiB** (it starts at 3.4 MiB) | **restart**: size alone |
-| `--no-checks` (no sha256 in purgatory), and the watchdog's `disable` (reads 0 before and after) | restart |
-| `--mem-min=0xa0000000` (everything in the second RAM bank) | restart |
-
-No kernel log of the failed start reaches pstore. Next: find the size threshold, try the watchdog through its own
-driver call, and a serial console or a ramoops write from purgatory. Until then the UI warns on ramdisks over 8 MiB.
+Found 2026-12-14 on the first device: a boot image whose ramdisk is 17 MiB (TWRP 3.7.1 and other recovery images) does
+not start with kexec: the phone restarts cold into what is installed (nothing written). LineageOS's kernel with its own
+3.4 MiB ramdisk zero-padded to 17 MiB fails the same way, so the size alone causes it. Ruled out, one test each: the
+image's own device tree (memory node and /chosen copied in), the kernel version, `--no-checks`, the watchdog's sysfs
+`disable`, `--mem-min=0xa0000000`. No log of the failed start reaches pstore. A boot item with a large ramdisk will hit
+this until it is solved.
