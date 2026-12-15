@@ -2,6 +2,7 @@
  * live adb state (adb.h); nothing here knows a device. */
 #include "ui.h"
 #include "ostypes.h"
+#include <signal.h>
 #include <stdarg.h>
 #include <time.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <ctype.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include "brand.h"
@@ -51,6 +53,10 @@ enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
        SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_ADD, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS, SCR_RB_UPDATE, SCR_BI_DELETE, SCR_ADD_DISK, SCR_ADD_ROOM, SCR_ADD_OK, SCR_PART_NEW, SCR_SPLASH };
 static int current = SCR_HOME;
+/* starting a system: from the power-up boot menu (or at power-up directly) it starts at once; from anywhere else
+ * in RobustBoot it is asked first (a tap there was taken for a start by mistake) */
+static int boot_from = SCR_BOOTMENU;
+static bool boot_confirmed;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
  * tap's own event leaves LVGL's input handling pointing at a deleted object (taps then stop working), so the
@@ -61,6 +67,7 @@ static void go_now(void *p) {
     int prev = current;
     int32_t y = old ? lv_obj_get_scroll_y(old) : 0;
     current = (int)(intptr_t)p;
+    if (current == SCR_BOOTING && prev != SCR_BOOTING) { boot_from = prev; boot_confirmed = false; }
     lv_obj_t *s = rb_ui_build(current);
     lv_screen_load(s);
     keys_fill(s);
@@ -1091,12 +1098,26 @@ static void op_runv(int back, int argc, const char *const *argv) {
     for (int i = 0; i < argc; i++) sh_arg(cmd, sizeof cmd, argv[i]);
     op_start(back, cmd);
 }
+/* an operation of rb-do.sh is running: its lock names a live process */
+static bool op_busy(void) {
+    char b[32];
+    ssize_t n = readlink("/tmp/rb-op.lock", b, sizeof b - 1);   /* a link naming the process */
+    if (n <= 0) return false;
+    b[n] = 0;
+    int pid = atoi(b);
+    return pid > 0 && kill(pid, 0) == 0;
+}
 static void op_start(int back, const char *cmd) {
     op_back = back;
     op_was_install = false;   /* an install sets it after starting */
     op_reloaded = false;
     op_t0 = 0;
     op_disk[0] = 0;
+    if (live && op_busy()) {   /* one operation at a time (rb-do.sh refuses a second): the running one is shown */
+        fprintf(stderr, "rb-ui: an operation is running: not started: %s\n", cmd);
+        lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+        return;
+    }
     if (live) {
         unlink("/tmp/rb-op.status");
         unlink("/tmp/rb-op.exit");
@@ -1918,6 +1939,7 @@ typedef struct {
     const char *cmd;              /* install | install-item | install-zip */
 } inst_plan;
 static bool inst_fmt_data;        /* format the target's data partition first (TWRP: wipe before installing) */
+static bool inst_fmt_set;         /* inst_fmt_data decided for this target: from then on it is the user's switch */
 static bool inst_adb;             /* Ubuntu Touch: developer mode (ADB) on from the first start */
 static bool inst_remake;          /* remake the target's own partitions for this zip (all of them erased, TWRP-style) */
 static inst_plan IP;
@@ -3217,7 +3239,7 @@ static int part_entry(const rb_dpart *q) {
 static bool whole_ok(int i) {   /* it may be taken whole, on its own terms (the gap rule: whole_set) */
     const rb_dpart *p = &DK.part[i];
     int first;
-    if (p->gap || rb_hidden(p->name) || part_users(p->name, &first) || slot_of_part(i) >= 0) return false;
+    if (p->gap || !p->name[0] || rb_hidden(p->name) || part_users(p->name, &first) || slot_of_part(i) >= 0) return false;
     if (!strcmp(p->name, "cache") || !strcmp(p->name, "boot") || !strcmp(p->name, "recovery")) return false;
     char w[40], kl[400];
     snprintf(w, sizeof w, " %s ", p->name);
@@ -4673,6 +4695,8 @@ static void fit_card(lv_obj_t *s) {
             snprintf(sub, sizeof sub, "The zip expects %s there; it is %s now: format it, or the zip may stop.",
                      IP.datafs, now[0] ? now : "empty");
         else sub[0] = 0;
+        /* on at first when the zip needs it (another filesystem there than the zip expects); the user may turn it off */
+        if (!inst_fmt_set) { if (sub[0]) inst_fmt_data = true; inst_fmt_set = true; }
         flag_switch(c, t, sub[0] ? sub : NULL, &inst_fmt_data);
     }
     if (IP.own) {   /* TWRP's way, for this system alone: its partitions removed and made again for the zip */
@@ -5409,6 +5433,7 @@ static void into_cb(lv_event_t *e) {
     inst_phone = inst_into == INTO_PHONE;
     if (inst_into >= 0) inst_target = inst_into;
     inst_fmt_data = inst_into == INTO_PHONE;   /* another system's data would not start there */
+    inst_fmt_set = false;
     inst_remake = false;
     lv_async_call(go_now, (void *)(intptr_t)SCR_INSTALL);
 }
@@ -5481,6 +5506,7 @@ static lv_obj_t *build_install_one(void) {
         inst_phone = inst_into == INTO_PHONE;
         if (inst_into >= 0) inst_target = inst_into;
         inst_fmt_data = inst_into == INTO_PHONE;
+        inst_fmt_set = false;
         inst_wipe = rb_setting_int("install_wipe_cache", 0);
         inst_reboot = rb_setting_int("install_reboot", 0);
     }
@@ -6054,12 +6080,39 @@ static void boot_leave(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_BOOT);
 }
 
+static void boot_yes_cb(lv_event_t *e) {
+    (void)e;
+    boot_confirmed = true;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BOOTING);
+}
+static void boot_no_cb(lv_event_t *e) {
+    (void)e;
+    boot_run = -1;
+    lv_async_call(go_now, (void *)(intptr_t)(boot_from == SCR_BOOTING ? SCR_BOOT : boot_from));
+}
 static lv_obj_t *build_booting(void) {
     lv_obj_t *s = screen_base();
     load_boots();
     if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
     if (sel_boot < 0) return build_boot();
     const boot_entry *b = &BOOTS[sel_boot];
+    if (boot_from != SCR_BOOTMENU && !boot_confirmed && boot_run != sel_boot) {   /* asked first */
+        spacer(s);
+        char t[220];
+        snprintf(t, sizeof t, "Start %s?", b->name);
+        wrap_text(s, t, &lv_font_montserrat_36, C_TEXT);
+        snprintf(t, sizeof t, "from %s", b->where);
+        wrap_text(s, t, &lv_font_montserrat_20, C_MUTED);
+        lv_obj_t *c = card(s);
+        wrap_text(c, "RobustBoot closes and the phone starts this system. To come back to RobustBoot, restart the phone.",
+                  &lv_font_montserrat_20, C_MUTED);
+        snprintf(t, sizeof t, LV_SYMBOL_PLAY "  Start %s", b->name);
+        lv_obj_t *y = button(s, t, C_CARD2, C_GREEN, 76);
+        lv_obj_add_event_cb(y, boot_yes_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *n = button(s, LV_SYMBOL_CLOSE "  Cancel", C_CARD, C_TEXT, 64);
+        lv_obj_add_event_cb(n, boot_no_cb, LV_EVENT_CLICKED, NULL);
+        return s;
+    }
     spacer(s);
     lv_obj_t *col = column(box(s, C_BG, 0), 6);
     lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);

@@ -2,6 +2,7 @@
 #include "disks.h"
 #include "model.h"
 #include <ctype.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -92,6 +93,21 @@ static void load_live(rb_disks *d) {
             while (u && fgets(v, sizeof v, u))
                 if (!strncmp(v, "PARTNAME=", 9)) { v[strcspn(v, "\n")] = 0; snprintf(p->name, sizeof p->name, "%s", v + 9); }
             if (u) fclose(u);
+            if (!p->name[0]) {   /* added without a restart (partx): the kernel has no name yet; its by-name link has */
+                DIR *bd = opendir("/dev/block/by-name");
+                struct dirent *de;
+                while (bd && (de = readdir(bd))) {
+                    char lp[300], tg[128];
+                    if (de->d_name[0] == '.') continue;
+                    snprintf(lp, sizeof lp, "/dev/block/by-name/%s", de->d_name);
+                    ssize_t n = readlink(lp, tg, sizeof tg - 1);
+                    if (n <= 0) continue;
+                    tg[n] = 0;
+                    const char *b = strrchr(tg, '/');
+                    if (!strcmp(b ? b + 1 : tg, name)) { snprintf(p->name, sizeof p->name, "%s", de->d_name); break; }
+                }
+                if (bd) closedir(bd);
+            }
             snprintf(path, sizeof path, "/dev/block/%s", name);
             rb_fs_probe(path, p->fs, sizeof p->fs);
         }

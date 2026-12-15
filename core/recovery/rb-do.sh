@@ -85,7 +85,14 @@ dev_of() {   # a by-name partition or a /dev/block path -> the block device
     $B/busybox readlink -f "$d"
 }
 name_of() {  # block device -> its GPT name (empty for a whole disk or an unnamed partition)
-    sed -n 's/^PARTNAME=//p' /sys/class/block/$(basename "$1")/uevent 2>/dev/null
+    _nn=$(sed -n 's/^PARTNAME=//p' /sys/class/block/$(basename "$1")/uevent 2>/dev/null)
+    if [ -z "$_nn" ] && [ -e /sys/class/block/$(basename "$1")/partition ]; then
+        # added without a restart (partx): the kernel has no name yet; the by-name link made with it has
+        for _nl in $BYNAME/*; do
+            [ "$(basename "$($BB readlink "$_nl")")" = "$(basename "$1")" ] && { _nn=$(basename "$_nl"); break; }
+        done
+    fi
+    echo "$_nn"
 }
 class_of() { # GPT name -> protected / identity / other
     [ -n "$1" ] || { echo other; return; }
@@ -391,7 +398,14 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
             [ -s $w/property_contexts ] && : > /property_contexts && pc=1 &&
                 binds="$binds && $BB mount --bind $w/property_contexts /property_contexts"
         fi
-        PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && cd $w && ./update-binary 3 3 '$1'" \
+        # Older installers (Android 7) crash reading /proc/mounts once it lists 32 mounts or more (santoni, base
+        # LineageOS 14.1: SIGSEGV at unmount("/system")); TWRP has far fewer. In the installer's own namespace only,
+        # what it never needs is detached: cgroups, apex, linkerconfig, pstore, binder, firmware, two /mnt tmpfs,
+        # and /data (the phone's userdata: a zip that finds /data mounted would use it instead of its own).
+        trim="/dev/blkio /dev/cg2_bpf /dev/cpuctl /acct /dev/cpuset /dev/memcg /dev/stune /apex /linkerconfig"
+        trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /data"
+        untrim=""; for m in $trim; do untrim="$untrim $BB umount -l $m 2>/dev/null;"; done
+        PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && ./update-binary 3 3 '$1'" \
             3>$w/pipe >> $LOG 2>&1; _r=$?
         [ -n "$pc" ] && rm -f /property_contexts
     else
@@ -743,12 +757,12 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
     args="" news="" rooms=" "; free=1
     while read -r ln; do
         case "$ln" in new=*) ;; *) continue ;; esac
-        set -- ${ln#new=}; nm=$1; bytes=$2; fs=$3; aft=""
+        set -- ${ln#new=}; pnm=$1; bytes=$2; fs=$3; aft=""
         for _a in $4 $5; do case $_a in after=*) aft=${_a#after=} ;; esac; done
         [ -n "$fs" ] || fail "plan line without a filesystem: $ln"
-        echo "$nm" | grep -qE '^[A-Za-z0-9_]{1,35}$' || fail "bad partition name: $nm"
-        [ -e $BYNAME/$nm ] && fail "a partition named $nm exists already"
-        [ "$(class_of $nm)" = other ] || fail "$nm is a reserved name"
+        echo "$pnm" | grep -qE '^[A-Za-z0-9_]{1,35}$' || fail "bad partition name: $pnm"
+        [ -e $BYNAME/$pnm ] && fail "a partition named $pnm exists already"
+        [ "$(class_of $pnm)" = other ] || fail "$pnm is a reserved name"
         if [ -n "$aft" ]; then
             echo "$aft" | grep -qE '^[A-Za-z0-9_]{1,35}$' || fail "bad after=: $aft"
             case "$rooms" in *" $aft "*) eval "pos=\$RP_$aft limit=\$RL_$aft" ;;
@@ -757,7 +771,7 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
             [ -n "$dpos$dlim" ] || fail "no unallocated space on $disk"
             pos=$dpos; limit=$dlim
         fi
-        case "$pos$limit" in *[!0-9]*|"") fail "no room for $nm on $disk" ;; esac
+        case "$pos$limit" in *[!0-9]*|"") fail "no room for $pnm on $disk" ;; esac
         while case "$used" in *" $free "*) true ;; *) false ;; esac; do free=$((free + 1)); done
         [ $free -le $max ] || fail "the partition table has no free entry (it holds $max)"
         case $bytes in rest) sec=$(( (limit + 1 - (pos + al - 1) / al * al) / al * al )) ;;
@@ -767,11 +781,11 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
         # and the alignment: under 4 MiB over, it is made that much smaller to fit
         if [ $end -gt $limit ] && [ $((end - limit)) -le 8192 ]; then
             sec=$(( (limit + 1 - start) / al * al )); end=$((start + sec - 1))
-            say "ok $nm made $(( sec / 2048 )) MiB, to fit the room"
+            say "ok $pnm made $(( sec / 2048 )) MiB, to fit the room"
         fi
-        [ $sec -ge $al ] && [ $end -le $limit ] || fail "$nm does not fit: needs up to sector $end, room up to $limit"
-        args="$args -n $free:$start:$end -t $free:8300 -c $free:$nm"
-        news="$news $free:$nm:$fs"; used="$used$free "
+        [ $sec -ge $al ] && [ $end -le $limit ] || fail "$pnm does not fit: needs up to sector $end, room up to $limit"
+        args="$args -n $free:$start:$end -t $free:8300 -c $free:$pnm"
+        news="$news $free:$pnm:$fs"; used="$used$free "
         if [ -n "$aft" ]; then eval "RP_$aft=$((end + 1)) RL_$aft=$limit"; else dpos=$((end + 1)); fi
     done < $plan
     [ -n "$news" ] || fail "the plan adds no partition"
@@ -921,6 +935,19 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
 # the item's data and metadata partitions; its command line names its super partition.
 RBLP=${RBLP:-$B/rb-lp}
 plan_get() { sed -n "s/^$1=//p" "$2" | head -1; }
+# ext4 checked read-only. One finding is accepted: "Padding at end of inode bitmap is not set", left by Android's
+# make_ext4fs in the system images of Android 7 and older (cosmetic: e2fsck would only set those bits). Any other
+# finding fails.
+ext4_check() {
+    echo "+ $B/e2fsck -fn $1" >> $LOG
+    _o=$($B/e2fsck -fn "$1" 2>&1); _c=$?
+    echo "$_o" >> $LOG
+    [ $_c = 0 ] && return 0
+    [ $_c = 4 ] || return 1
+    _f=$(echo "$_o" | grep -E "\? no\$" | grep -v "^Padding at end of inode bitmap is not set\. Fix\? no\$")
+    [ -z "$_f" ] && echo "$_o" | grep -q "^Padding at end of inode bitmap is not set" || return 1
+    say "ok $(basename "$1"): checked; only the inode bitmap's end padding is unset (made by Android's make_ext4fs: harmless)"
+}
 put32() { printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $(($3 & 255)) $((($3 >> 8) & 255)) $((($3 >> 16) & 255)) $((($3 >> 24) & 255)))" |
     $BB dd of=$1 bs=1 seek=$2 conv=notrunc 2>/dev/null; }
 fstab_dev() {   # fstab mountpoint -> the by-name partition mounted there ("" if none or not by name)
@@ -1114,7 +1141,7 @@ op_install_item() {
         t=$(fs_of $d)
         case $t in
         erofs) run $B/fsck.erofs $d || fail "$pn: erofs check failed" ;;
-        ext4) run $B/e2fsck -fn $d || fail "$pn: ext4 check failed" ;;
+        ext4) ext4_check $d || fail "$pn: ext4 check failed" ;;
         *) fail "$pn: unknown filesystem '$t'" ;;
         esac
         echo "sha256 $pn $(sha256sum $d | cut -d' ' -f1)" >> $LOG
@@ -1185,9 +1212,37 @@ part_by_path() {   # a device path from another system's config -> the GPT name 
     esac
 }
 map_to() { awk -v n="$1" '$1 == n {print $2; exit}' $w/maps; }
+# a data partition, ext4 or f2fs (hybris-boot's init mounts it without a type: the kernel tells which)
+mount_data() {   # -o opts dev dir
+    for _mt in ext4 f2fs; do run mount -t $_mt -o $2 $3 $4 2>/dev/null && return 0; done
+    return 1
+}
+# Android from before dynamic partitions (7, 8, 9): its boot ramdisk's fstab mounts by-name/system and by-name/userdata.
+# Both are pointed at the item's own (same length, space padded, as fstab_patch does), added as a second ramdisk
+# archive: the original ramdisk stays byte for byte.
+legacy_adapt() {   # boot-in boot-out system-name data-name
+    _lw=/tmp/rb-legacy; rm -rf $_lw; mkdir -p $_lw/x
+    _lf=$(ramdisk_fstab $1 $_lw/x) || exit 1
+    cp $_lw/x/$_lf $_lw/orig
+    for _lm in /system:$3 /data:$4; do
+        _lp=${_lm%%:*}; _ln=${_lm#*:}; _ld=$(fstab_dev $_lw/orig $_lp)
+        [ -n "$_ld" ] || fail "its fstab mounts no by-name partition at $_lp"
+        [ ${#_ln} -le ${#_ld} ] || fail "$_ln is longer than $_ld: the name must fit in place"
+        _lpad=$(printf "%-${#_ld}s" "$_ln")
+        sed -i "s#^\(/dev/block/\([^ \t]*/\)\{0,1\}by-name/\)$_ld\([[:space:]]\)#\1$_lpad\3#" $_lw/x/$_lf
+        # its encryption footer or key may name the partition too (encryptable=/forceencrypt=): pointed the same way
+        sed -i "s#\(=/dev/block/\([^ \t,]*/\)\{0,1\}by-name/\)$_ld\([,[:space:]]\)#\1$_ln\3#g" $_lw/x/$_lf
+    done
+    [ "$(fstab_dev $_lw/x/$_lf /system)" = "$3" ] && [ "$(fstab_dev $_lw/x/$_lf /data)" = "$4" ] ||
+        fail "its fstab does not point at $3 and $4 after the patch"
+    echo "fstab $_lf, patched:" >> $LOG; diff $_lw/orig $_lw/x/$_lf >> $LOG 2>&1
+    chmod 640 $_lw/x/$_lf; rm -f $_lw/orig
+    boot_overlay $1 $2 $_lw/x
+    rm -rf $_lw
+}
 hybris_adapt() {   # boot-in boot-out data-dev: Sailfish-style rootfs in data's .stowaways/<os>, booted by hybris-boot
     _hb=$1; _ho=$2; _hd=$3; _hm=/tmp/rb-hd
-    mkdir -p $_hm; run mount -t ext4 $_hd $_hm || fail "cannot mount the data partition"
+    mkdir -p $_hm; mount_data -o rw $_hd $_hm || fail "cannot mount the data partition"
     _hos=$(ls $_hm/.stowaways 2>/dev/null | head -1); _hr=$_hm/.stowaways/$_hos
     [ -n "$_hos" ] && [ -d $_hr/lib/systemd ] || { umount $_hm; fail "no systemd root file system in .stowaways"; }
     say "ok $_hos root file system: $(du -sm $_hr | cut -f1) MiB"
@@ -1285,7 +1340,7 @@ op_install_zip() {
         grep -qx "$from" $w/names || { say "ok $to: not written by the zip, not checked"; continue; }
         d=$(dev_of $to); t=$(fs_of $d)
         case $t in
-        ext4) run $B/e2fsck -fn $d || fail "$to: ext4 check failed" ;;
+        ext4) ext4_check $d || fail "$to: ext4 check failed" ;;
         f2fs) run $B/fsck.f2fs $d || fail "$to: f2fs check failed" ;;
         erofs) run $B/fsck.erofs $d || fail "$to: erofs check failed" ;;
         *) say "ok $to: ${t:-raw}, not checked" ;;
@@ -1299,11 +1354,20 @@ op_install_zip() {
     kind=""
     if [ -n "$dp" ]; then
         mkdir -p /tmp/rb-hd
-        mount -t ext4 -o ro $(dev_of $dp) /tmp/rb-hd 2>/dev/null && { [ -d /tmp/rb-hd/.stowaways ] && kind=hybris; umount /tmp/rb-hd; }
+        mount_data -o ro $(dev_of $dp) /tmp/rb-hd && { [ -d /tmp/rb-hd/.stowaways ] && kind=hybris; umount /tmp/rb-hd; }
+    fi
+    sp=$(map_to system)
+    if [ -z "$kind" ] && [ -n "$sp" ] && [ -n "$dp" ]; then   # Android before dynamic partitions: build.prop at its top
+        mkdir -p /tmp/rb-hs
+        mount -t ext4 -o ro $(dev_of $sp) /tmp/rb-hs 2>/dev/null &&
+            { [ -f /tmp/rb-hs/build.prop ] || [ -f /tmp/rb-hs/system/build.prop ]; } && kind=android
+        umount /tmp/rb-hs 2>/dev/null
     fi
     case $kind in
     hybris) hybris_adapt $w/boot.out $ni/boot.img $(dev_of $dp); uses="$dp:data$HUSES" ;;
-    *) fail "the installed system is of a kind RobustBoot cannot point at other partitions yet (known: hybris)" ;;
+    android) legacy_adapt $w/boot.out $ni/boot.img $sp $dp; uses="$sp:sys,$dp:data"
+             say "ok its fstab mounts $sp as /system and $dp as /data" ;;
+    *) fail "the installed system is of a kind RobustBoot cannot point at other partitions yet (known: hybris, Android 9 and older)" ;;
     esac
     # partitions the plan maps but the system does not mount by name (written by the installer) are its own too
     while read -r from to; do case ",$uses," in *",$to:"*) ;; *) uses="$uses,$to:sys" ;; esac; done < $w/maps
@@ -1641,6 +1705,30 @@ op_delete_file() {
 }
 
 cmd=$1; shift
+# One operation at a time: two installs share /tmp/rb-zitem, the plan file and the partition table (santoni,
+# 2026-12-16: a second install cleared the first one's folder as it stored its boot item). A second one is refused
+# without touching the first one's status; a lock left by a killed run is taken over.
+case $cmd in
+mount|mount-storage) ;;
+*)  # the lock: a link naming this process (making a link fails when one exists; mkdir here does not)
+    [ -d /tmp/rb-op.lock ] && [ ! -L /tmp/rb-op.lock ] && rm -rf /tmp/rb-op.lock   # an older build's lock folder
+    if ! ln -s $$ /tmp/rb-op.lock 2>/dev/null; then
+        lp=$(readlink /tmp/rb-op.lock 2>/dev/null)
+        if [ -n "$lp" ] && kill -0 "$lp" 2>/dev/null; then
+            echo "rb-do: another operation is running (pid $lp): $cmd refused" >&2
+            echo "[$(date +%T)] REFUSED $cmd: another operation is running (pid $lp)" >> $LOG
+            exit 75
+        fi
+        rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
+    fi
+    trap 'rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan' EXIT ;;
+esac
+# a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
+# (the screen, for the next one) cannot change this one halfway
+case $cmd in
+partition|install-item|install-zip|install-sysimg)
+    [ -r "$1" ] && cp "$1" /tmp/rb-op.lock.plan && set -- /tmp/rb-op.lock.plan ;;
+esac
 : > $ST; echo "== rb-do $cmd $* ($(date))" >> $LOG
 case $cmd in
 flash)   [ $# = 2 ] || fail "usage: flash <image> <partition>"; op_flash "$@" ;;

@@ -28,7 +28,7 @@ get_set() { v=$(sed -n "s/^$1=//p" $SET 2>/dev/null | tail -1); echo "${v:-$2}";
 eval "$(awk '$1 ~ /^(protected|identity|skip)$/ { for (i = 2; i <= NF; i++) { n = $i; gsub(/[^A-Za-z0-9_]/, "_", n)
         if (!(n in c)) { c[n] = 1; print "CLS_" n "=" $1 } } }' $PCONF 2>/dev/null)"
 cls() { n=$(echo "$1" | tr -c 'A-Za-z0-9_\n' '_'); eval "c=\${CLS_$n:-normal}"; echo $c; }
-echo "keep=$(awk '$1 == "keep" { for (i = 2; i <= NF; i++) printf "%s ", $i }' $PCONF 2>/dev/null)"   # never deleted
+[ "$1" = --kver ] || echo "keep=$(awk '$1 == "keep" { for (i = 2; i <= NF; i++) printf "%s ", $i }' $PCONF 2>/dev/null)"   # never deleted
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
 u64() { $BB od -An -tu8 -j"$2" -N8 "$1" 2>/dev/null | tr -d ' \n'; }
 
