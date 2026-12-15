@@ -16,6 +16,7 @@
 #include "disks.h"
 #include <stdlib.h>
 #include <unistd.h>
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include "brand.h"
@@ -346,8 +347,12 @@ static int rb_hidden_count(void) {
 
 /* The system whose data is in userdata: the first Android entry of the boot menu. Nothing about the OS is built
  * into RobustBoot; the name comes from the entries (read from the system's own build.prop when it is added). */
+static bool item_own_parts(const char *bootid);
 static const char *data_os(void) {
     load_boots();
+    /* with several Android items: the one in the phone's own partitions (super, userdata), not one with its own */
+    for (int i = 0; i < nboots; i++)
+        if (!strcmp(BOOTS[i].kind, "android") && strcmp(BOOTS[i].id, "new") && !item_own_parts(BOOTS[i].id)) return BOOTS[i].name;
     for (int i = 0; i < nboots; i++) if (!strcmp(BOOTS[i].kind, "android")) return BOOTS[i].name;
     static char held[48];
     if (sscanf(rb_get("boot_holds", ""), "os|%47[^|]", held) == 1) return held;
@@ -1756,6 +1761,8 @@ static lv_obj_t *build_wipe_confirm(void) {
 
 /* Installing: into a boot item that exists (an update), or into a new boot item made in the boot item editor */
 static int inst_target = 0;     /* index into BOOTS */
+static bool role_part(const char *bootid, const char *role, char *out, size_t len);
+static bool item_own_parts(const char *bootid);
 static uint64_t zip_need(char *how, int hl, uint64_t *sysp);
 static void multiboot_gate(lv_obj_t *s);
 static bool bi_just_saved;
@@ -1785,6 +1792,24 @@ static void install_go(void) {
     if (sel_entry < 0 || sel_entry >= nent) return;
     char path[600];
     snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    load_boots();
+    if (inst_target >= 0 && inst_target < nboots && item_own_parts(BOOTS[inst_target].id)) {
+        /* an item with its own partitions: written again there, its data and metadata kept */
+        const char *id = BOOTS[inst_target].id;
+        char sp[40] = "", dp[40] = "", mp[40] = "";
+        role_part(id, "sys", sp, sizeof sp);
+        role_part(id, "data", dp, sizeof dp);
+        role_part(id, "meta", mp, sizeof mp);
+        FILE *f = fopen("/tmp/rb-plan.txt", "w");
+        if (!f) return;
+        fprintf(f, "zip=%s\nitem=%s\nname=%s\nuse=%s sys keep\n", path, id, BOOTS[inst_target].name, sp);
+        if (dp[0]) fprintf(f, "use=%s data keep\n", dp);
+        if (mp[0]) fprintf(f, "use=%s meta keep\n", mp);
+        fclose(f);
+        snprintf(cmd, sizeof cmd, "RB_REPLACE=1 sh /system/bin/rb-do.sh install-item /tmp/rb-plan.txt");
+        op_start(SCR_HOME, cmd);
+        return;
+    }
     snprintf(cmd, sizeof cmd, "RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d RB_REBOOT=%d sh /system/bin/rb-do.sh install",
              inst_keep_boot, inst_wipe, inst_reboot);
     sh_arg(cmd, sizeof cmd, path);
@@ -2138,8 +2163,16 @@ static void rb_install_rec_cb(lv_event_t *e) { (void)e; op_run(SCR_BOOT, "rb-ins
 static void recovery_card(lv_obj_t *s) {
     lv_obj_t *rc = card(s);
     text(rc, "Recovery partition", &lv_font_montserrat_28, C_TEXT);
-    if (strstr(rb_get("booted_from", ""), "recovery")) {
+    const char *mine = rb_get("rb_label", ""), *rec = rb_get("recovery_label", "");
+    if (strstr(rb_get("booted_from", ""), "recovery") && (!mine[0] || !strcmp(mine, rec))) {
         text(rc, "Now: RobustBoot (running from it)", &lv_font_montserrat_20, C_MUTED);
+        return;
+    }
+    if (rb_get("recovery_label", NULL)) {   /* RobustBoot, another build: this one was started from RAM */
+        char t2[200];
+        snprintf(t2, sizeof t2, "Now: RobustBoot %s. Running now: %s, started from a computer (RAM only).",
+                 rec[0] ? rec : "(older build, no label)", mine[0] ? mine : "another build");
+        wrap_text(rc, t2, &lv_font_montserrat_20, C_MUTED);
         return;
     }
     char t[96];
@@ -2516,6 +2549,28 @@ static const char *uses_role(const char *bootid, const char *part) {
         }
     }
     return NULL;
+}
+
+/* The partition a boot item uses for a role ("sys", "data", "meta"); false if none */
+static bool role_part(const char *bootid, const char *role, char *out, size_t len) {
+    const char *v;
+    size_t l = strlen(bootid);
+    for (int k = 0; (v = rb_get_n("bootuses", k)); k++) {
+        if (strncmp(v, bootid, l) || v[l] != '|') continue;
+        char buf[400];
+        snprintf(buf, sizeof buf, "%s", v + l + 1);
+        for (char *sv, *t = strtok_r(buf, ",", &sv); t; t = strtok_r(NULL, ",", &sv)) {
+            char *c = strchr(t, ':');
+            if (c && !strcmp(c + 1, role)) { *c = 0; snprintf(out, len, "%s", t); return true; }
+        }
+    }
+    return false;
+}
+/* An item in partitions of its own (its system is not the phone's super): installed and updated by install-item */
+static bool item_own_parts(const char *bootid) {
+    char sp[40];
+    const char *ph = rb_get("super_name", "");
+    return ph[0] && role_part(bootid, "sys", sp, sizeof sp) && strcmp(sp, ph);
 }
 
 
@@ -3616,6 +3671,125 @@ static lv_obj_t *build_layout(void) {
 
 /* Checkpoints before installing into a new boot item: sizes per role, every partition touched, the shrink, the
  * snapshot, and an acknowledgement */
+/* ---- The plan, as rb-do.sh install-item reads it (see there) ----
+ * New partitions are named for the item's number n (2, 3 ...): super<n>, data<n>, md<n>, cache<n>, part<n>_<i>.
+ * Short on purpose: the data and metadata names replace the zip's (userdata, oem / metadata) in its fstab in place. */
+static bool part_exists(const char *name) {
+    for (int i = 0; i < DK.nparts; i++) if (!strcmp(DK.part[i].name, name)) return true;
+    return false;
+}
+static int plan_num(void) {
+    char a[16], b[16], c[16];
+    for (int n = 2; n < 100; n++) {
+        snprintf(a, sizeof a, "super%d", n); snprintf(b, sizeof b, "data%d", n); snprintf(c, sizeof c, "md%d", n);
+        if (!part_exists(a) && !part_exists(b) && !part_exists(c)) return n;
+    }
+    return 99;
+}
+static void plan_item_id(char *id, size_t len) {
+    char base[24];
+    size_t k = 0;
+    for (const char *p = bi_name; *p && k < 16; p++) {
+        char ch = (char)tolower((unsigned char)*p);
+        if (isalnum((unsigned char)ch)) base[k++] = ch;
+        else if (k && base[k - 1] != '-') base[k++] = '-';
+    }
+    while (k && base[k - 1] == '-') k--;
+    base[k] = 0;
+    if (!k) snprintf(base, sizeof base, "system");
+    snprintf(id, len, "%s", base);
+    for (int n = 2; n < 100; n++) {
+        bool taken = false;
+        for (int i = 0; i < nboots; i++) taken |= !strcmp(BOOTS[i].id, id);
+        if (!taken) return;
+        snprintf(id, len, "%.20s-%d", base, n);
+    }
+}
+static const char *plan_fs(const bi_slot *sl) {
+    switch (sl->role) {
+    case R_SYSTEM: return "none";                               /* super: the installer writes its own layout */
+    case R_DATA: return sl->fs == 1 ? "f2fs-android" : "ext4";   /* Android's data: encryption and quotas on */
+    case R_META: return "ext4";
+    case R_SWAP: return "none";
+    default: return sl->fs == 1 ? "f2fs" : "ext4";
+    }
+}
+static const char *plan_role_name(int r) {
+    return r == R_SYSTEM ? "sys" : r == R_DATA ? "data" : r == R_META ? "meta" : r == R_CACHE ? "cache" : "other";
+}
+/* Write /tmp/rb-plan.txt from the plan on screen; false with the reason if the backend cannot do it */
+static bool plan_write(const char *zip, char *err, size_t el) {
+    int d = -1;
+    for (int i = 0; i < nsl; i++)
+        if (SL[i].src < 0) {
+            if (d >= 0 && SL[i].disk != d) { snprintf(err, el, "New partitions on two disks: put them on one."); return false; }
+            d = SL[i].disk;
+        }
+    if (shrink_part >= 0 && shrink_part < DK.nparts) {
+        if (d >= 0 && DK.part[shrink_part].disk != d) { snprintf(err, el, "The shrunk partition is on another disk."); return false; }
+        d = DK.part[shrink_part].disk;
+    }
+    load_boots();
+    char id[32];
+    plan_item_id(id, sizeof id);
+    int n = plan_num();
+    FILE *f = fopen("/tmp/rb-plan.txt", "w");
+    if (!f) { snprintf(err, el, "Cannot write the plan file."); return false; }
+    fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, id, bi_name);
+    if (d >= 0) fprintf(f, "disk=%s\n", DK.disk[d].dev);
+    if (shrink_part >= 0 && shrink_part < DK.nparts) {
+        const rb_dpart *p = &DK.part[shrink_part];
+        const char *after = "none";
+        for (int k = 0; k < nboots; k++) {
+            const char *r = uses_role(BOOTS[k].id, p->name);
+            if (r && !strcmp(r, "data") && !strcmp(BOOTS[k].kind, "android")) after = "f2fs-android";
+        }
+        if (!strcmp(after, "none") && (!strcmp(p->fs, "ext4") || !strcmp(p->fs, "f2fs") || !strcmp(p->fs, "vfat") ||
+                                       !strcmp(p->fs, "exfat")))
+            after = p->fs;
+        fprintf(f, "shrink=%s %llu %s\n", p->name, (unsigned long long)(p->bytes - ((uint64_t)shrink_gib << 30)),
+                shrink_keeps() ? "keep" : after);
+    }
+    int other = 0;
+    for (int i = 0; i < nsl; i++) {
+        const bi_slot *sl = &SL[i];
+        if (sl->src < 0) {
+            char nm[24];
+            switch (sl->role) {
+            case R_SYSTEM: snprintf(nm, sizeof nm, "super%d", n); break;
+            case R_DATA: snprintf(nm, sizeof nm, "data%d", n); break;
+            case R_META: snprintf(nm, sizeof nm, "md%d", n); break;
+            case R_CACHE: snprintf(nm, sizeof nm, "cache%d", n); break;
+            default: snprintf(nm, sizeof nm, "part%d_%d", n, ++other); break;
+            }
+            fprintf(f, "new=%s %llu %s %s\n", nm, (unsigned long long)slot_bytes(sl), plan_fs(sl), plan_role_name(sl->role));
+        } else if (sl->src < DK.nparts) {
+            fprintf(f, "use=%s %s %s\n", DK.part[sl->src].name, plan_role_name(sl->role), sl->act == 1 ? "keep" : plan_fs(sl));
+        }
+    }
+    fclose(f);
+    return true;
+}
+static lv_obj_t *rev_err;
+static void rev_go(void) {
+    static char cmd[200];
+    char err[160], zip[700];
+    files_enter();
+    const rb_entry *e = chosen("zip");
+    if (!e) return;
+    snprintf(zip, sizeof zip, "%s/%s", cwd, e->name);
+    if (!plan_write(zip, err, sizeof err)) {
+        if (rev_err) lv_label_set_text(rev_err, err);
+        return;
+    }
+    /* the plan is used up: the next new item starts again from its zip */
+    nsl = 0;
+    shrink_part = -1;
+    plan_from_zip_done = false;
+    snprintf(cmd, sizeof cmd, "sh /system/bin/rb-do.sh install-item /tmp/rb-plan.txt");
+    op_start(SCR_BOOT, cmd);
+}
+
 static lv_obj_t *rev_slide;
 static void rev_ack(lv_event_t *e) {
     lv_obj_t *cb = lv_event_get_target(e);
@@ -3659,6 +3833,11 @@ static lv_obj_t *build_inst_review(void) {
                   C_MUTED);
         if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  Partitions (sized from the zip)", C_CARD2, C_TEXT, 76),
                       SCR_BI_DISK);
+        return s;
+    }
+    if (bi_kind != 0) {
+        wrap_text(card(s), "A zip installs an Android system. A Linux system (root, home) is installed from its "
+                  "image in Boot items > New boot item.", &lv_font_montserrat_24, C_MUTED);
         return s;
     }
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
@@ -3764,6 +3943,8 @@ static lv_obj_t *build_inst_review(void) {
     lv_obj_set_style_text_color(cb, lv_color_hex(C_TEXT), 0);
     lv_obj_add_event_cb(cb, rev_ack, LV_EVENT_VALUE_CHANGED, NULL);
     rev_slide = slide_to(s, "Slide to install");
+    slide_do(rev_slide, rev_go);
+    rev_err = wrap_text(s, "", &lv_font_montserrat_20, C_RED);
     lv_obj_add_state(rev_slide, LV_STATE_DISABLED);
     lv_obj_set_style_opa(rev_slide, LV_OPA_40, 0);
     return s;

@@ -64,6 +64,7 @@ XML
 # Version label in the header's name field: "<VERSION> <yymmddHHMM>" (16 bytes at most). RobustBoot compares
 # the header id (SHA-1 of kernel + ramdisk; the boot copy keeps it) of boot and recovery, and shows this label.
 LABEL="$(cat VERSION) $(date -u +%y%m%d%H%M)"
+printf '%s\n' "$LABEL" > "$T/label.txt"   # the running build knows its own label (/rb/label.txt)
 [ ${#LABEL} -le 16 ] || { echo "version label too long: $LABEL"; exit 1; }
 # gzip: the kernel unpacks it several times faster than the base image's lzma (7.4 s at every start)
 BOOTIMG_CMDLINE="$OWN" BOOTIMG_NAME="$LABEL" RAMDISK_COMPRESSION=${RAMDISK_COMPRESSION:-gzip} python3 tools/host/bootimg.py ramdisk-add "$BASE" "$OUT" \
@@ -72,7 +73,7 @@ BOOTIMG_CMDLINE="$OWN" BOOTIMG_NAME="$LABEL" RAMDISK_COMPRESSION=${RAMDISK_COMPR
   "system/bin/rb-do.sh=core/recovery/rb-do.sh:755" "system/bin/rb-model.sh=core/recovery/rb-model.sh:755" \
   "system/bin/rb-wifi.sh=core/recovery/rb-wifi.sh:755" $WIFI_FILES \
   "rb/device.env=$ENV:644" "rb/partitions.conf=devices/$DEV/partitions.conf:644" \
-  "system/bin/rb-kexec-boot.sh=core/recovery/rb-kexec-boot.sh:755" "rb/own-cmdline.txt=$T/own-cmdline.txt:644" \
+  "system/bin/rb-kexec-boot.sh=core/recovery/rb-kexec-boot.sh:755" "rb/own-cmdline.txt=$T/own-cmdline.txt:644" "rb/label.txt=$T/label.txt:644" \
   "system/bin/rb-ui=$UI:755" "system/bin/rb-ui-start.sh=$T/rb-ui-start.sh:755" \
   "system/etc/init/robustboot.rc=core/recovery/robustboot.rc:644" "rb/model.txt=$MODEL:644"
 python3 tools/host/bootimg.py info "$OUT"

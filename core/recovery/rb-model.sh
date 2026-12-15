@@ -188,6 +188,13 @@ else
     echo "bootimg=${OS_ID:-os}|$bi"
     echo "bootuses=${OS_ID:-os}|$OS_PARTS"
 fi
+# this build's label (header name field, also /rb/label.txt) and the recovery partition's: equal = started from it
+echo "rb_label=$(cat /rb/label.txt 2>/dev/null)"
+[ "$(boot_cmdline $BYNAME/recovery)" = "$(cat /rb/own-cmdline.txt 2>/dev/null)" ] &&
+    echo "recovery_label=$(boot_label $BYNAME/recovery)"
+# the phone's own super partition (dynamic partitions), as the bootloader names it: items with another one have
+# partitions of their own (installed with rb-do.sh install-item)
+echo "super_name=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.super_partition=//p' | tail -1)"
 for it in $ITEMS/*/item; do
     [ -f "$it" ] || continue
     d=$(dirname $it); id=$(basename $d)
