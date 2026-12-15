@@ -3174,12 +3174,140 @@ static void seg(lv_obj_t *m, uint64_t bytes, uint64_t tot, int w, uint32_t col, 
     }
 }
 
+/* ---- Room from more than one partition ----
+ * don_manual: the user chose where the room comes from (Room step): shrink_part first, then xdon[] in the order tapped.
+ * The new partitions go first-fit, in plan order, into the free spaces (largest first), then into the room after each
+ * chosen partition (what it can give, plus the free space right after it). Each chosen one is shrunk by what its share
+ * needs, in whole GiB. The plan names where each goes (new=... after=<partition>): rb-do.sh makes it there. */
+#define MAX_XDON 3
+static int xdon[MAX_XDON], xdon_gib[MAX_XDON], nxd;
+static bool don_manual;
+static int slot_after[16];                /* per slot: the partition (DK index) it goes right after; -1: no room */
+static uint64_t fill_at[RB_MAX_DPARTS];   /* per partition / gap: how much of it the new partitions take */
+static bool is_don(int i) {
+    if (i < 0) return false;
+    if (i == shrink_part) return true;
+    for (int j = 0; j < nxd; j++) if (xdon[j] == i) return true;
+    return false;
+}
+static bool don_keep(int i) {   /* its files kept when shrunk (the first one: as chosen; more: whenever they can be) */
+    char w[160];
+    return keep_ok(&DK.part[i], w, sizeof w) && (i != shrink_part || shrink_keep);
+}
+static int don_max_gib(int i) {   /* the most partition i can give, whole GiB */
+    const rb_dpart *p = &DK.part[i];
+    uint64_t mn = keep_min(p, don_keep(i));
+    return p->bytes > mn ? (int)((p->bytes - mn) >> 30) : 0;
+}
+static int don_gib_of(int i) {   /* what chosen partition i gives (0: not chosen, or not needed) */
+    if (i < 0) return 0;
+    if (i == shrink_part) return shrink_gib;
+    for (int j = 0; j < nxd; j++) if (xdon[j] == i) return xdon_gib[j];
+    return 0;
+}
+/* A chosen partition taken whole (xwhole): removed, its space joins the free space around it. Only one no system
+ * uses, that may be deleted at all, and, on the disk the phone starts from, only when every entry after it in the
+ * table goes too (no gap: the boot stages stop at the first one). */
+static bool xwhole[RB_MAX_DPARTS];
+static int part_entry(const rb_dpart *q) {
+    const char *d = q->dev + strlen(q->dev);
+    while (d > q->dev && d[-1] >= '0' && d[-1] <= '9') d--;
+    return atoi(d);
+}
+static bool whole_ok(int i) {   /* it may be taken whole, on its own terms (the gap rule: whole_set) */
+    const rb_dpart *p = &DK.part[i];
+    int first;
+    if (p->gap || rb_hidden(p->name) || part_users(p->name, &first) || slot_of_part(i) >= 0) return false;
+    if (!strcmp(p->name, "cache") || !strcmp(p->name, "boot") || !strcmp(p->name, "recovery")) return false;
+    char w[40], kl[400];
+    snprintf(w, sizeof w, " %s ", p->name);
+    snprintf(kl, sizeof kl, " %s ", rb_get("keep", ""));
+    return !strstr(kl, w);
+}
+static bool whole_set(int i) {   /* taken whole now: asked for, allowed, and no used entry after it stays */
+    if (!xwhole[i] || !is_don(i) || !whole_ok(i)) return false;
+    int k = DK.part[i].disk, me = part_entry(&DK.part[i]);
+    bool boot_disk = false;
+    for (int j = 0; j < DK.nparts; j++) if (DK.part[j].disk == k && !DK.part[j].gap) boot_disk |= rb_hidden(DK.part[j].name);
+    if (!boot_disk) return true;
+    for (int j = 0; j < DK.nparts; j++) {
+        const rb_dpart *q = &DK.part[j];
+        if (q->disk != k || q->gap || j == i || part_entry(q) < me) continue;
+        if (!(xwhole[j] && is_don(j) && whole_ok(j))) return false;
+    }
+    return true;
+}
+/* Places the new partitions on disk k; true when every one has a place. The disk is walked in order: a room starts
+ * after a partition that stays (what it gives when shrunk, then the free space and the partitions taken whole that
+ * follow it, together). Rooms are filled largest first, each new partition whole into one room. */
+static bool don_layout(int k) {
+    const uint64_t G = 1ull << 30, M = 1ull << 20;
+    enum { NR = RB_MAX_DPARTS };
+    int anc[NR], nrm = 0;
+    uint64_t cap[NR], shr[NR], used[NR];
+    memset(fill_at, 0, sizeof fill_at);
+    int cur = -1;
+    for (int i = 0; i < DK.nparts; i++) {
+        const rb_dpart *p = &DK.part[i];
+        if (p->disk != k) continue;
+        bool freed = p->gap || whole_set(i);
+        if (!freed) {   /* a partition that stays: a room may start after it */
+            cur = nrm < NR ? nrm++ : -1;
+            if (cur < 0) break;
+            anc[cur] = i;
+            shr[cur] = is_don(i) ? (uint64_t)don_max_gib(i) << 30 : 0;
+            cap[cur] = shr[cur];
+            continue;
+        }
+        if (cur < 0) continue;   /* before the first partition: no partition to name it after */
+        cap[cur] += p->bytes;
+    }
+    int ord[NR];
+    for (int r = 0; r < nrm; r++) {   /* largest first; a gap's alignment: 1 MiB less */
+        if (cap[r] > shr[r]) cap[r] = cap[r] - shr[r] > M ? cap[r] - M : shr[r];
+        int at = r;
+        while (at > 0 && cap[ord[at - 1]] < cap[r]) { ord[at] = ord[at - 1]; at--; }
+        ord[at] = r;
+        used[r] = 0;
+    }
+    bool all = true;
+    for (int s = 0; s < nsl && s < 16; s++) {
+        slot_after[s] = -1;
+        if (SL[s].src >= 0 || SL[s].disk != k) continue;
+        uint64_t b = slot_bytes(&SL[s]);
+        int q = 0;
+        while (q < nrm && cap[ord[q]] - used[ord[q]] < b) q++;
+        if (q == nrm) { all = false; continue; }
+        used[ord[q]] += b;
+        slot_after[s] = anc[ord[q]];
+    }
+    for (int r = 0; r < nrm; r++) {   /* what each shrunk one gives (whole GiB), and how full each piece is */
+        int i = anc[r];
+        uint64_t free_ = cap[r] > shr[r] ? cap[r] - shr[r] : 0;   /* the free / removed part of the room */
+        int gib = used[r] > free_ ? (int)((used[r] - free_ + G - 1) / G) : 0;
+        if (i == shrink_part) shrink_gib = gib;
+        for (int j = 0; j < nxd; j++) if (xdon[j] == i) xdon_gib[j] = gib;
+        uint64_t left = used[r], fr = (uint64_t)gib << 30;
+        fill_at[i] = left < fr ? left : fr;
+        left -= fill_at[i];
+        for (int j = i + 1; j < DK.nparts && left; j++) {
+            if (DK.part[j].disk != k) continue;
+            if (!(DK.part[j].gap || whole_set(j))) break;
+            fill_at[j] = left < DK.part[j].bytes ? left : DK.part[j].bytes;
+            left -= fill_at[j];
+        }
+    }
+    return all;
+}
+static void don_reset(void) { nxd = 0; don_manual = false; memset(xwhole, 0, sizeof xwhole); }
+
 /* Where rb-do.sh puts a plan's new partitions (part_apply): with a partition shrunk, all into the room after it (what
  * it frees, plus the free space right after it); otherwise all into the disk's largest free space. room_fill(i): how
- * much of partition/gap i is that room. */
+ * much of partition/gap i is that room. (Room chosen by the user: don_layout.) */
 static uint64_t room_fill(int i) {
     const rb_dpart *p = &DK.part[i];
     int k = p->disk;
+    if (don_manual) { don_layout(k); return fill_at[i]; }
     if (shrink_part >= 0 && shrink_part < DK.nparts && DK.part[shrink_part].disk == k) {
         if (i == shrink_part) return (uint64_t)shrink_gib << 30;
         if (p->gap) {   /* the free space right after the shrunk one */
@@ -3228,7 +3356,11 @@ static void disk_map(lv_obj_t *parent, int k, bool pick) {
         const rb_dpart *p = &DK.part[i];
         bool can = pick && !p->gap && !locked_why(p) && !rb_hidden(p->name);
         uint64_t room = p->gap ? p->bytes : 0, keep = p->bytes;
-        if (i == shrink_part) { room = (uint64_t)shrink_gib << 30; keep = p->bytes - room; }
+        if (i == shrink_part || (don_manual && is_don(i))) {
+            if (don_manual) don_layout(k);
+            room = don_manual && whole_set(i) ? p->bytes : (uint64_t)don_gib_of(i) << 30;
+            keep = p->bytes - room;
+        }
         if (!p->gap) {
             rb_human_size(keep, a, sizeof a);
             int first, n = part_users(p->name, &first);
@@ -3323,6 +3455,7 @@ static uint64_t meta_bytes(void) {
     uint32_t m = ZK_ANDROID >= 0 && ZK_ANDROID < n ? T[ZK_ANDROID].meta_mib : 0;
     return (uint64_t)(m ? m : 16) << 20;
 }
+static bool suggest_any;   /* Room: the new partitions planned even when no one partition gives the room */
 static bool suggest_with(suggestion *g, int data_gib) {
     char how[200];
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
@@ -3372,7 +3505,7 @@ static bool suggest_with(suggestion *g, int data_gib) {
             if (sys_of_other || p->bytes < mn || (int)((p->bytes - mn) >> 30) < deficit) continue;
             if (best < 0 || p->bytes > DK.part[best].bytes) best = i;
         }
-        if (best < 0) return false;
+        if (best < 0) { if (suggest_any) { g->shrink = -1; return true; } return false; }
         g->shrink = best;
         g->shrink_gib = deficit;
     }
@@ -3876,7 +4009,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
     zip_legacy_sys = 0;
     int parts = 0;
     if (rb_ostype_of_name(e->name) >= 0) {   /* a set of .tar.xz archives in this folder: their unpacked size */
-        snprintf(cmd, sizeof cmd, "cd '%s' && for f in ubports-*.tar.xz '%s'; do [ -f \"$f\" ] && xz --robot -l \"$f\"; done "
+        snprintf(cmd, sizeof cmd, "cd '%s' && for f in ubports-*.tar.xz '%s'; do [ -f \"$f\" ] && /rb/bin/xz --robot -l \"$f\"; done "
                  "2>/dev/null | awk '$1==\"file\" {s+=$5} END {print s+0}'", cwd, e->name);
         FILE *x = popen(cmd, "r");
         unsigned long long tot = 0;
@@ -4039,6 +4172,7 @@ static void zw_disk(lv_event_t *e) {
     bi_disk = (int)(intptr_t)lv_event_get_user_data(e);
     nsl = 0;
     shrink_part = -1;
+    don_reset();
     plan_from_zip_done = false;
     lv_async_call(go_now, (void *)(intptr_t)current);
 }
@@ -4640,8 +4774,19 @@ static bool plan_write(const char *zip, char *err, size_t el) {
     if (!f) { snprintf(err, el, "Cannot write the plan file."); return false; }
     fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, id, bi_name);
     if (d >= 0) fprintf(f, "disk=%s\n", DK.disk[d].dev);
-    if (shrink_part >= 0 && shrink_part < DK.nparts) {
-        const rb_dpart *p = &DK.part[shrink_part];
+    if (don_manual && d >= 0 && !don_layout(d)) {
+        fclose(f);
+        snprintf(err, el, "Not enough room: take room from another partition, or make it smaller.");
+        return false;
+    }
+    for (int j = -1; j < (don_manual ? nxd : 0); j++) {   /* each one taken whole: removed first */
+        int pi = j < 0 ? shrink_part : xdon[j];
+        if (pi >= 0 && pi < DK.nparts && don_manual && whole_set(pi)) fprintf(f, "delete=%s\n", DK.part[pi].name);
+    }
+    for (int j = -1; j < (don_manual ? nxd : 0); j++) {   /* each partition shrunk (a chosen one not needed: left) */
+        int pi = j < 0 ? shrink_part : xdon[j], gib = j < 0 ? shrink_gib : xdon_gib[j];
+        if (pi < 0 || pi >= DK.nparts || gib <= 0 || (don_manual && whole_set(pi))) continue;
+        const rb_dpart *p = &DK.part[pi];
         const char *after = "none";
         for (int k = 0; k < nboots; k++) {
             const char *r = uses_role(BOOTS[k].id, p->name);
@@ -4650,8 +4795,9 @@ static bool plan_write(const char *zip, char *err, size_t el) {
         if (!strcmp(after, "none") && (!strcmp(p->fs, "ext4") || !strcmp(p->fs, "f2fs") || !strcmp(p->fs, "vfat") ||
                                        !strcmp(p->fs, "exfat")))
             after = p->fs;
-        fprintf(f, "shrink=%s %llu %s\n", p->name, (unsigned long long)(p->bytes - ((uint64_t)shrink_gib << 30)),
-                shrink_keeps() ? "keep" : after);
+        bool kp = j < 0 && !don_manual ? shrink_keeps() : don_keep(pi);
+        fprintf(f, "shrink=%s %llu %s\n", p->name, (unsigned long long)(p->bytes - ((uint64_t)gib << 30)),
+                kp ? "keep" : after);
     }
     int other = 0;
     static char snm[RB_MAX_SLOTS_PW][40];
@@ -4673,8 +4819,11 @@ static bool plan_write(const char *zip, char *err, size_t el) {
             case R_HOME: if (ut && sl->role == R_HOME) { snprintf(nm, sizeof nm, "data%d", n); break; } /* fall through */
             default: snprintf(nm, sizeof nm, "part%d_%d", n, ++other); break;
             }
-            fprintf(f, "new=%s %llu %s %s\n", nm, (unsigned long long)slot_bytes(sl), plan_fs(sl),
+            fprintf(f, "new=%s %llu %s %s", nm, (unsigned long long)slot_bytes(sl), plan_fs(sl),
                     ut && sl->role == R_ROOT ? "sys" : ut && sl->role == R_HOME ? "data" : plan_role_name(sl->role));
+            if (don_manual && i < 16 && slot_after[i] >= 0 && DK.part[slot_after[i]].name[0])
+                fprintf(f, " after=%s", DK.part[slot_after[i]].name);   /* where the Room step put it */
+            fprintf(f, "\n");
             if (i < RB_MAX_SLOTS_PW) snprintf(snm[i], sizeof snm[i], "%s", nm);
         } else if (sl->src < DK.nparts) {
             fprintf(f, "use=%s %s %s\n", DK.part[sl->src].name,
@@ -4738,6 +4887,7 @@ static void rev_go(void) {
     /* the plan is used up: the next new item starts again from its zip */
     nsl = 0;
     shrink_part = -1;
+    don_reset();
     plan_from_zip_done = false;
     char how[200];
     uint64_t sys = 0;
@@ -4756,6 +4906,7 @@ static void rev_go(void) {
 static void add_replan(void) {
     nsl = 0;
     shrink_part = -1;
+    don_reset();
     plan_from_zip_done = false;
     plan_from_zip();
 }
@@ -4994,7 +5145,9 @@ static lv_obj_t *build_add_disk(void) {
     text(nh, t, &lv_font_montserrat_28, C_TEXT);
     wrap_text(nh, how, &lv_font_montserrat_20, C_MUTED);
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
-    int keep_disk = bi_disk, keep_nsl = nsl, keep_shrink = shrink_part;
+    int keep_disk = bi_disk, keep_nsl = nsl, keep_shrink = shrink_part, keep_nxd = nxd;
+    bool keep_man = don_manual;
+    nxd = 0; don_manual = false;
     for (int k = 0; k < DK.ndisks && need; k++) {
         bi_disk = k;
         suggestion g;
@@ -5006,18 +5159,19 @@ static lv_obj_t *build_add_disk(void) {
         text(c, t, &lv_font_montserrat_24, C_TEXT);
         nsl = 0; shrink_part = -1;   /* drawn as it is */
         disk_map(c, k, false);
-        if (!ok) snprintf(t, sizeof t, LV_SYMBOL_CLOSE "  Too small for it, even with space taken from a partition");
+        if (!ok) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  No one partition gives enough: take room from several "
+                                     "(next step)");
         else if (g.shrink < 0) snprintf(t, sizeof t, LV_SYMBOL_OK "  Fits in its free space");
         else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Fits if %d GiB is taken from %s (next step)", g.shrink_gib,
                       pname(&DK.part[g.shrink]));
-        wrap_text(c, t, &lv_font_montserrat_20, !ok ? C_MUTED : g.shrink < 0 ? C_GREEN : C_AMBER);
-        if (ok) {
+        wrap_text(c, t, &lv_font_montserrat_20, !ok ? C_AMBER : g.shrink < 0 ? C_GREEN : C_AMBER);
+        {
             lv_obj_t *b = button(c, k == keep_disk ? "Use this disk  " LV_SYMBOL_RIGHT : "Use this disk", k == keep_disk ?
                                  C_ACCENT : C_CARD2, k == keep_disk ? 0xffffff : C_TEXT, 64);
             lv_obj_add_event_cb(b, add_disk_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
         }
     }
-    bi_disk = keep_disk; nsl = keep_nsl; shrink_part = keep_shrink;
+    bi_disk = keep_disk; nsl = keep_nsl; shrink_part = keep_shrink; nxd = keep_nxd; don_manual = keep_man;
     if (bi_disk >= DK.ndisks) bi_disk = 0;
     return s;
 }
@@ -5034,11 +5188,35 @@ static int room_data_max(void) {   /* the largest userdata the disk can give wit
     add_data_gib = keep;
     return best;
 }
-static void room_untake_cb(lv_event_t *e) {   /* back to the suggestion */
-    (void)e;
-    add_force = -2;
-    add_replan();
+static void room_untake_cb(lv_event_t *e) {   /* room no longer taken from this partition */
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    don_manual = true;
+    if (i >= 0 && i < RB_MAX_DPARTS) xwhole[i] = false;
+    if (i == shrink_part) {
+        shrink_part = nxd ? xdon[0] : -1;
+        shrink_keep = 1;
+        if (nxd) { for (int j = 0; j < nxd - 1; j++) xdon[j] = xdon[j + 1]; nxd--; }
+    } else {
+        for (int j = 0; j < nxd; j++)
+            if (xdon[j] == i) { for (int q = j; q < nxd - 1; q++) xdon[q] = xdon[q + 1]; nxd--; break; }
+    }
     lv_async_call(go_now, (void *)(intptr_t)plan_scr);
+}
+static void room_whole_cb(lv_event_t *e) {
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    if (i >= 0 && i < RB_MAX_DPARTS) xwhole[i] = !xwhole[i];
+    lv_async_call(go_now, (void *)(intptr_t)plan_scr);
+}
+static int room_data_max_manual(int data_slot) {   /* the largest userdata the chosen room holds */
+    int keep = SL[data_slot].gib, lo = 2, hi = (int)(DK.disk[bi_disk].bytes >> 30), best = 2;
+    while (lo <= hi) {
+        int mid = (lo + hi) / 2;
+        SL[data_slot].gib = mid;
+        if (don_layout(bi_disk)) { best = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    SL[data_slot].gib = keep;
+    don_layout(bi_disk);
+    return best;
 }
 
 /* 3: the room for the new system, kept simple: the disk now (tap a partition to take room from it) and after; one
@@ -5052,7 +5230,10 @@ static void room_total_cb(lv_event_t *e) {
     if (room_size_lbl) lv_label_set_text(room_size_lbl, t);
     if (lv_event_get_code(e) != LV_EVENT_RELEASED) return;
     add_data_gib = v - room_sys_gib;
-    add_replan();
+    if (don_manual) {   /* the chosen partitions stay: only the size changes */
+        for (int i = 0; i < nsl; i++)
+            if (SL[i].src < 0 && (SL[i].role == R_DATA || SL[i].role == R_HOME)) { SL[i].gib = add_data_gib; break; }
+    } else add_replan();
     lv_async_call(go_now, (void *)(intptr_t)SCR_ADD_ROOM);
 }
 static lv_obj_t *build_add_room(void) {
@@ -5064,27 +5245,43 @@ static lv_obj_t *build_add_room(void) {
     if (!bi_disk_present(bi_disk)) bi_disk = 0;
     char t[300], a[32], b[32];
     plan_scr = SCR_ADD_ROOM;
-    if (!nsl && !plan_from_zip_done) add_replan();
-    /* a partition tapped in the bar: the room is taken from it, if it can give enough */
+    if (!nsl && !plan_from_zip_done) {
+        add_replan();
+        if (!nsl) {   /* no one partition gives enough: planned anyway, the room is chosen from several */
+            suggest_any = true;
+            add_replan();
+            suggest_any = false;
+            don_manual = true;
+        }
+    }
+    /* a partition tapped in the bar: room is taken from it too (the first tap replaces the suggestion) */
     static char msg[200];
-    if (bi_part >= 0 && bi_part < DK.nparts && DK.part[bi_part].disk == bi_disk && bi_part != shrink_part) {
+    if (bi_part >= 0 && bi_part < DK.nparts && DK.part[bi_part].disk == bi_disk && !(don_manual && is_don(bi_part))) {
         const rb_dpart *p = &DK.part[bi_part];
+        int sys_of = -1;
+        for (int k = 0; k < nboots; k++) {
+            const char *r = uses_role(BOOTS[k].id, p->name);
+            if (r && !strcmp(r, "sys")) sys_of = k;
+        }
         const char *why = rb_hidden(p->name) ? "it is critical" : locked_why(p);
         msg[0] = 0;
         if (p->gap) msg[0] = 0;   /* free space: used anyway */
         else if (why) snprintf(msg, sizeof msg, "%s cannot give room: %s", pname(p), why);
+        else if (sys_of >= 0) snprintf(msg, sizeof msg, "%s cannot give room: it is %s's system", pname(p),
+                                       BOOTS[sys_of].name);
+        else if (slot_of_part(bi_part) >= 0) snprintf(msg, sizeof msg, "%s is one of the new system's partitions",
+                                                      pname(p));
         else {
-            int keep = add_force;
-            add_force = bi_part;
-            add_replan();
-            if (!nsl || shrink_part != bi_part) {
-                snprintf(msg, sizeof msg, "%s cannot give enough room", pname(p));
-                add_force = keep;
-                add_replan();
-            }
+            if (!don_manual) { shrink_part = -1; nxd = 0; don_manual = true; }
+            shrink_keep = 1;
+            if (don_max_gib(bi_part) < 1) snprintf(msg, sizeof msg, "%s has less than 1 GiB to give", pname(p));
+            else if (shrink_part < 0) shrink_part = bi_part;
+            else if (nxd < MAX_XDON) xdon[nxd++] = bi_part;
+            else snprintf(msg, sizeof msg, "At most %d partitions", MAX_XDON + 1);
         }
     }
     bi_part = -1;
+    if (don_manual) don_layout(bi_disk);
 
     lv_obj_t *mc = card(s);
     snprintf(t, sizeof t, "Room for %s on the %s", bi_name, DK.disk[bi_disk].label);
@@ -5096,11 +5293,12 @@ static lv_obj_t *build_add_room(void) {
     lv_obj_set_flex_grow(ht, 1);
     lv_obj_set_width(ht, 1);
     {
-        int ks = nsl, kp = shrink_part;
+        int ks = nsl, kp = shrink_part, kx = nxd;
+        bool km = don_manual;
         text(mc, "Now", &lv_font_montserrat_20, C_MUTED);
-        nsl = 0; shrink_part = -1;
+        nsl = 0; shrink_part = -1; nxd = 0; don_manual = false;
         disk_map(mc, bi_disk, true);
-        nsl = ks; shrink_part = kp;
+        nsl = ks; shrink_part = kp; nxd = kx; don_manual = km;
         text(mc, "After the install", &lv_font_montserrat_20, C_MUTED);
         disk_map(mc, bi_disk, false);
     }
@@ -5129,9 +5327,10 @@ static lv_obj_t *build_add_room(void) {
         int keep_force = add_force, keep_nsl = nsl, keep_shrink = shrink_part, keep_gib = shrink_gib;
         bi_slot keep_sl[sizeof SL / sizeof SL[0]];
         memcpy(keep_sl, SL, sizeof keep_sl);
-        int dmax = room_data_max();
+        int dmax = don_manual ? room_data_max_manual(data_slot) : room_data_max();
         add_force = keep_force; nsl = keep_nsl; shrink_part = keep_shrink; shrink_gib = keep_gib;
         memcpy(SL, keep_sl, sizeof keep_sl);
+        if (don_manual) don_layout(bi_disk);
         int lo = room_sys_gib + 2, hi = room_sys_gib + (dmax > 2 ? dmax : 2), now = room_sys_gib + SL[data_slot].gib;
         if (hi > lo) {
             lv_obj_t *sl_ = lv_slider_create(zc);
@@ -5146,7 +5345,7 @@ static lv_obj_t *build_add_room(void) {
     /* needed: what the zip itself needs (its system, and the least data it starts with), whatever the slider says;
      * available: what the new system gets on the disk now */
     uint64_t needed = data_slot >= 0 ? fixed + (2ull << 30) : total;
-    bool ok = have >= total;
+    bool ok = don_manual ? don_layout(bi_disk) : have >= total;
     rb_human_size(have < total ? have : total, a, sizeof a);
     rb_human_size(needed, b, sizeof b);
     snprintf(t, sizeof t, "Available %s / needed by the zip %s", a, b);
@@ -5159,21 +5358,41 @@ static lv_obj_t *build_add_room(void) {
         snprintf(t, sizeof t, LV_SYMBOL_OK "  %s of free space", a);
         wrap_text(zc, t, &lv_font_montserrat_20, C_TEXT);
     }
-    if (shrink_part >= 0 && shrink_part < DK.nparts && DK.part[shrink_part].disk == bi_disk) {
-        const rb_dpart *p = &DK.part[shrink_part];
+    for (int j = -1; j < (don_manual ? nxd : 0); j++) {   /* each partition room is taken from, with its ✕ */
+        int pi = j < 0 ? shrink_part : xdon[j];
+        if (pi < 0 || pi >= DK.nparts || DK.part[pi].disk != bi_disk) continue;
+        const rb_dpart *p = &DK.part[pi];
+        int gib = don_gib_of(pi);
+        bool kp = don_manual ? don_keep(pi) : shrink_keeps();
+        bool all = don_manual && whole_set(pi);
         lv_obj_t *r = row(zc, 10);
         rb_human_size(p->bytes, a, sizeof a);
-        rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
-        snprintf(t, sizeof t, LV_SYMBOL_OK "  %d GiB from %s (%s " LV_SYMBOL_RIGHT " %s), %s", shrink_gib, pname(p), a, b,
-                 shrink_keeps() ? "its files kept" : "erased");
-        lv_obj_t *l = wrap_text(r, t, &lv_font_montserrat_20, shrink_keeps() ? C_TEXT : C_RED);
+        rb_human_size(p->bytes - ((uint64_t)gib << 30), b, sizeof b);
+        if (all)
+            snprintf(t, sizeof t, LV_SYMBOL_OK "  All %s of %s: the partition is removed, everything in it erased", a,
+                     pname(p));
+        else if (gib > 0)
+            snprintf(t, sizeof t, LV_SYMBOL_OK "  %d GiB from %s (%s " LV_SYMBOL_RIGHT " %s), %s", gib, pname(p), a, b,
+                     kp ? "its files kept" : "erased");
+        else snprintf(t, sizeof t, "%s: not needed (up to %d GiB)", pname(p), don_max_gib(pi));
+        lv_obj_t *l = wrap_text(r, t, &lv_font_montserrat_20, all ? C_RED : gib <= 0 ? C_MUTED : kp ? C_TEXT : C_RED);
         lv_obj_set_flex_grow(l, 1);
         lv_obj_set_width(l, 1);
         lv_obj_t *x = small_button(r, LV_SYMBOL_CLOSE, C_MUTED);
-        lv_obj_add_event_cb(x, room_untake_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_add_event_cb(x, room_untake_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pi);
+        if (don_manual && whole_ok(pi)) {   /* no system uses it: it can go entirely */
+            lv_obj_t *wb = small_button(zc, xwhole[pi] ? "Keep it, smaller" : "Take all of it (remove it)",
+                                        xwhole[pi] ? C_MUTED : C_ACCENT);
+            lv_obj_add_event_cb(wb, room_whole_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pi);
+            if (xwhole[pi] && !all)
+                wrap_text(zc, "Only with every partition after it in the table taken whole too: the phone stops "
+                              "reading its table at a gap.", &lv_font_montserrat_16, C_AMBER);
+        }
     }
-    if (!ok) wrap_text(zc, "Not enough: tap a partition above to take room from it, or make it smaller.",
+    if (!ok) wrap_text(zc, "Not enough: tap more partitions above to take room from them, or make it smaller.",
                        &lv_font_montserrat_20, C_AMBER);
+    else if (don_manual) wrap_text(zc, "Tap another partition to take room from it too.", &lv_font_montserrat_16,
+                                   C_MUTED);
     if (nsl && ok) on_tap(button(s, LV_SYMBOL_OK "  Done", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
     return s;
 }
@@ -5515,6 +5734,13 @@ static lv_obj_t *build_inst_review(void) {
     if (shrink_part >= 0 && shrink_part < DK.nparts && !shrink_keeps()) {
         size_t l = strlen(lose);
         snprintf(lose + l, sizeof lose - l, "%s%s", l ? ", " : "", pname(&DK.part[shrink_part]));
+    }
+    for (int j = -1; don_manual && j < nxd; j++) {
+        int pi = j < 0 ? shrink_part : xdon[j];
+        if (pi < 0 || (j < 0 && !whole_set(pi))) continue;
+        if (!whole_set(pi) && (xdon_gib[j] <= 0 || don_keep(pi))) continue;
+        size_t l = strlen(lose);
+        snprintf(lose + l, sizeof lose - l, "%s%s", l ? ", " : "", pname(&DK.part[pi]));
     }
     /* a checkbox label does not wrap: the details go in a line above it, the box gets a short label */
     lv_obj_t *ack = card(s);

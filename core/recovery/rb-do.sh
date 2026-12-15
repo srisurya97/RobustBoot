@@ -586,7 +586,8 @@ op_rb_install_recovery() {
 # Plan file (rb-ui writes it, one item per line):
 #   disk=<mmcblk0|mmcblk1>
 #   shrink=<name> <new bytes> <fs after: f2fs-android|f2fs|ext4|vfat|exfat|keep-none>
-#   new=<name> <bytes> <fs: f2fs-android|f2fs|ext4|vfat|exfat|none>      (in order, after the shrunk partition)
+#   new=<name> <bytes> <fs: f2fs-android|f2fs|ext4|vfat|exfat|none> [role] [after=<partition>]
+#                                     (in order, after the shrunk partition; after=: right after that one)
 # The table is saved first (sgdisk --backup, /cache/robustboot/gpt/). Only the shrunk entry's end and the new entries
 # change: every other entry is compared byte for byte before and after. The kernel is told without a restart.
 # The shrunk partition is formatted (its old filesystem would claim the old size); userdata also loses its
@@ -1351,7 +1352,7 @@ sysimg_signed() {   # archive: signed by image-signing or device-signing, and no
     fail "$(basename "$1") is not signed by UBports: not installed"
 }
 plan_role() {   # plan role: the partition the plan gives this role (use=<p> <role> ... or new=<p> <size> <fs> <role>)
-    sed -n "s/^use=\([^ ]*\) $2 .*/\1/p; s/^new=\([^ ]*\) [^ ]* [^ ]* $2\$/\1/p" $1 | head -1
+    sed -n "s/^use=\([^ ]*\) $2 .*/\1/p; s/^new=\([^ ]*\) [^ ]* [^ ]* $2\( after=[^ ]*\)\{0,1\}\$/\1/p" $1 | head -1
 }
 op_install_sysimg() {
     plan=$1
@@ -1380,7 +1381,7 @@ op_install_sysimg() {
     sp=$(plan_role $plan sys); dp=$(plan_role $plan data)
     sd=$(dev_of "$sp") || fail "no system partition in the plan"; guard $sd
     dd_=$(dev_of "$dp") || fail "no data partition in the plan"; guard $dd_
-    grep -q "^use=$sp sys ext4\$" $plan || grep -q "^new=$sp .* ext4 sys\$" $plan || fail "the plan must make $sp ext4 (a full image)"
+    grep -q "^use=$sp sys ext4\$" $plan || grep -qE "^new=$sp [^ ]+ ext4 sys( after=[^ ]+)?\$" $plan || fail "the plan must make $sp ext4 (a full image)"
     for x in $sd $dd_; do unmount_dev $x; done
     [ "$($B/blkid -s TYPE -o value $dd_)" = ext4 ] || fail "$dp is not ext4: format it in the plan"
     mkdir -p $w/root/system $w/root/data
