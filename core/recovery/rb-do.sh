@@ -1076,6 +1076,7 @@ op_install_zip() {
 
     say "step Checking its partitions"
     while read -r from to; do
+        grep -qx "$from" $w/names || { say "ok $to: not written by the zip, not checked"; continue; }
         d=$(dev_of $to); t=$(fs_of $d)
         case $t in
         ext4) run $B/e2fsck -fn $d || fail "$to: ext4 check failed" ;;
