@@ -8,6 +8,7 @@
 #   rb-do.sh backup  <folder> <partition>...           raw images + SHA256SUMS, each read back and checked
 #   rb-do.sh restore <folder> <partition>...           checks the files first, writes, reads back
 #   rb-do.sh install <zip>                             runs the zip's own installer (update-binary), like TWRP
+#   rb-do.sh install-zip <plan>                        a zip into its own partitions (map=<its name> <partition> lines)
 #   rb-do.sh can-write <partition|/dev/block/X>        only the write guard: says allowed or refused, writes nothing
 #   rb-do.sh rb-install-boot                           RobustBoot into boot; what boot held becomes the first boot item
 #   rb-do.sh rb-uninstall-boot [item]                  a boot item's image back into boot (default: the default item)
@@ -98,6 +99,9 @@ guard() {    # may this command write this device?
     identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $n holds this phone's identity; only a restore of its own backup writes it" ;;
     esac
     return 0
+}
+disk_of() {   # a partition -> its disk (mmcblk1), for the write speed shown while installing
+    basename "$(dirname "$(readlink -f /sys/class/block/$(basename "$($BB readlink -f "$1")"))")"
 }
 size_of() { $B/busybox blockdev --getsize64 "$1"; }
 fs_of() { $B/blkid -o value -s TYPE "$1" 2>/dev/null; }
@@ -297,11 +301,9 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     r=$(dev_of recovery) && [ "${kr:-1}" = 1 ] && [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] &&
         head -c $(img_bytes $r) $r > /tmp/rb-keep-recovery.img
     say "step Running it"
+    say "watch $(disk_of $BYNAME/boot)"
     mkfifo $w/pipe
-    ( while read -r cmd arg; do
-          case $cmd in ui_print) [ -n "$arg" ] && say "ok $arg" ;; esac
-          echo "updater: $cmd $arg" >> $LOG
-      done < $w/pipe ) &
+    updater_reader $w/pipe &
     reader=$!
     ( cd $w && ./update-binary 3 3 "$z" 3>$w/pipe >> $LOG 2>&1 ); r=$?
     wait $reader
@@ -332,6 +334,18 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ "$RB_WIPE_CACHE" = 1 ] && { say "step Wiping caches"; wipe_cache_keep; rm -rf /data/dalvik-cache 2>/dev/null; say "ok /cache and the ART cache"; }
     if [ "$RB_REBOOT" = 1 ]; then say "done installed: restarting in 3 s"; sync; sleep 3; setprop sys.powerctl reboot,; exit 0; fi
     say "done installed"
+}
+
+# The installer's messages (fd 3): ui_print lines become steps, progress / set_progress become "progress <percent>"
+# (edify: progress <part of the bar> <seconds> starts a new part; set_progress <0..1> is how far into that part)
+updater_reader() {
+    $BB awk -v st=$ST -v lg=$LOG '
+        function pct(p) { p = int(cur * 100); if (p > 100) p = 100; if (p != last) { print "progress " p >> st; fflush(st); last = p } }
+        { print "updater: " $0 >> lg; fflush(lg)
+          a = $0; sub(/^[^ ]* ?/, "", a)
+          if ($1 == "ui_print" && a != "") { print "ok " a >> st; fflush(st) }
+          else if ($1 == "progress") { base += seg; seg = $2 + 0; cur = base; pct() }
+          else if ($1 == "set_progress") { cur = base + seg * ($2 + 0); pct() } }' < "$1"
 }
 
 # ---- RobustBoot in the boot partition ----
@@ -841,11 +855,9 @@ op_install_item() {
     say "ok windows: system = $L0 ($((s0 / 1048576)) MiB)${L1:+, $b1 = $L1 ($((s1 / 1048576)) MiB at $((s0 / 1048576)) MiB)}"
 
     say "step Running the zip's installer"
+    say "watch $(disk_of $sd)"
     mkfifo $w/pipe
-    ( while read -r cmd arg; do
-          case $cmd in ui_print) [ -n "$arg" ] && say "ok $arg" ;; esac
-          echo "updater: $cmd $arg" >> $LOG
-      done < $w/pipe ) &
+    updater_reader $w/pipe &
     reader=$!
     unshare -m sh -c "$BB mount --make-rprivate / && $BB mount --bind $f $BYNAME && cd $w && ./update-binary 3 3 '$z'" \
         3>$w/pipe >> $LOG 2>&1; r=$?
@@ -909,6 +921,200 @@ EOF
     rm -rf $ITEMS/$id.old
     say "ok /data -> $dp${om_:+, /metadata -> $mp}; super -> $sp"
     rm -rf $w
+    say "done ${nm:-$id} is a boot item"
+}
+# ---- install-zip: any installer zip, with the partitions it writes swapped for the plan's ----
+# Plan: zip= item= name= and one map=<name the zip writes> <partition> per partition. boot always goes to a file.
+# The zip's installer runs in its own mount namespace where by-name holds only the mapped partitions and boot: a write
+# to anything else finds no device and stops the installer. Raw paths (/dev/block/mmcblkX...) are refused up front.
+# Afterwards the installed system is adapted to its new partitions (hybris: Sailfish OS and other libhybris ports).
+zip_names() {   # zip -> the by-name partitions its install script names, one per line
+    for _zs in META-INF/com/google/android/updater-script META-INF/com/google/android/update-binary; do
+        $BB unzip -p "$1" $_zs 2>/dev/null | $BB head -c 4000000 | tr -c 'A-Za-z0-9_/.-' '\n' | grep -a 'by-name/' |
+            sed 's#.*by-name/##'
+    done | grep -E '^[A-Za-z0-9_]+$' | sort -u
+}
+boot_overlay() {   # in out dir: in's ramdisk + a second gzip cpio of dir's files (the later file wins on unpack)
+    _oi=$1; _oo=$2; _od=$3
+    _oks=$(u32 $_oi 8); _ors=$(u32 $_oi 16); _oss=$(u32 $_oi 24); _ops=$(u32 $_oi 36)
+    [ "$_oss" = 0 ] || fail "the boot image has a second stage: not handled"
+    _okp=$(( (_oks + _ops - 1) / _ops ))
+    $BB dd if=$_oi bs=$_ops skip=$((1 + _okp)) count=$(( (_ors + _ops - 1) / _ops )) 2>/dev/null | $BB head -c $_ors > $_oo.rd
+    ( cd $_od && find . ! -name . | sed 's#^\./##' | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 ) > $_oo.over
+    { cat $_oo.rd; $BB head -c $(( (4 - _ors % 4) % 4 )) /dev/zero; cat $_oo.over; } > $_oo.rd2
+    _onrs=$(stat -c %s $_oo.rd2)
+    { $BB head -c $((_ops + _okp * _ops)) $_oi; cat $_oo.rd2; $BB head -c $(( (_ops - _onrs % _ops) % _ops )) /dev/zero; } > $_oo
+    put32 $_oo 16 $_onrs
+    [ "$(u32 $_oo 16)" = $_onrs ] || fail "cannot set the ramdisk size"
+    $BB dd if=$_oo bs=$_ops skip=$((1 + _okp)) count=$(( (_onrs + _ops - 1) / _ops )) 2>/dev/null | $BB head -c $_ors |
+        cmp -s - $_oo.rd || fail "the new ramdisk does not start with the original"
+    rm -f $_oo.rd $_oo.over $_oo.rd2
+}
+part_by_path() {   # a device path from another system's config -> the GPT name it has on this phone ("" if unknown)
+    case "$1" in
+    */by-name/*|/dev/disk/by-partlabel/*) echo "${1##*/}" ;;
+    /dev/mmcblk*|/dev/block/mmcblk*|/dev/sd*|/dev/block/sd*) name_of "${1##*/}" ;;
+    esac
+}
+map_to() { awk -v n="$1" '$1 == n {print $2; exit}' $w/maps; }
+hybris_adapt() {   # boot-in boot-out data-dev: Sailfish-style rootfs in data's .stowaways/<os>, booted by hybris-boot
+    _hb=$1; _ho=$2; _hd=$3; _hm=/tmp/rb-hd
+    mkdir -p $_hm; run mount -t ext4 $_hd $_hm || fail "cannot mount the data partition"
+    _hos=$(ls $_hm/.stowaways 2>/dev/null | head -1); _hr=$_hm/.stowaways/$_hos
+    [ -n "$_hos" ] && [ -d $_hr/lib/systemd ] || { umount $_hm; fail "no systemd root file system in .stowaways"; }
+    say "ok $_hos root file system: $(du -sm $_hr | cut -f1) MiB"
+    # its own partitions are named by label: the SD card's number is not the same under every kernel
+    grep -qs 'by-partlabel' $_hr/lib/udev/rules.d/60-persistent-storage.rules ||
+        { umount $_hm; fail "its udev makes no /dev/disk/by-partlabel links: cannot name its partitions"; }
+    HUSES=""
+    for _hu in $_hr/lib/systemd/system/*.mount $_hr/etc/systemd/system/*.mount; do
+        [ -f "$_hu" ] || continue
+        _hw=$(sed -n 's/^What=//p' "$_hu"); _hn=$(part_by_path "$_hw"); [ -n "$_hn" ] || continue
+        _ht=$(sed -n 's/^Where=//p' "$_hu"); _hto=$(map_to "$_hn")
+        if [ -n "$_hto" ]; then
+            sed -i "s#^What=.*#What=/dev/disk/by-partlabel/$_hto#" "$_hu"
+            say "ok $_ht: $_hw ($_hn) -> $_hto"; HUSES="$HUSES,$_hto:sys"
+        else
+            [ -e $BYNAME/$_hn ] || { umount $_hm; fail "$_ht mounts $_hw ($_hn), which this phone does not have"; }
+            if [ "$(class_of $_hn)" = identity ] && ! sed -n 's/^Options=//p' "$_hu" | tr , '\n' | grep -qx ro; then
+                sed -i 's/^Options=\(.\)/Options=ro,\1/; s/^Options=$/Options=ro/' "$_hu"
+                say "ok $_ht: $_hn holds this phone's identity: mounted read-only"
+            else say "ok $_ht: $_hn shared, as it was"; fi
+            HUSES="$HUSES,$_hn:fw"
+        fi
+    done
+    sync; umount $_hm || fail "cannot unmount the data partition"
+    # hybris-boot's init mounts the data partition from a fixed path: it now finds it by name
+    _hw=/tmp/rb-hrd; rm -rf "${_hw:?}"; mkdir -p $_hw/x
+    ramdisk_of $_hb $_hw/rd
+    ( cd $_hw/x && $BB cpio -i init < ../rd 2>/dev/null )
+    grep -q '^mount_stowaways()' $_hw/x/init || fail "the boot image's init is not hybris-boot's (no mount_stowaways)"
+    _hdn=$(name_of $_hd)
+    awk -v n="$_hdn" '{print} /^mount_stowaways\(\) *\{/ {
+        print "    # RobustBoot: the data partition by its name (" n "), on whichever disk it is"
+        print "    i=0; while [ $i -lt 20 ]; do for u in /sys/class/block/*/uevent; do"
+        print "        if grep -qx \"PARTNAME=" n "\" $u; then DEVNAME=; MAJOR=; MINOR=; . $u"
+        print "            [ -b /dev/$DEVNAME ] || mknod /dev/$DEVNAME b $MAJOR $MINOR; DATA_PARTITION=/dev/$DEVNAME; i=99; break; fi"
+        print "    done; [ $i = 99 ] || { sleep 1; i=$((i + 1)); }; done"
+    }' $_hw/x/init > $_hw/init.new
+    grep -q "PARTNAME=$_hdn" $_hw/init.new || fail "cannot patch init"
+    mv $_hw/init.new $_hw/x/init; chmod 755 $_hw/x/init
+    boot_overlay $_hb $_ho $_hw/x
+    rm -rf "${_hw:?}"
+    say "ok its init finds /data by the name $_hdn"
+}
+op_install_zip() {
+    plan=$1
+    [ -r "$plan" ] || fail "no plan $plan"
+    z=$(plan_get zip $plan); id=$(plan_get item $plan); nm=$(plan_get name $plan)
+    say "title Install $(basename "$z") as ${nm:-$id}"
+    echo "$id" | grep -qE '^[a-z0-9][a-z0-9-]{0,39}$' || fail "bad item id: $id"
+    [ -r "$z" ] || fail "cannot read $z"
+    [ -d $ITEMS/$id ] && [ "$RB_REPLACE" != 1 ] && fail "a boot item $id exists already"
+    w=/tmp/rb-zitem; rm -rf "${w:?}"; mkdir -p $w
+
+    say "step Reading the zip"
+    $BB unzip -p "$z" META-INF/com/google/android/update-binary > $w/update-binary 2>>$LOG
+    [ -s $w/update-binary ] || fail "the zip has no installer (META-INF/com/google/android/update-binary)"
+    chmod 755 $w/update-binary
+    for f in updater-script update-binary; do
+        $BB unzip -p "$z" META-INF/com/google/android/$f 2>/dev/null | $BB head -c 4000000 |
+            grep -aoE '/dev/block/(mmcblk|sd[a-z]|dm-)[0-9a-z]*' | head -1 | grep -q . &&
+            fail "its installer writes a raw device path: not installed into its own partitions"
+    done
+    zip_names "$z" > $w/names
+    say "ok it writes: $(tr '\n' ' ' < $w/names)"
+    sed -n 's/^map=//p' $plan > $w/maps
+    for n in $(cat $w/names); do
+        [ $n = boot ] && continue
+        [ -n "$(map_to $n)" ] || fail "the zip writes $n: the plan gives it no partition (map=$n <partition>)"
+    done
+    grep -qx boot $w/names || fail "the zip writes no boot image: nothing to start"
+    # partitions: made by the plan, or there already
+    have=0 want=0
+    for n in $(sed -n 's/^new=//p' $plan | awk '{print $1}'); do want=$((want + 1)); [ -e $BYNAME/$n ] && have=$((have + 1)); done
+    if [ $have = 0 ] && [ $want -gt 0 ]; then part_apply $plan
+    elif [ $have != $want ]; then fail "$have of the plan's $want partitions exist: change the plan"; fi
+    for u in $(sed -n 's/^use=//p' $plan | awk '$3 != "keep" {print $1 ":" $3}'); do
+        ud=$(dev_of ${u%%:*}) || fail "no partition ${u%%:*}"; guard $ud
+        say "step Formatting ${u%%:*}"; unmount_dev $ud; fs_format $ud ${u#*:}; say "ok ${u#*:}"
+    done
+    f=$w/by-name; mkdir -p $f
+    while read -r from to; do
+        d=$(dev_of $to) || fail "no partition $to"; guard $d; unmount_dev $d
+        ln -s $d $f/$from
+    done < $w/maps
+    : > $w/boot.out; ln -s $w/boot.out $f/boot
+    say "ok $(awk '{printf "%s -> %s  ", $1, $2}' $w/maps)boot -> a file"
+
+    say "step Running the zip's installer"
+    say "watch $(disk_of $(dev_of $(awk 'NR==1 {print $2}' $w/maps)))"
+    binds="$BB mount --bind $f $BYNAME"
+    for bd in /dev/block/bootdevice/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name; do
+        [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && binds="$binds && $BB mount --bind $f $(readlink -f $bd)"
+    done
+    # Installers built before Android 8 read properties through /property_contexts (prefix and area, two fields):
+    # made from this system's contexts, shown only inside the installer's namespace
+    pc=""
+    if [ ! -e /property_contexts ]; then
+        cat /*property_contexts /system/etc/selinux/*property_contexts /vendor/etc/selinux/*property_contexts 2>/dev/null |
+            awk '$1 !~ /^#/ && NF >= 2 {print $1, $2}' > $w/property_contexts
+        [ -s $w/property_contexts ] && : > /property_contexts && pc=1 &&
+            binds="$binds && $BB mount --bind $w/property_contexts /property_contexts"
+    fi
+    mkfifo $w/pipe
+    updater_reader $w/pipe &
+    reader=$!
+    PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && cd $w && ./update-binary 3 3 '$z'" \
+        3>$w/pipe >> $LOG 2>&1; r=$?
+    wait $reader
+    [ -n "$pc" ] && rm -f /property_contexts
+    sync
+    [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
+    [ -s $w/boot.out ] || fail "the installer wrote no boot image"
+    say "ok installed"
+
+    say "step Checking its partitions"
+    while read -r from to; do
+        d=$(dev_of $to); t=$(fs_of $d)
+        case $t in
+        ext4) run $B/e2fsck -fn $d || fail "$to: ext4 check failed" ;;
+        f2fs) run $B/fsck.f2fs $d || fail "$to: f2fs check failed" ;;
+        erofs) run $B/fsck.erofs $d || fail "$to: erofs check failed" ;;
+        *) say "ok $to: ${t:-raw}, not checked" ;;
+        esac
+    done < $w/maps
+    say "ok clean"
+
+    say "step Pointing it at its own partitions"
+    dp=$(map_to userdata); [ -n "$dp" ] || dp=$(map_to data)
+    ni=$w/new-item; mkdir -p $ni
+    kind=""
+    if [ -n "$dp" ]; then
+        mkdir -p /tmp/rb-hd
+        mount -t ext4 -o ro $(dev_of $dp) /tmp/rb-hd 2>/dev/null && { [ -d /tmp/rb-hd/.stowaways ] && kind=hybris; umount /tmp/rb-hd; }
+    fi
+    case $kind in
+    hybris) hybris_adapt $w/boot.out $ni/boot.img $(dev_of $dp); uses="$dp:data$HUSES" ;;
+    *) fail "the installed system is of a kind RobustBoot cannot point at other partitions yet (known: hybris)" ;;
+    esac
+    # partitions the plan maps but the system does not mount by name (written by the installer) are its own too
+    while read -r from to; do case ",$uses," in *",$to:"*) ;; *) uses="$uses,$to:sys" ;; esac; done < $w/maps
+    h=$(sha256sum $ni/boot.img | cut -d' ' -f1)
+    disk=$(basename $(dirname $(readlink -f /sys/class/block/$(basename $(dev_of $dp)))))
+    case $disk in mmcblk0) where="Internal eMMC" ;; mmcblk*) where="SD card" ;; *) where="USB drive" ;; esac
+    cat > $ni/item <<EOI
+name=${nm:-$id}
+kind=$kind
+kernel=$(kver_of $ni/boot.img)
+where=$where (its own partitions)
+uses=$uses
+sha256=$h
+EOI
+    mkdir -p $ITEMS; rm -rf "${ITEMS:?}/${id:?}.old"; [ -d $ITEMS/$id ] && mv $ITEMS/$id $ITEMS/$id.old
+    cp -r $ni $ITEMS/$id && [ "$(sha256sum $ITEMS/$id/boot.img | cut -d' ' -f1)" = "$h" ] || fail "cannot write the boot item"
+    rm -rf "${ITEMS:?}/${id:?}.old"
+    rm -rf "${w:?}"
     say "done ${nm:-$id} is a boot item"
 }
 op_delete_snapshot() {
@@ -1027,6 +1233,7 @@ rb-update-boot) op_rb_update_boot ;;
 delete-snapshot) op_delete_snapshot "$1" ;;
 partition) [ $# = 1 ] || fail "usage: partition <plan file>"; op_partition "$1" ;;
 install-item) [ $# = 1 ] || fail "usage: install-item <plan file>"; op_install_item "$1" ;;
+install-zip) [ $# = 1 ] || fail "usage: install-zip <plan file>"; op_install_zip "$1" ;;
 mount) op_mount "$1" ;;
 unmount) op_unmount "$1" ;;
 repair) op_repair "$1" ;;

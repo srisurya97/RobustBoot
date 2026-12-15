@@ -981,6 +981,10 @@ static int op_back = SCR_HOME;
 static bool op_reloaded;
 static long op_log_from;   /* where this operation's part of /tmp/rb-op.log starts */
 static lv_timer_t *op_timer;
+static char op_disk[24];
+static uint64_t op_w0, op_wlast, op_bps;
+static long op_tlast;
+static time_t op_t0;
 static void load_snapshots(void);
 #define MODEL_LIVE "/tmp/rb-model.txt"
 static void model_reload(void) {
@@ -1022,6 +1026,8 @@ static void op_runv(int back, int argc, const char *const *argv) {
 static void op_start(int back, const char *cmd) {
     op_back = back;
     op_reloaded = false;
+    op_t0 = 0;
+    op_disk[0] = 0;
     if (live) {
         unlink("/tmp/rb-op.status");
         unlink("/tmp/rb-op.exit");
@@ -1765,6 +1771,10 @@ static bool role_part(const char *bootid, const char *role, char *out, size_t le
 static bool item_own_parts(const char *bootid);
 static uint64_t zip_need(char *how, int hl, uint64_t *sysp);
 static void multiboot_gate(lv_obj_t *s);
+static uint32_t item_color(int b);
+static void disk_map(lv_obj_t *parent, int k, bool pick);
+static void legend(lv_obj_t *parent);
+#define C_LOCKED 0x2f3542
 static bool bi_just_saved;
 static int bi_back = SCR_BOOT;  /* where the boot item editor returns to */
 
@@ -1793,6 +1803,23 @@ static void install_go(void) {
     char path[600];
     snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
     load_boots();
+    if (inst_target >= 0 && inst_target < nboots && strcmp(BOOTS[inst_target].kind, "android") &&
+        item_own_parts(BOOTS[inst_target].id)) {
+        /* not Android (hybris: Sailfish OS ...): the zip's installer again, into the item's own partitions */
+        const boot_entry *b = &BOOTS[inst_target];
+        char sp[40] = "", dp[40] = "";
+        role_part(b->id, "sys", sp, sizeof sp);
+        role_part(b->id, "data", dp, sizeof dp);
+        FILE *f = fopen("/tmp/rb-plan.txt", "w");
+        if (!f) return;
+        fprintf(f, "zip=%s\nitem=%s\nname=%s\n", path, b->id, b->name);
+        if (dp[0]) fprintf(f, "map=userdata %s\n", dp);
+        if (sp[0]) fprintf(f, "map=system %s\n", sp);
+        fclose(f);
+        snprintf(cmd, sizeof cmd, "RB_REPLACE=1 sh /system/bin/rb-do.sh install-zip /tmp/rb-plan.txt");
+        op_start(SCR_HOME, cmd);
+        return;
+    }
     if (inst_target >= 0 && inst_target < nboots && item_own_parts(BOOTS[inst_target].id)) {
         /* an item with its own partitions: written again there, its data and metadata kept */
         const char *id = BOOTS[inst_target].id;
@@ -1821,6 +1848,11 @@ static void install_clear_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_INSTALL_FROM);
 }
 
+
+static bool zip_chosen_now(void);
+static void target_tile(lv_obj_t *parent, int i, bool isnew);
+static void fit_card(lv_obj_t *s);
+static int plan_num(void);
 static lv_obj_t *build_install(void) {
     lv_obj_t *s = scroll_screen("Install", SCR_FILES);
     files_enter();
@@ -1856,18 +1888,18 @@ static lv_obj_t *build_install(void) {
     load_boots();
     if (bi_just_saved) { inst_target = nboots - 1; bi_just_saved = false; }
     if (inst_target > nboots) inst_target = 0;
-    char t[160];
+    /* one picture per place: each system that can be updated, and a new one with its own partitions */
+    lv_obj_t *gr = row(tg, 12);
+    lv_obj_set_flex_flow(gr, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(gr, 12, 0);
     bool has_new = false;
-    for (int i = 0; i < nboots; i++) {
-        bool isnew = !strcmp(BOOTS[i].id, "new");
+    for (int i = 0; i <= nboots; i++) {
+        bool add = i == nboots, isnew = !add && !strcmp(BOOTS[i].id, "new");
         has_new |= isnew;
-        snprintf(t, sizeof t, isnew ? "%s (new boot item)" : "Update %s", BOOTS[i].name);
-        choice_row(tg, inst_target == i, t, isnew ? BOOTS[i].where : "Its partitions are written again; its data "
-                   "stays", &inst_target, i, SCR_INSTALL);
+        if (add && has_new) break;
+        target_tile(gr, i, add || isnew);
     }
-    if (!has_new)   /* not made yet: choosing it plans one here, from the zip */
-        choice_row(tg, inst_target == nboots, "New boot item (multi-boot)",
-                   "Its own partitions: eMMC, SD card or USB", &inst_target, nboots, SCR_INSTALL);
+    if (zip_chosen_now()) fit_card(s);
     zip_writes_card(s, inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new"),
                     inst_target < nboots ? &BOOTS[inst_target] : NULL);
 
@@ -2794,67 +2826,135 @@ static lv_obj_t *build_bi_edit(void) {
 /* ---- the disk map: existing partitions to scale, with the plan drawn in ----
  * The shrunk partition at its new size, then the new partitions (amber) in the freed room and the gaps, then what is
  * left free (green). Runs of tiny partitions are one grey piece. */
+/* One colour per boot item (in boot menu order); partitions two or more items use (firmware, cache) are "shared" */
+static const uint32_t ITEM_COL[] = {0x3b82f6, 0x06b6d4, 0xec4899, 0x84cc16, 0x6366f1, 0xf97316, 0x14b8a6, 0xe879f9};
+#define C_SHARED 0x94a3b8
+#define C_OTHER  0x475569
+static uint32_t item_color(int b) { return ITEM_COL[b % (int)(sizeof ITEM_COL / sizeof ITEM_COL[0])]; }
+static int part_users(const char *name, int *first) {
+    int n = 0;
+    *first = -1;
+    for (int i = 0; i < nboots; i++)
+        if (strcmp(BOOTS[i].id, "new") && uses_role(BOOTS[i].id, name)) { if (*first < 0) *first = i; n++; }
+    return n;
+}
 static uint32_t part_color(const rb_dpart *p, int idx) {
-    if (!p->gap && rb_hidden(p->name)) return 0x4b5563;
+    if (!p->gap && rb_hidden(p->name)) return C_LOCKED;
     if (idx == bi_part) return 0xa78bfa;
     if (slot_of_part(idx) >= 0) return C_AMBER;
     if (p->gap) return C_GREEN;
-    if (locked_why(p)) return 0x4b5563;
-    for (int i = 0; i < nboots; i++) if (uses_role(BOOTS[i].id, p->name)) return C_ACCENT;
-    return 0x14b8a6;
+    if (locked_why(p)) return C_LOCKED;
+    int first, n = part_users(p->name, &first);
+    if (n > 1) return C_SHARED;
+    if (n == 1) return item_color(first);
+    return C_OTHER;
 }
 
-static void seg(lv_obj_t *m, uint64_t bytes, uint64_t tot, int w, uint32_t col, int pick_idx) {
+/* The disk map's info line (Partitions and systems): what the tapped piece is */
+static lv_obj_t *map_info[4];
+static char map_info_txt[4][32][120];
+static void map_info_cb(lv_event_t *e) {
+    int v = (int)(intptr_t)lv_event_get_user_data(e), k = v >> 8, j = v & 255;
+    if (k < 4 && map_info[k]) lv_label_set_text(map_info[k], map_info_txt[k][j]);
+}
+static int map_nseg;
+/* a piece of the bar, to scale; its name inside when it fits. pick_idx >= 0: tapping picks the partition (plan
+ * screens); info: tapping shows what it is (k = disk) */
+static void seg(lv_obj_t *m, uint64_t bytes, uint64_t tot, int w, uint32_t col, int pick_idx, const char *label,
+                int k, const char *info) {
     if (!bytes) return;
     lv_obj_t *g = box(m, col, 0);
-    lv_obj_set_size(g, LV_MAX(3, (int)(bytes * w / tot)), LV_PCT(100));
+    int gw = LV_MAX(3, (int)(bytes * w / tot));
+    lv_obj_set_size(g, gw, LV_PCT(100));
+    if (label && label[0]) {
+        lv_point_t sz;
+        lv_text_get_size(&sz, label, &lv_font_montserrat_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        if (sz.x + 8 <= gw) {
+            lv_obj_t *l = text(g, label, &lv_font_montserrat_16, col == C_GREEN || col == C_SHARED || col == C_AMBER ||
+                               col == 0x84cc16 ? 0x0e1116 : 0xffffff);
+            lv_obj_center(l);
+        }
+    }
     if (pick_idx >= 0) on_pick(g, SCR_BI_DISK, &bi_part, pick_idx);
+    else if (info && k >= 0 && k < 4 && map_nseg < 32) {
+        snprintf(map_info_txt[k][map_nseg], sizeof map_info_txt[0][0], "%s", info);
+        lv_obj_set_clickable(g, true);
+        lv_obj_add_event_cb(g, map_info_cb, LV_EVENT_CLICKED, (void *)(intptr_t)((k << 8) | map_nseg));
+        map_nseg++;
+    }
 }
 
 static void disk_map(lv_obj_t *parent, int k, bool pick) {
     lv_obj_t *m = box(parent, C_BG, 8);
-    lv_obj_set_size(m, LV_PCT(100), 44);
+    lv_obj_set_size(m, LV_PCT(100), 56);
     lv_obj_set_flex_flow(m, LV_FLEX_FLOW_ROW);
     lv_obj_set_style_pad_all(m, 0, 0);
     lv_obj_set_style_pad_column(m, 2, 0);
     lv_obj_set_style_clip_corner(m, true, 0);
     const int w = W - 4 * PAD - 8;
     uint64_t tot = DK.disk[k].bytes ? DK.disk[k].bytes : 1, run = 0;
+    int nrun = 0;
     uint64_t newb = disk_planned(k, -1);   /* new partitions fill the freed room first, then the gaps */
+    char lab[48], inf[120], a[32];
+    map_nseg = 0;
     for (int i = 0; i <= DK.nparts; i++) {
         bool mine = i < DK.nparts && DK.part[i].disk == k;
         if (i < DK.nparts && !mine) continue;
         bool tiny = mine && DK.part[i].bytes * w / tot < 6;
-        if (tiny) { run += DK.part[i].bytes; continue; }
-        if (run) { seg(m, run, tot, w, 0x4b5563, -1); run = 0; }
+        if (tiny) { run += DK.part[i].bytes; nrun++; continue; }
+        if (run) {
+            rb_human_size(run, a, sizeof a);
+            snprintf(lab, sizeof lab, "%d", nrun);
+            snprintf(inf, sizeof inf, "%d small partitions together, %s (firmware, settings, locked ones)", nrun, a);
+            seg(m, run, tot, w, C_LOCKED, -1, lab, pick ? -1 : k, inf);
+            run = 0; nrun = 0;
+        }
         if (!mine) break;
         const rb_dpart *p = &DK.part[i];
         bool can = pick && !p->gap && !locked_why(p) && !rb_hidden(p->name);
         uint64_t room = p->gap ? p->bytes : 0, keep = p->bytes;
         if (i == shrink_part) { room = (uint64_t)shrink_gib << 30; keep = p->bytes - room; }
-        if (!p->gap) seg(m, keep, tot, w, part_color(p, i), can ? i : -1);
+        if (!p->gap) {
+            rb_human_size(keep, a, sizeof a);
+            int first, n = part_users(p->name, &first);
+            if (rb_hidden(p->name)) snprintf(inf, sizeof inf, "%s, %s: locked (never written here)", pname(p), a);
+            else if (n > 1) snprintf(inf, sizeof inf, "%s, %s: shared by %d systems", pname(p), a, n);
+            else if (n == 1) snprintf(inf, sizeof inf, "%s, %s: %s's %s", pname(p), a, BOOTS[first].name,
+                                      uses_role(BOOTS[first].id, p->name));
+            else snprintf(inf, sizeof inf, "%s, %s%s%s", pname(p), a, p->fs[0] ? ", " : "", p->fs);
+            seg(m, keep, tot, w, part_color(p, i), can ? i : -1, pname(p), pick ? -1 : k, inf);
+        }
         if (room) {
             uint64_t use = newb < room ? newb : room;
             newb -= use;
-            seg(m, use, tot, w, C_AMBER, -1);
-            seg(m, room - use, tot, w, C_GREEN, -1);
+            rb_human_size(use, a, sizeof a);
+            snprintf(inf, sizeof inf, "Planned new partitions, %s", a);
+            seg(m, use, tot, w, C_AMBER, -1, "new", pick ? -1 : k, inf);
+            rb_human_size(room - use, a, sizeof a);
+            snprintf(inf, sizeof inf, "Unallocated, %s", a);
+            seg(m, room - use, tot, w, C_GREEN, -1, "unallocated", pick ? -1 : k, inf);
         }
     }
 }
 
+static void legend_item(lv_obj_t *r, uint32_t c, const char *t) {
+    lv_obj_t *it = row(r, 6);
+    lv_obj_set_width(it, LV_SIZE_CONTENT);
+    lv_obj_t *d = box(it, c, 4);
+    lv_obj_set_size(d, 16, 16);
+    text(it, t, &lv_font_montserrat_20, C_MUTED);
+}
 static void legend(lv_obj_t *parent) {
     lv_obj_t *r = row(parent, 14);
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_row(r, 6, 0);
-    struct { uint32_t c; const char *t; } L[] = {{C_ACCENT, "Used by a boot item"}, {0x14b8a6, "Other"},
-                                                 {C_GREEN, "Unallocated"}, {0x4b5563, "Locked or not shown"}, {C_AMBER, "Planned"}, {0xa78bfa, "Tapped"}};
-    for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
-        lv_obj_t *it = row(r, 6);
-        lv_obj_set_width(it, LV_SIZE_CONTENT);
-        lv_obj_t *d = box(it, L[i].c, 4);
-        lv_obj_set_size(d, 16, 16);
-        text(it, L[i].t, &lv_font_montserrat_20, C_MUTED);
-    }
+    for (int b = 0; b < nboots; b++) if (strcmp(BOOTS[b].id, "new")) legend_item(r, item_color(b), BOOTS[b].name);
+    legend_item(r, C_SHARED, "Shared");
+    legend_item(r, C_OTHER, "Other");
+    legend_item(r, C_GREEN, "Unallocated");
+    legend_item(r, C_LOCKED, "Locked");
+    legend_item(r, C_AMBER, "Planned");
+    legend_item(r, 0xa78bfa, "Tapped");
 }
 
 
@@ -3268,21 +3368,20 @@ static lv_obj_t *build_bi_slot(void) {
                       (ST.role == R_SWAP && !strcmp(p->fs, "swap"));
         bool used = false;
         for (int k = 0; k < nboots; k++) used |= strcmp(BOOTS[k].id, "new") && uses_role(BOOTS[k].id, p->name);
-        if (ST.act == 1 && (!usable || used)) ST.act = 0;
-        snprintf(t, sizeof t, "Everything in %s is erased", pname(p));
-        choice_row(wc, ST.act == 0, "Format it", t, &ST.act, 0, SCR_BI_SLOT);
-        if (usable && !used) choice_row(wc, ST.act == 1, "Use it as it is", "Nothing is erased", &ST.act, 1, SCR_BI_SLOT);
-        /* what formatting it costs the systems that use it */
-        for (int k = 0; k < nboots && ST.act == 0; k++) {
-            const char *r = uses_role(BOOTS[k].id, p->name);
-            if (!r || !strcmp(BOOTS[k].id, "new")) continue;
-            if (!strcmp(r, "sys"))
-                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s is part of %s: it would no longer start.", pname(p), BOOTS[k].name);
-            else if (!strcmp(r, "data"))
-                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s holds %s's files. Shrink it instead.", pname(p), BOOTS[k].name);
-            else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s uses %s too: both systems would write to it.",
-                          BOOTS[k].name, pname(p));
-            wrap_text(wc, t, &lv_font_montserrat_20, C_RED);
+        if (used) {   /* another system's partition (its system, data, firmware or cache): never formatted here */
+            for (int k = 0; k < nboots; k++) {
+                const char *r = uses_role(BOOTS[k].id, p->name);
+                if (!r || !strcmp(BOOTS[k].id, "new")) continue;
+                snprintf(t, sizeof t, LV_SYMBOL_CLOSE "  %s uses it (%s). Not formatted: choose another partition or "
+                         "a new one.", BOOTS[k].name, !strcmp(r, "sys") ? "its system" : !strcmp(r, "data") ?
+                         "its files; shrink it instead" : !strcmp(r, "fw") ? "firmware" : r);
+                wrap_text(wc, t, &lv_font_montserrat_20, C_RED);
+            }
+        } else {
+            if (ST.act == 1 && !usable) ST.act = 0;
+            snprintf(t, sizeof t, "Everything in %s is erased", pname(p));
+            choice_row(wc, ST.act == 0, "Format it", t, &ST.act, 0, SCR_BI_SLOT);
+            if (usable) choice_row(wc, ST.act == 1, "Use it as it is", "Nothing is erased", &ST.act, 1, SCR_BI_SLOT);
         }
     }
     if (slot_super(&ST))
@@ -3298,20 +3397,27 @@ static lv_obj_t *build_bi_slot(void) {
             on_pick(fb, SCR_BI_SLOT, &ST.fs, k);
         }
     }
-    char lab[40], *q = lab;
-    for (const char *c = bi_name; *c && q < lab + 20; c++) *q++ = (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') ? *c :
-                                                                    (*c >= 'A' && *c <= 'Z') ? (char)(*c + 32) : '-';
-    *q = 0;
+    bool taken = false;
+    for (int k = 0; ST.src >= 0 && ST.src < DK.nparts && k < nboots; k++)
+        taken |= strcmp(BOOTS[k].id, "new") && uses_role(BOOTS[k].id, DK.part[ST.src].name);
     if (ST.src >= 0)   /* renaming would break any system that finds it by name */
         snprintf(t, sizeof t, "Keeps its name, %s.", pname(&DK.part[ST.src]));
-    else snprintf(t, sizeof t, "Named rb-%s-%s on the disk.", lab,
-                  ROLE[ST.role]);
+    else {
+        int n = plan_num();
+        switch (ST.role) {   /* as plan_write names it */
+        case R_SYSTEM: snprintf(t, sizeof t, "Named super%d on the disk.", n); break;
+        case R_DATA: snprintf(t, sizeof t, "Named data%d on the disk.", n); break;
+        case R_META: snprintf(t, sizeof t, "Named md%d on the disk.", n); break;
+        case R_CACHE: snprintf(t, sizeof t, "Named cache%d on the disk.", n); break;
+        default: snprintf(t, sizeof t, "Named part%d_<number> on the disk.", n); break;
+        }
+    }
     wrap_text(wc, t, &lv_font_montserrat_20, C_MUTED);
 
     lv_obj_t *br = row(s, 12);
-    lv_obj_t *kb = button(br, LV_SYMBOL_OK "  Keep", C_ACCENT, 0xffffff, 80);
+    lv_obj_t *kb = button(br, LV_SYMBOL_OK "  Keep", taken ? C_CARD2 : C_ACCENT, taken ? C_MUTED : 0xffffff, 80);
     lv_obj_set_flex_grow(kb, 1);
-    lv_obj_add_event_cb(kb, slot_keep, LV_EVENT_CLICKED, NULL);
+    if (!taken) lv_obj_add_event_cb(kb, slot_keep, LV_EVENT_CLICKED, NULL);
     if (sl_edit >= 0 && sl_edit < nsl) {
         lv_obj_t *rb = button(br, LV_SYMBOL_TRASH "  Remove", C_CARD, C_RED, 80);
         lv_obj_set_flex_grow(rb, 1);
@@ -3411,6 +3517,12 @@ static void zip_writes_load(void) {
             if (sscanf(strstr(p, "/dev/block/"), "%95[^\"]", dev) != 1) continue;
             snprintf(w.part, sizeof w.part, "%s", strrchr(dev, '/') + 1);
             snprintf(w.name, sizeof w.name, "%s", w.part);
+        } else if ((p = strstr(line, "mount(\"")) && strstr(p, "/dev/block/") && strstr(p, "by-name/")) {
+            char dev[96];   /* mount("ext4", "EMMC", "/dev/block/.../userdata", "/data"): files are written into it */
+            if (sscanf(strstr(p, "/dev/block/"), "%95[^\"]", dev) != 1) continue;
+            snprintf(w.part, sizeof w.part, "%s", strrchr(dev, '/') + 1);
+            snprintf(w.name, sizeof w.name, "%s", w.part);
+            if (!strcmp(w.part, "system")) continue;   /* mounted to read, by most installers */
         } else continue;
         bool dup = false;
         for (int i = 0; i < nzw; i++) dup |= !strcmp(ZW[i].name, w.name);
@@ -3461,15 +3573,34 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         if (!bi_disk_present(bi_disk)) bi_disk = 0;
         lv_obj_t *dr = row(mc, 10);
         const char *kinds[3] = {"Internal eMMC", "SD card", "USB drive"}, *shown[3] = {"eMMC", "SD card", "USB"};
-        for (int kd = 0; kd < 3; kd++) {
+        const char *icons[3] = {LV_SYMBOL_DRIVE, LV_SYMBOL_SD_CARD, LV_SYMBOL_USB};
+        for (int kd = 0; kd < 3; kd++) {   /* a picture per disk: what it is, its size, its unallocated room */
             int k = -1;
             for (int i = 0; i < DK.ndisks; i++) if (!strcmp(DK.disk[i].label, kinds[kd])) k = i;
             bool on = k == bi_disk;
-            lv_obj_t *c = button(dr, shown[kd], on ? C_ACCENT : C_CARD2, k < 0 ? C_MUTED : on ? 0xffffff : C_TEXT, 60);
+            lv_obj_t *c = box(dr, C_CARD2, 14);
+            lv_obj_set_size(c, 1, LV_SIZE_CONTENT);
             lv_obj_set_flex_grow(c, 1);
-            if (k >= 0 && !on) lv_obj_add_event_cb(c, zw_disk, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+            lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+            lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+            lv_obj_set_style_pad_all(c, 10, 0);
+            lv_obj_set_style_pad_row(c, 4, 0);
+            lv_obj_set_style_border_width(c, on ? 3 : 0, 0);
+            lv_obj_set_style_border_color(c, lv_color_hex(C_ACCENT), 0);
+            text(c, icons[kd], &lv_font_montserrat_36, k < 0 ? C_LOCKED : on ? C_ACCENT : C_TEXT);
+            text(c, shown[kd], &lv_font_montserrat_20, k < 0 ? C_MUTED : C_TEXT);
+            if (k >= 0) {
+                rb_human_size(DK.disk[k].bytes, a, sizeof a);
+                text(c, a, &lv_font_montserrat_16, C_MUTED);
+            } else text(c, "not there", &lv_font_montserrat_16, C_MUTED);
+            if (k >= 0 && !on) {
+                lv_obj_set_clickable(c, true);
+                lv_obj_add_event_cb(c, zw_disk, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+            }
         }
         plan_from_zip();
+        disk_map(mc, bi_disk, false);   /* the disk as it is, with the new system's partitions in amber */
+        legend(mc);
         snprintf(t, sizeof t, "\"%s\": ", bi_name);
         bi_where(t + strlen(t), sizeof t - strlen(t));
         wrap_text(mc, t, &lv_font_montserrat_20, C_MUTED);
@@ -3562,6 +3693,97 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
     }
 }
 
+/* ---- Install: where to, as pictures, and how the zip fits there ---- */
+static bool zip_chosen_now(void) { files_enter(); return chosen("zip") != NULL; }
+static const char *where_icon(const char *where) {
+    return strstr(where, "SD") ? LV_SYMBOL_SD_CARD : strstr(where, "USB") ? LV_SYMBOL_USB : LV_SYMBOL_DRIVE;
+}
+static uint64_t item_role_bytes(const char *id, const char *role) {   /* its partitions with that role, together */
+    uint64_t t = 0;
+    for (int i = 0; i < DK.nparts; i++) {
+        const char *r = DK.part[i].gap ? NULL : uses_role(id, DK.part[i].name);
+        if (r && !strcmp(r, role)) t += DK.part[i].bytes;
+    }
+    return t;
+}
+static void target_tile(lv_obj_t *parent, int i, bool isnew) {
+    bool on = inst_target == i;
+    lv_obj_t *t = box(parent, C_CARD2, 16);
+    lv_obj_set_size(t, (W - 4 * PAD - 12) / 2, LV_SIZE_CONTENT);
+    lv_obj_set_flex_flow(t, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_all(t, 14, 0);
+    lv_obj_set_style_pad_row(t, 6, 0);
+    lv_obj_set_style_border_width(t, on ? 3 : 0, 0);
+    lv_obj_set_style_border_color(t, lv_color_hex(C_ACCENT), 0);
+    lv_obj_t *top = row(t, 10);
+    const char *where = isnew ? "Its own partitions" : BOOTS[i].where;
+    text(top, isnew ? LV_SYMBOL_PLUS : where_icon(where), &lv_font_montserrat_36,
+         isnew ? C_AMBER : item_color(i));
+    spacer(top);
+    if (on) text(top, LV_SYMBOL_OK, &lv_font_montserrat_28, C_ACCENT);
+    lv_obj_t *strip = box(t, isnew ? C_AMBER : item_color(i), 3);   /* its colour on the partition bars */
+    lv_obj_set_size(strip, LV_PCT(100), 6);
+    lv_obj_t *nm = wrap_text(t, isnew ? "New system" : BOOTS[i].name, &lv_font_montserrat_20, C_TEXT);
+    lv_obj_set_width(nm, LV_PCT(100));
+    char sub[120];
+    if (isnew) snprintf(sub, sizeof sub, "Multi-boot: eMMC, SD card or USB");
+    else snprintf(sub, sizeof sub, "Update  " LV_SYMBOL_BULLET "  %.60s", where);
+    wrap_text(t, sub, &lv_font_montserrat_16, C_MUTED);
+    on_pick(t, SCR_INSTALL, &inst_target, i);
+}
+/* one bar: what the zip needs against the room it gets */
+static void fit_bar(lv_obj_t *c, const char *what, uint64_t need, uint64_t room, uint32_t col) {
+    char a[32], b[32], t[200];
+    lv_obj_t *hr = row(c, 8);
+    text(hr, what, &lv_font_montserrat_20, C_TEXT);
+    spacer(hr);
+    rb_human_size(need, a, sizeof a);
+    rb_human_size(room, b, sizeof b);
+    bool fits = need <= room;
+    snprintf(t, sizeof t, room ? "%s of %s" : "%s", a, b);
+    text(hr, t, &lv_font_montserrat_20, fits ? C_MUTED : C_RED);
+    lv_obj_t *bg = box(c, C_BG, 6);
+    lv_obj_set_size(bg, LV_PCT(100), 22);
+    lv_obj_set_style_pad_all(bg, 0, 0);
+    lv_obj_set_style_clip_corner(bg, true, 0);
+    int pct = room ? (int)(need * 100 / room) : 100;
+    lv_obj_t *f = box(bg, fits ? col : C_RED, 0);
+    lv_obj_set_size(f, LV_PCT(pct > 100 ? 100 : pct < 2 ? 2 : pct), LV_PCT(100));
+}
+static void fit_card(lv_obj_t *s) {
+    lv_obj_t *c = card(s);
+    text(c, "How it fits", &lv_font_montserrat_28, C_TEXT);
+    rb_disks_load(&DK, live);
+    zip_writes_load();
+    char how[200], t[300];
+    uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
+    bool isnew = inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new");
+    if (!live) { sys = 3100ull << 20; need = sys + (2ull << 30); }
+    if (isnew) {
+        wrap_text(c, "The new system gets its own partitions, planned below; nothing of the others is written.",
+                  &lv_font_montserrat_20, C_MUTED);
+        return;
+    }
+    const boot_entry *b = &BOOTS[inst_target];
+    uint64_t room = item_role_bytes(b->id, "sys"), data = item_role_bytes(b->id, "data");
+    if (sys) fit_bar(c, "System partitions (inside super)", sys, room, item_color(inst_target));
+    else if (need) fit_bar(c, "Unpacked system", need, data ? data : room, item_color(inst_target));
+    for (int i = 0; i < nzw; i++) {
+        if (ZW[i].logical || !ZW[i].bytes) continue;
+        bool isboot = !strcmp(ZW[i].part, "boot");
+        uint64_t pr = 0;
+        for (int k = 0; k < DK.nparts; k++) if (!strcmp(DK.part[k].name, ZW[i].part)) pr = DK.part[k].bytes;
+        snprintf(t, sizeof t, isboot ? "%s (kept for the boot menu)" : "%s", ZW[i].name);
+        fit_bar(c, t, ZW[i].bytes, pr, item_color(inst_target));
+    }
+    if (how[0]) wrap_text(c, how, &lv_font_montserrat_16, C_MUTED);
+    if (sys && sys > room) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Too big for %s: install it as a new system instead.", b->name);
+        wrap_text(c, t, &lv_font_montserrat_20, C_RED);
+    }
+}
+
+
 /* Multi-boot needs RobustBoot to start first: say so, and that installing it breaks nothing */
 static void multiboot_gate(lv_obj_t *s) {
     lv_obj_t *g = card(s);
@@ -3594,9 +3816,14 @@ static lv_obj_t *build_layout(void) {
         snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", DK.disk[k].label, a);
         text(c, t, &lv_font_montserrat_28, C_TEXT);
         disk_map(c, k, false);
-        for (int b = 0; b <= nboots; b++) {
-            bool rb = b == nboots;
-            bool planned = !rb && !strcmp(BOOTS[b].id, "new");
+        if (k < 4) {
+            map_info[k] = wrap_text(c, "Tap a piece of the bar to see which partition it is.", &lv_font_montserrat_20,
+                                    C_ACCENT);
+            lv_obj_set_width(map_info[k], LV_PCT(100));
+        }
+        for (int b = 0; b <= nboots + 1; b++) {
+            bool rb = b == nboots, shared = b == nboots + 1;
+            bool planned = !rb && !shared && !strcmp(BOOTS[b].id, "new");
             int n = 0;
             uint64_t tot = 0;
             t[0] = 0;
@@ -3613,8 +3840,9 @@ static lv_obj_t *build_layout(void) {
                 for (int i = 0; i < DK.nparts; i++) {
                     const rb_dpart *p = &DK.part[i];
                     if (p->disk != k || p->gap || rb_hidden(p->name)) continue;
-                    bool mine = rb ? (!strcmp(p->name, "boot") || !strcmp(p->name, "recovery"))
-                                   : uses_role(BOOTS[b].id, p->name) != NULL;
+                    int first, users = part_users(p->name, &first);
+                    bool mine = shared ? users > 1 : rb ? (!strcmp(p->name, "boot") || !strcmp(p->name, "recovery"))
+                                   : users == 1 && uses_role(BOOTS[b].id, p->name) != NULL;
                     if (!mine) continue;
                     rb_human_size(p->bytes, a, sizeof a);
                     size_t l = strlen(t);
@@ -3625,7 +3853,7 @@ static lv_obj_t *build_layout(void) {
             if (!n) continue;
             lv_obj_t *r = row(c, 12);
             lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-            lv_obj_t *d = box(r, rb ? 0x4b5563 : planned ? C_AMBER : C_ACCENT, 4);
+            lv_obj_t *d = box(r, shared ? C_SHARED : rb ? C_OTHER : planned ? C_AMBER : item_color(b), 4);
             lv_obj_set_size(d, 14, 40);
             lv_obj_t *col = column(box(r, C_CARD, 0), 2);
             lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
@@ -3633,7 +3861,8 @@ static lv_obj_t *build_layout(void) {
             lv_obj_set_flex_grow(col, 1);
             lv_obj_set_width(col, 1);
             lv_obj_t *hr = row(col, 8);
-            text(hr, rb ? "Boot and recovery" : BOOTS[b].name, &lv_font_montserrat_24, C_TEXT);
+            text(hr, shared ? "Shared by the systems" : rb ? "Boot and recovery" : BOOTS[b].name, &lv_font_montserrat_24,
+                 C_TEXT);
             spacer(hr);
             rb_human_size(tot, a, sizeof a);
             text(hr, a, &lv_font_montserrat_20, C_MUTED);
@@ -3718,6 +3947,7 @@ static const char *plan_role_name(int r) {
     return r == R_SYSTEM ? "sys" : r == R_DATA ? "data" : r == R_META ? "meta" : r == R_CACHE ? "cache" : "other";
 }
 /* Write /tmp/rb-plan.txt from the plan on screen; false with the reason if the backend cannot do it */
+#define RB_MAX_SLOTS_PW 16
 static bool plan_write(const char *zip, char *err, size_t el) {
     int d = -1;
     for (int i = 0; i < nsl; i++)
@@ -3751,8 +3981,10 @@ static bool plan_write(const char *zip, char *err, size_t el) {
                 shrink_keeps() ? "keep" : after);
     }
     int other = 0;
+    static char snm[RB_MAX_SLOTS_PW][40];
     for (int i = 0; i < nsl; i++) {
         const bi_slot *sl = &SL[i];
+        if (i < RB_MAX_SLOTS_PW) snm[i][0] = 0;
         if (sl->src < 0) {
             char nm[24];
             switch (sl->role) {
@@ -3763,9 +3995,37 @@ static bool plan_write(const char *zip, char *err, size_t el) {
             default: snprintf(nm, sizeof nm, "part%d_%d", n, ++other); break;
             }
             fprintf(f, "new=%s %llu %s %s\n", nm, (unsigned long long)slot_bytes(sl), plan_fs(sl), plan_role_name(sl->role));
+            if (i < RB_MAX_SLOTS_PW) snprintf(snm[i], sizeof snm[i], "%s", nm);
         } else if (sl->src < DK.nparts) {
             fprintf(f, "use=%s %s %s\n", DK.part[sl->src].name, plan_role_name(sl->role), sl->act == 1 ? "keep" : plan_fs(sl));
+            if (i < RB_MAX_SLOTS_PW) snprintf(snm[i], sizeof snm[i], "%s", DK.part[sl->src].name);
         }
+    }
+    /* A zip without dynamic partitions (install-zip): each partition its script writes, and system (which such
+     * systems mount), go to the planned partition with the matching role: data-like names to data / home, the rest
+     * to system / root */
+    char how[200];
+    uint64_t sys = 0;
+    zip_need(how, sizeof how, &sys);
+    if (!sys) {
+        zip_writes_load();
+        int sysl = -1, datl = -1;
+        for (int i = 0; i < nsl && i < RB_MAX_SLOTS_PW; i++) {
+            if ((SL[i].role == R_SYSTEM || SL[i].role == R_ROOT) && sysl < 0) sysl = i;
+            if ((SL[i].role == R_DATA || SL[i].role == R_HOME) && datl < 0) datl = i;
+        }
+        bool sys_mapped = false;
+        for (int i = 0; i < nzw; i++) {
+            if (zw_off[i] || ZW[i].logical || !strcmp(ZW[i].part, "boot")) continue;
+            bool data = !strcmp(ZW[i].part, "userdata") || !strcmp(ZW[i].part, "data");
+            int sl = data ? datl : sysl;
+            if (sl < 0) { fclose(f); snprintf(err, el, "The zip writes %s: plan a %s partition for it.", ZW[i].part,
+                                              data ? "data" : "system"); return false; }
+            fprintf(f, "map=%s %s\n", ZW[i].part, snm[sl]);
+            sys_mapped |= !strcmp(ZW[i].part, "system");
+        }
+        if (!sys_mapped && sysl >= 0) fprintf(f, "map=system %s\n", snm[sysl]);
+        fprintf(f, "mode=zip\n");
     }
     fclose(f);
     return true;
@@ -3786,7 +4046,10 @@ static void rev_go(void) {
     nsl = 0;
     shrink_part = -1;
     plan_from_zip_done = false;
-    snprintf(cmd, sizeof cmd, "sh /system/bin/rb-do.sh install-item /tmp/rb-plan.txt");
+    char how[200];
+    uint64_t sys = 0;
+    zip_need(how, sizeof how, &sys);
+    snprintf(cmd, sizeof cmd, "sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt", sys ? "install-item" : "install-zip");
     op_start(SCR_BOOT, cmd);
 }
 
@@ -4846,23 +5109,16 @@ static lv_obj_t *build_wifi_pass(void) {
 #ifndef RB_BUILD
 #define RB_BUILD "local build"
 #endif
-/* RobustBoot's brand: a dark blue background with a soft light streak, thin steel-blue name, Roboto and Roboto Mono
+/* RobustBoot's brand: the app's plain dark background, thin steel-blue name, Roboto and Roboto Mono
  * (tools/ui/make-assets.py). About and the splash share it. */
 #define B_NAME  0x3d6a8c   /* the name, the markers */
 #define B_LABEL 0x7a8590
-#define B_HEAD  0x5d646b   /* "design principles" */
 #define B_MONO  0xaab3bb
 #define B_FAINT 0x3a434b
 static lv_obj_t *brand_base(void) {
     lv_obj_t *s = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s, lv_color_hex(0x03070a), 0);
+    lv_obj_set_style_bg_color(s, lv_color_hex(C_BG), 0);   /* plain: no picture behind */
     lv_obj_set_scrollable(s, false);
-    lv_obj_t *bg = lv_image_create(s);
-    lv_image_set_src(bg, &rb_bg);
-    lv_obj_set_size(bg, W, H);
-    lv_image_set_inner_align(bg, LV_IMAGE_ALIGN_STRETCH);   /* a blur: stretching it cannot be seen */
-    lv_image_set_antialias(bg, true);
-    lv_obj_set_clickable(bg, false);
     return s;
 }
 static lv_obj_t *btext(lv_obj_t *p, const char *t, const lv_font_t *f, uint32_t color, bool right) {
@@ -4884,7 +5140,7 @@ static lv_obj_t *bcol(lv_obj_t *p, int gap) {
 
 static lv_obj_t *build_about(void) {
     lv_obj_t *s = brand_base();
-    lv_obj_t *c = bcol(s, 0);   /* the content scrolls over the still background */
+    lv_obj_t *c = bcol(s, 0);
     lv_obj_set_size(c, W, H);
     lv_obj_set_style_pad_hor(c, 26, 0);
     lv_obj_set_style_pad_ver(c, 18, 0);
@@ -4919,26 +5175,6 @@ static lv_obj_t *build_about(void) {
     btext(l, RB_VERSION, &rb_font_light_56, 0xf0f4f8, false);
     btext(r, "built by", &rb_font_reg_28, B_LABEL, false);
     btext(r, "srisurya", &rb_font_light_56, 0xf0f4f8, false);
-
-    g = lv_obj_create(c); lv_obj_remove_style_all(g); lv_obj_set_size(g, 1, 80);
-    btext(c, "design principles", &rb_font_reg_48, B_HEAD, true);
-    lv_obj_t *pl = bcol(c, 30);
-    lv_obj_set_style_pad_top(pl, 34, 0);
-    static const char *const P[] = {"productive", "robust", "creative", "interesting"};
-    for (unsigned i = 0; i < 4; i++) {
-        lv_obj_t *pr = lv_obj_create(pl);
-        lv_obj_remove_style_all(pr);
-        lv_obj_set_size(pr, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_flex_flow(pr, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(pr, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(pr, 22, 0);
-        btext(pr, P[i], &rb_font_mono_24, B_MONO, false);
-        lv_obj_t *sq = lv_obj_create(pr);
-        lv_obj_remove_style_all(sq);
-        lv_obj_set_size(sq, 10, 10);
-        lv_obj_set_style_bg_color(sq, lv_color_hex(B_NAME), 0);
-        lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
-    }
 
     g = lv_obj_create(c); lv_obj_remove_style_all(g); lv_obj_set_size(g, 1, 90);
     btext(c, "\xc2\xa9 2026 srisurya. all rights reserved.", &rb_font_mono_18, B_FAINT, true);
@@ -5413,11 +5649,28 @@ static lv_obj_t *build_reboot(void) {
 
 typedef struct { const char *name; lv_obj_t *(*build)(void); } screen_def;
 static char op_seen[64];
+/* Write speed while installing: the disk the action named ("watch mmcblk1") and its sectors written, from
+ * /sys/block/<disk>/stat (7th field), sampled each second */
+static uint64_t disk_written(const char *d) {
+    char p[64], l[256];
+    snprintf(p, sizeof p, "/sys/block/%s/stat", d);
+    if (rb_read_line(p, l, sizeof l)) return 0;
+    unsigned long long v[7] = {0};
+    sscanf(l, "%llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+    return (uint64_t)v[6] * 512;
+}
 static void op_poll_cb(lv_timer_t *t) {
     if (current != SCR_OP) { lv_timer_delete(t); op_timer = NULL; return; }
-    char now[64];   /* redrawn only when the status or the log grew, or it ended */
-    snprintf(now, sizeof now, "%ld|%ld|%d", file_size("/tmp/rb-op.status"), file_size("/tmp/rb-op.log"),
-             access("/tmp/rb-op.exit", F_OK) == 0);
+    char now[64];   /* redrawn when the status or the log grew, it ended, or (while writing) each second */
+    long sec = (long)time(NULL);
+    if (op_disk[0] && sec != op_tlast) {
+        uint64_t w = disk_written(op_disk);
+        if (op_tlast) op_bps = (w - op_wlast) / (uint64_t)(sec - op_tlast);
+        op_wlast = w;
+        op_tlast = sec;
+    }
+    snprintf(now, sizeof now, "%ld|%ld|%d|%ld", file_size("/tmp/rb-op.status"), file_size("/tmp/rb-op.log"),
+             access("/tmp/rb-op.exit", F_OK) == 0, op_disk[0] ? sec : 0);
     if (strcmp(now, op_seen)) { snprintf(op_seen, sizeof op_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_OP); }
 }
 static bool op_show_log = true;
@@ -5428,9 +5681,9 @@ static void op_log_cb(lv_event_t *e) {
 }
 static lv_obj_t *build_op(void) {
     lv_obj_t *s = scroll_screen("Working", -1);
-    char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "";
+    char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
     static char oks[24][200];
-    int nok = 0;
+    int nok = 0, pct = -1;
     FILE *f = live ? fopen("/tmp/rb-op.status", "r") : NULL;
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
@@ -5439,8 +5692,17 @@ static lv_obj_t *build_op(void) {
         else if (!strncmp(line, "ok ", 3) && nok < 24) snprintf(oks[nok++], sizeof oks[0], "%s", line + 3);
         else if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
         else if (!strncmp(line, "done ", 5)) snprintf(done, sizeof done, "%s", line + 5);
+        else if (!strncmp(line, "progress ", 9)) pct = atoi(line + 9);
+        else if (!strncmp(line, "watch ", 6)) snprintf(disk, sizeof disk, "%.23s", line + 6);
     }
     if (f) fclose(f);
+    if (!op_t0) op_t0 = time(NULL);
+    if (strcmp(disk, op_disk)) {   /* a new disk to watch: counting starts now */
+        snprintf(op_disk, sizeof op_disk, "%s", disk);
+        op_w0 = op_wlast = disk[0] ? disk_written(disk) : 0;
+        op_tlast = (long)time(NULL);
+        op_bps = 0;
+    }
     bool ended = !live || access("/tmp/rb-op.exit", F_OK) == 0;
     if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
     if (ended && !op_reloaded) { op_reloaded = true; model_reload(); }
@@ -5455,6 +5717,28 @@ static lv_obj_t *build_op(void) {
         lv_obj_t *t = wrap_text(r, oks[i], &lv_font_montserrat_20, C_TEXT);
         lv_obj_set_flex_grow(t, 1);
         lv_obj_set_width(t, 1);
+    }
+    if (!live && !strcmp(rb_get("demo_op_progress", ""), "1")) { pct = 42; snprintf(op_disk, sizeof op_disk, "mmcblk1"); }
+    if (!ended && (pct >= 0 || op_disk[0])) {   /* how far, how fast, how long */
+        lv_obj_t *pb = lv_bar_create(c);
+        lv_obj_set_size(pb, LV_PCT(100), 14);
+        lv_obj_set_style_bg_color(pb, lv_color_hex(C_CARD2), 0);
+        lv_obj_set_style_bg_color(pb, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+        lv_bar_set_value(pb, pct >= 0 ? pct : 0, LV_ANIM_OFF);
+        if (pct < 0) lv_obj_set_style_bg_opa(pb, LV_OPA_TRANSP, LV_PART_INDICATOR);
+        char a[32], b[32], m[160];
+        long el = (long)(time(NULL) - op_t0);
+        int n = 0;
+        m[0] = 0;
+        if (pct >= 0) n += snprintf(m + n, sizeof m - n, "%d%%  " LV_SYMBOL_BULLET "  ", pct);
+        if (op_disk[0]) {
+            uint64_t tot = live ? op_wlast - op_w0 : 310ull << 20, bps = live ? op_bps : 2800ull << 10;
+            rb_human_size(bps, a, sizeof a);
+            rb_human_size(tot, b, sizeof b);
+            n += snprintf(m + n, sizeof m - n, "%s/s  " LV_SYMBOL_BULLET "  %s written  " LV_SYMBOL_BULLET "  ", a, b);
+        }
+        snprintf(m + n, sizeof m - n, "%ld:%02ld", el / 60, el % 60);
+        text(c, m, &lv_font_montserrat_20, C_MUTED);
     }
     if (!ended) {
         lv_obj_t *r = row(c, 12);
