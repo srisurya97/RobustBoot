@@ -3471,7 +3471,7 @@ static bool suggest_with(suggestion *g, int data_gib) {
         if (zip_kind(sys) == ZK_ANDROID) { g->role[2] = R_META; g->gib[2] = 0; g->n = 3; }   /* meta_bytes() */
     } else if (zip_legacy_sys) {   /* an older Android zip: its system image, and userdata */
         g->kind = 0;
-        g->role[0] = R_SYSTEM; g->gib[0] = (int)((zip_legacy_sys + zip_legacy_sys / 10 + G - 1) / G);
+        g->role[0] = R_SYSTEM; g->gib[0] = (int)((zip_legacy_sys + G - 1) / G);   /* a fixed size: exactly that */
         g->role[1] = R_DATA;   g->gib[1] = data_gib ? data_gib : 2;
         g->n = 2;
     } else {
@@ -3996,7 +3996,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
     static char last[300];
     static uint64_t last_need, last_sys;
     static char last_how[200];
-    char path[300], cmd[400], line[160];
+    char path[300], cmd[800], line[160];
     snprintf(path, sizeof path, "%s/%s", cwd, e->name);
     static uint64_t last_legacy;
     if (!strcmp(path, last)) {
@@ -4046,8 +4046,12 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
         need = tot;
         rb_human_size(tot, sb, sizeof sb);
         if (tot) snprintf(how, hl, "Unpacked size of the zip: %s", sb);
-        /* an older Android zip: system as a block image; line 2 of its transfer list is the blocks it writes */
-        snprintf(cmd, sizeof cmd, "unzip -p '%s' system.transfer.list 2>/dev/null | sed -n 2p", path);
+        /* an older Android zip: system as a block image. The partition it expects reaches the highest block any
+         * command of its transfer list touches (erase, new, zero, move...: ranges "n,a,b,c,d", ends b, d...);
+         * line 2 counts only the blocks written, less than that */
+        snprintf(cmd, sizeof cmd, "unzip -p '%s' system.transfer.list 2>/dev/null | awk 'NR>4 {for (f = 2; f <= NF; "
+                 "f++) if ($f ~ /^[0-9]+,[0-9,]+$/) {n = split($f, a, \",\"); for (i = 3; i <= n; i += 2) if (a[i] + 0 > m)"
+                 " m = a[i] + 0}} END {print m + 0}'", path);
         f = popen(cmd, "r");
         unsigned long long blk = 0;
         if (f && fgets(line, sizeof line, f)) sscanf(line, "%llu", &blk);
