@@ -123,6 +123,24 @@ echo "time=$(date +%H:%M)"
 echo "timezone=$(date +%Z)"
 echo "battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 0)"
 ls /sys/fs/pstore/console-ramoops* >/dev/null 2>&1 && echo "pstore=Last boot's log saved" || echo "pstore=No log from the last boot"
+# A partition a boot item uses is never storage: the recovery mounts the SD card's first partition at the SD path
+# whatever it is (after a multi-boot install: another system's own). Unmounted, and a free partition with an ordinary
+# filesystem on the same card is used instead, if there is one.
+item_part() { cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -q "^$1:"; }
+sd_dev=$(awk -v m="$STORAGE_SD" '$2 == m {print $1; exit}' /proc/mounts)
+if [ -n "$sd_dev" ]; then
+    sd_pn=$(sed -n 's/^PARTNAME=//p' /sys/class/block/$(basename $(readlink -f $sd_dev))/uevent 2>/dev/null)
+    if [ -n "$sd_pn" ] && item_part "$sd_pn"; then
+        umount "$STORAGE_SD" 2>/dev/null || umount -l "$STORAGE_SD"
+        sd_disk=$(basename "$(dirname "$(readlink -f /sys/class/block/$(basename $(readlink -f $sd_dev)))")")
+        for pp in /sys/block/$sd_disk/${sd_disk}p*; do
+            [ -e "$pp/partition" ] || continue
+            pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); item_part "$pn" && continue
+            d=/dev/block/$(basename $pp); t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
+            case $t in vfat|exfat|ext4|f2fs) mount -t $t $d "$STORAGE_SD" 2>/dev/null && break ;; esac
+        done
+    fi
+fi
 for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card usb:$STORAGE_USB:USB\ drive; do
     kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
     echo "storage=$name|$path|$kind"
