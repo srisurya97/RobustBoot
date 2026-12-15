@@ -494,7 +494,7 @@ remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key),
     [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
 }
 part_apply() {   # the plan's partition changes (without title / done: op_install_item uses it too)
-    # Where the new partitions go: after the shrunk partition (shrink=), else in the largest free region; fresh=1
+    # Where the new partitions go: after the shrunk partition (shrink=), else in the largest unallocated region; fresh=1
     # first makes a new, empty table (only on a disk with no protected or identity partition: an SD card or USB).
     plan=$1
     [ -r "$plan" ] || fail "no plan $plan"
@@ -542,7 +542,7 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
         pos=$((sstart + newsec))
     else
         snum=""; pos=$($SGD -f $dk | tail -1); limit=$($SGD -E $dk | tail -1)
-        case "$pos$limit" in *[!0-9]*|"") fail "cannot find free space on $disk" ;; esac
+        case "$pos$limit" in *[!0-9]*|"") fail "no unallocated space on $disk" ;; esac
     fi
     args="" news=""; free=1
     while read -r ln; do

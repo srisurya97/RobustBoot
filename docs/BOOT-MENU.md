@@ -100,7 +100,7 @@ uses from its fstab. Anything else is made with **New boot item** (Boot screen, 
    - **Resize it**: shrink it and add a new partition after it (old keeps at least 1 GiB, new at least 2 GiB); the
      shrunk partition is formatted at its new size, so everything in it is lost;
    - **Use it as it is**: only an ext4/f2fs/empty partition no boot item uses;
-   - **free space** (1 GiB or more) gets a new partition, nothing is lost.
+   - **unallocated space** (1 GiB or more) gets a new partition, nothing is lost.
    A red card says what is lost, per boot item using it: sys, it no longer starts; data, it starts like new (resize)
    or both systems would write to it (format: resize is preselected instead); cache, rebuilt. vfat/exFAT: the files
    stored there.
@@ -162,7 +162,7 @@ RobustBoot is installed again.
   breaks nothing (the system's boot image is kept byte for byte and starts as before; a failed step puts boot back;
   uninstall at any time). The system in boot is still listed as the first boot item ("starts directly").
 - **Partitions and systems** (Boot screen): every disk to scale, what each boot item uses with sizes, boot and
-  recovery, what no boot item uses, free space, and how many partitions are not shown.
+  recovery, what no boot item uses, unallocated space, and how many partitions are not shown.
 
 ## Checkpoints before installing into a new boot item
 
@@ -199,7 +199,7 @@ When a zip is queued in Install, Plan partitions shows a card "Suggested by the 
   to whole GiB, and a new 4 GiB f2fs **userdata**. For LineageOS 22.2 on santoni: system 4 GiB (3.45 GiB asked),
   userdata 4 GiB.
 - Any other zip: a new **root** partition of 1.5 x its unpacked size (at least 2 GiB) and a 2 GiB **home**.
-- If the chosen disk has too little free space, the largest partition that may be shrunk gives the difference. It is
+- If the chosen disk has too little unallocated space, the largest partition that may be shrunk gives the difference. It is
   never a critical or do-not-touch partition, never a locked one, and never one holding another system's OS
   ("sys" role); it keeps at least 1 GiB. On santoni that is userdata (it is erased; LineageOS starts like new).
 

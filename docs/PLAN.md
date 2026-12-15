@@ -167,7 +167,7 @@ Rules:
 - [x] 2026-12-14 Screens: "RobustBoot is not in boot yet" (Home, Boot) → Install to boot (what happens, checks,
   updates); Uninstall from boot (choose the system to put back). Model key boot_holds.
 - [x] 2026-12-14 Boot items, generic: New boot item (typed name, partition picker with a live disk map of the
-  eMMC / SD / USB, format / resize / free space / as is, per-item loss warnings); Install lists boot items.
+  eMMC / SD / USB, format / resize / unallocated space / as is, per-item loss warnings); Install lists boot items.
   Install to boot describes the features. Replaces the fixed "eMMC or SD" choice.
 - [x] 2026-12-14 Critical/do-not-touch partitions hidden everywhere outside Backup & Restore > Advanced (rb_hidden);
   multi-boot gate with the install request and reassurance; Partitions and systems; install checkpoints (size read

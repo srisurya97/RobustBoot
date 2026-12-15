@@ -2847,7 +2847,7 @@ static void legend(lv_obj_t *parent) {
     lv_obj_set_flex_flow(r, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_row(r, 6, 0);
     struct { uint32_t c; const char *t; } L[] = {{C_ACCENT, "Used by a boot item"}, {0x14b8a6, "Other"},
-                                                 {C_GREEN, "Free"}, {0x4b5563, "Locked or not shown"}, {C_AMBER, "Planned"}, {0xa78bfa, "Tapped"}};
+                                                 {C_GREEN, "Unallocated"}, {0x4b5563, "Locked or not shown"}, {C_AMBER, "Planned"}, {0xa78bfa, "Tapped"}};
     for (unsigned i = 0; i < sizeof L / sizeof L[0]; i++) {
         lv_obj_t *it = row(r, 6);
         lv_obj_set_width(it, LV_SIZE_CONTENT);
@@ -3030,13 +3030,13 @@ static lv_obj_t *build_bi_disk(void) {
     }
     uint64_t left = disk_left(bi_disk, -1);
     rb_human_size(left, a, sizeof a);
-    snprintf(t, sizeof t, "Left free: %s", left ? a : "none");
+    snprintf(t, sizeof t, "Unallocated: %s", left ? a : "none");
     text(pc, t, &lv_font_montserrat_24, left ? C_GREEN : C_MUTED);
     if (left >= (1ull << 30)) {
-        lv_obj_t *nb = button(pc, LV_SYMBOL_PLUS "  New partition in the free space", C_CARD2, C_TEXT, 68);
+        lv_obj_t *nb = button(pc, LV_SYMBOL_PLUS "  New partition in unallocated space", C_CARD2, C_TEXT, 68);
         lv_obj_add_event_cb(nb, slot_new, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     } else if (!here) {
-        wrap_text(pc, "No free space: tap a partition to shrink or use it.",
+        wrap_text(pc, "No unallocated space: tap a partition to shrink or use it.",
                   &lv_font_montserrat_20, C_MUTED);
     }
 
@@ -3135,7 +3135,7 @@ static lv_obj_t *build_bi_disk(void) {
                 if (shrink_gib + step <= maxg) on_pick(pl, SCR_BI_DISK, &shrink_gib, shrink_gib + step);
                 rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
                 snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s. The room goes to the plan; what you do not use "
-                         "stays free.", pname(p), a, b);
+                         "stays unallocated.", pname(p), a, b);
                 wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
                 if (keep) {
                     char fs[16], u[32], m[32];
@@ -3256,7 +3256,7 @@ static lv_obj_t *build_bi_slot(void) {
             lv_obj_t *all = small_button(zr, "All", C_ACCENT);
             on_pick(all, SCR_BI_SLOT, &ST.gib, (int)left);
         }
-        snprintf(t, sizeof t, "%d GiB stays free", (int)left - ST.gib);
+        snprintf(t, sizeof t, "%d GiB stays unallocated", (int)left - ST.gib);
         text(wc, t, &lv_font_montserrat_20, C_GREEN);
     } else {
         const rb_dpart *p = &DK.part[ST.src];
@@ -3661,7 +3661,7 @@ static lv_obj_t *build_layout(void) {
         }
         uint64_t fr = disk_left(k, -1);
         rb_human_size(fr, a, sizeof a);
-        snprintf(t, sizeof t, "Free space: %s", fr ? a : "none");
+        snprintf(t, sizeof t, "Unallocated: %s", fr ? a : "none");
         text(c, t, &lv_font_montserrat_20, fr ? C_GREEN : C_MUTED);
     }
     snprintf(t, sizeof t, "%d critical partitions are greyed out: they are never touched here.", rb_hidden_count());
@@ -3904,8 +3904,8 @@ static lv_obj_t *build_inst_review(void) {
     uint64_t left = 0;
     for (int k = 0; k < DK.ndisks; k++) left += disk_left(k, -1);
     rb_human_size(left, a, sizeof a);
-    snprintf(t, sizeof t, "%s stays free for later.", left ? a : "Nothing");
-    checkpoint(c, 1, "Left free", t);
+    snprintf(t, sizeof t, "%s stays unallocated for later.", left ? a : "Nothing");
+    checkpoint(c, 1, "Left unallocated", t);
     checkpoint(c, 1, "Snapshot first", "The partition table and the boot items are saved before any change, so the "
                                        "layout can be put back.");
     if (!ok) {
