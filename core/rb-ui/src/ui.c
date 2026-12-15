@@ -47,7 +47,7 @@ static int nstor;
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS, SCR_SPLASH };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_BI_EDIT, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_LAYOUT, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS, SCR_RB_UPDATE, SCR_SPLASH };
 static int current = SCR_HOME;
 
 /* Switching screens deletes the old one, including the object that was just tapped. Doing that inside the
@@ -358,6 +358,38 @@ static const char *data_os(void) {
  *   boot_holds=robustboot|<version>           RobustBoot is installed there
  *   boot_holds=os|<name>|<kernel>|<bytes>     a system's own boot image (RobustBoot not installed) */
 static bool rb_in_boot(void) { return !strncmp(rb_get("boot_holds", "robustboot"), "robustboot", 10); }
+/*   boot_holds=robustboot|<boot's label>|<same|differs|norecovery>|<recovery's label>
+ * The labels are the images' header name: "<version> <yymmddHHMM>" (empty in images built before labels).
+ * True when boot holds a different RobustBoot than recovery (compared by header id: kernel + ramdisk). */
+static bool rb_boot_differs(char *bl, int bn, char *rl, int rn) {
+    char b[24] = "", st[16] = "", r[24] = "";
+    const char *v = rb_get("boot_holds", "");
+    if (strncmp(v, "robustboot|", 11)) return false;
+    const char *p = v + 11, *q = strchr(p, '|');
+    if (!q) return false;
+    snprintf(b, sizeof b, "%.*s", (int)(q - p), p);
+    p = q + 1; q = strchr(p, '|');
+    if (!q) return false;
+    snprintf(st, sizeof st, "%.*s", (int)(q - p), p);
+    snprintf(r, sizeof r, "%s", q + 1);
+    if (bl) snprintf(bl, bn, "%s", b);
+    if (rl) snprintf(rl, rn, "%s", r);
+    return !strcmp(st, "differs");
+}
+/* "0.9.0 2612151030" -> "15 Dec 10:30" (short) */
+static void rb_label_short(const char *l, char *out, int n) {
+    static const char *mon[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    const char *t = strrchr(l, ' ');
+    int m = t && strlen(t + 1) == 10 ? (t[3] - '0') * 10 + (t[4] - '0') : 0;
+    if (m < 1 || m > 12) { snprintf(out, n, "older build"); return; }
+    snprintf(out, n, "%.2s %s %.2s:%.2s", t + 5, mon[m - 1], t + 7, t + 9);
+}
+/* "0.9.0 2612151030" -> "0.9.0, built 2026-12-15 10:30" */
+static void rb_label_text(const char *l, char *out, int n) {
+    char v[16] = "", t[16] = "";
+    if (!l[0] || sscanf(l, "%15s %15s", v, t) != 2 || strlen(t) != 10) { snprintf(out, n, "%s", l[0] ? l : "an older build"); return; }
+    snprintf(out, n, "%s, built 20%.2s-%.2s-%.2s %.2s:%.2s", v, t, t + 2, t + 4, t + 6, t + 8);
+}
 static void boot_os(char *name, int nl, char *kern, int kl, uint64_t *bytes) {
     char n[48] = "", k[64] = "";
     unsigned long long b = 0;
@@ -412,6 +444,28 @@ static lv_obj_t *build_home(void) {
         wrap_text(ic, line, &lv_font_montserrat_20, C_MUTED);
         lv_obj_t *go = small_button(ir, "Install", C_ACCENT);
         on_tap(go, SCR_RB_INSTALL);
+    } else {
+        char bl[24], rl[24];
+        if (rb_boot_differs(bl, sizeof bl, rl, sizeof rl)) {
+            /* boot holds an other RobustBoot than recovery (recovery was updated, or boot was) */
+            lv_obj_t *ib = card(s);
+            lv_obj_set_style_border_width(ib, 2, 0);
+            lv_obj_set_style_border_color(ib, lv_color_hex(C_AMBER), 0);
+            lv_obj_t *ir = row(ib, 14);
+            text(ir, LV_SYMBOL_REFRESH, &lv_font_montserrat_28, C_AMBER);
+            lv_obj_t *ic = column(box(ir, C_CARD, 0), 4);
+            lv_obj_set_size(ic, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+            lv_obj_set_flex_grow(ic, 1);
+            lv_obj_set_width(ic, 1);
+            text(ic, "RobustBoot in boot differs", &lv_font_montserrat_24, C_TEXT);
+            char bs[24], rs[24];
+            rb_label_short(bl, bs, sizeof bs);
+            rb_label_short(rl, rs, sizeof rs);
+            snprintf(line, sizeof line, "Boot: %s  " LV_SYMBOL_BULLET "  recovery: %s", bs, rs);
+            wrap_text(ic, line, &lv_font_montserrat_20, C_MUTED);
+            lv_obj_t *go = small_button(ir, "Update", C_AMBER);
+            on_tap(go, SCR_RB_UPDATE);
+        }
     }
 
     lv_obj_t *grid = row(s, 16);
@@ -2211,6 +2265,35 @@ static bool un_keep_items = true;
 static void rb_uninstall_go(void) {
     op_start(SCR_BOOT, un_keep_items ? "sh /system/bin/rb-do.sh rb-uninstall-boot"
                                      : "RB_DROP_ITEMS=1 sh /system/bin/rb-do.sh rb-uninstall-boot");
+}
+
+static void rb_update_go(void) { op_run(SCR_HOME, "rb-update-boot", NULL); }
+static lv_obj_t *build_rb_update(void) {
+    lv_obj_t *s = scroll_screen("Update RobustBoot", SCR_HOME);
+    char bl[24] = "", rl[24] = "", b[64], r[64], t[200];
+    rb_boot_differs(bl, sizeof bl, rl, sizeof rl);
+    rb_label_text(bl, b, sizeof b);
+    rb_label_text(rl, r, sizeof r);
+
+    lv_obj_t *c = card(s);
+    text(c, "Two different RobustBoots", &lv_font_montserrat_28, C_TEXT);
+    check_row(c, "In boot (starts at power-up)", b);
+    check_row(c, "In recovery (Volume Up + Power)", r);
+    /* labels end in yymmddHHMM: the later build sorts last */
+    const char *bt = strrchr(bl, ' '), *rt = strrchr(rl, ' ');
+    if (bt && rt && strcmp(bt, rt) > 0)
+        wrap_text(c, "The one in boot is newer: this puts the older one back.", &lv_font_montserrat_20, C_AMBER);
+
+    snprintf(t, sizeof t, "%s and every boot item stay as they are.", data_os());
+    lv_obj_t *g = safe_card(s, "The boot menu is not changed", "");
+    lv_label_set_text(lv_obj_get_child(g, -1), t);
+
+    lv_obj_t *w = card(s);
+    text(w, "What happens", &lv_font_montserrat_28, C_TEXT);
+    step_row(w, 1, "Copy RobustBoot from recovery", "Marked to start from boot");
+    step_row(w, 2, "Write boot", "Read back and compared");
+    slide_do(slide_to(s, "Slide to update"), rb_update_go);
+    return s;
 }
 
 static lv_obj_t *build_rb_install(void) {
@@ -5288,6 +5371,7 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"about", build_about},
     {"wifi", build_wifi},
     {"wifi-password", build_wifi_pass},
+    {"update-robustboot", build_rb_update},
     {"splash", build_splash},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */

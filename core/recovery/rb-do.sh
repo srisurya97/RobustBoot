@@ -53,24 +53,24 @@ fail() { echo "fail $*" >> $ST; echo "[$(date +%T)] FAIL $*" >> $LOG; exit 1; }
 run() { echo "[$(date +%T)] + $*" >> $LOG; "$@" >> $LOG 2>&1; }
 # dd that shows how far it is: the step gets "  45%" and the log a line, every 2 s. Measured by the bytes dd has
 # read (/proc/<pid>/io rchar), against the size of if=.
-copy() {
-    src=""; for a in "$@"; do case $a in if=*) src=${a#if=} ;; esac; done
-    if [ -b "$src" ]; then total=$(size_of "$src"); else total=$(stat -c %s "$src" 2>/dev/null); fi
+copy() {   # its variables are _c*: callers keep theirs (b, r, a ...)
+    _csrc=""; for _ca in "$@"; do case $_ca in if=*) _csrc=${_ca#if=} ;; esac; done
+    if [ -b "$_csrc" ]; then _ctotal=$(size_of "$_csrc"); else _ctotal=$(stat -c %s "$_csrc" 2>/dev/null); fi
     echo "[$(date +%T)] + dd $*" >> $LOG
     dd "$@" >> $LOG 2>&1 &
-    pid=$!; base=$STEP; last=-1
-    while kill -0 $pid 2>/dev/null; do
+    _cpid=$!; _cbase=$STEP; _clast=-1
+    while kill -0 $_cpid 2>/dev/null; do
         sleep 2
-        r=$(sed -n 's/^rchar: //p' /proc/$pid/io 2>/dev/null)
-        [ -n "$r" ] && [ "${total:-0}" -gt 0 ] || continue
-        pct=$((r * 100 / total)); [ $pct -gt 100 ] && pct=100
-        [ $pct = $last ] && continue
-        last=$pct
-        if [ $pct -ge 100 ]; then echo "step $base  (flushing to disk)" >> $ST
-        else echo "step $base  $pct%" >> $ST; fi
-        echo "[$(date +%T)]    $((r / 1048576)) of $((total / 1048576)) MiB  ($pct%)" >> $LOG
+        _cr=$(sed -n 's/^rchar: //p' /proc/$_cpid/io 2>/dev/null)
+        [ -n "$_cr" ] && [ "${_ctotal:-0}" -gt 0 ] || continue
+        _cpct=$((_cr * 100 / _ctotal)); [ $_cpct -gt 100 ] && _cpct=100
+        [ $_cpct = $_clast ] && continue
+        _clast=$_cpct
+        if [ $_cpct -ge 100 ]; then echo "step $_cbase  (flushing to disk)" >> $ST
+        else echo "step $_cbase  $_cpct%" >> $ST; fi
+        echo "[$(date +%T)]    $((_cr / 1048576)) of $((_ctotal / 1048576)) MiB  ($_cpct%)" >> $LOG
     done
-    wait $pid
+    wait $_cpid
 }
 
 # ---- partitions ----
@@ -342,7 +342,18 @@ img_bytes() {   # a header v0 boot image's real length (header + kernel + ramdis
     ks=$(u32 $1 8); rs=$(u32 $1 16); ss=$(u32 $1 24); ps=$(u32 $1 36)
     echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps + (ss + ps - 1) / ps * ps ))
 }
-img_cmdline() { $BB dd if=$1 bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+# The command line is in two header fields: cmdline (512 bytes at 64: the first 511 characters) and extra_cmdline
+# (1024 bytes at 608: the rest). RobustBoot's own is longer than 511 on santoni; the bootloader passes both.
+img_cmdline() { { $BB dd if=$1 bs=1 skip=64 count=512; $BB dd if=$1 bs=1 skip=608 count=1024; } 2>/dev/null | tr -d '\000'; }
+img_set_cmdline() {   # file "command line": written over both fields, the rest of each zeroed
+    [ ${#2} -le 1534 ] || fail "command line too long for the header"
+    a=$(printf '%s' "$2" | $BB cut -c1-511); z=${2#"$a"}
+    $BB dd if=/dev/zero of=$1 bs=1 seek=64 count=512 conv=notrunc 2>/dev/null
+    $BB dd if=/dev/zero of=$1 bs=1 seek=608 count=1024 conv=notrunc 2>/dev/null
+    printf '%s' "$a" | $BB dd of=$1 bs=1 seek=64 conv=notrunc 2>/dev/null
+    [ -z "$z" ] || printf '%s' "$z" | $BB dd of=$1 bs=1 seek=608 conv=notrunc 2>/dev/null
+    [ "$(img_cmdline $1)" = "$2" ] || fail "the command line did not go into the header"
+}
 is_rb_boot() { img_cmdline $1 | grep -q "rb.slot=boot"; }
 set_setting() {   # key value
     mkdir -p $(dirname $SET); grep -v "^$1=" $SET > $SET.new 2>/dev/null; echo "$1=$2" >> $SET.new; mv $SET.new $SET
@@ -357,10 +368,7 @@ rb_self_image() {   # -> /tmp/rb-self.img, with rb.slot=boot added to its comman
     [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] || fail "the recovery partition does not hold this RobustBoot"
     n=$(img_bytes $r)
     head -c $n $r > /tmp/rb-self.img
-    c="$(cat /rb/own-cmdline.txt) rb.slot=boot"
-    [ ${#c} -lt 512 ] || fail "command line too long for the header"
-    printf '%s' "$c" | dd of=/tmp/rb-self.img bs=1 seek=64 conv=notrunc 2>/dev/null
-    dd if=/dev/zero of=/tmp/rb-self.img bs=1 seek=$((64 + ${#c})) count=$((512 - ${#c})) conv=notrunc 2>/dev/null
+    img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
 }
 write_verify() {   # file device
     sz=$(stat -c %s "$1"); want=$(sha256sum "$1" | cut -d' ' -f1)
@@ -390,11 +398,31 @@ op_rb_install_boot() {
     say "ok $os kept: $(( $(stat -c %s $d/boot.img) / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
     say "step Preparing RobustBoot's image"
     rb_self_image
+    [ "$(stat -c %s /tmp/rb-self.img)" -le "$(size_of $b)" ] || fail "RobustBoot is bigger than boot: nothing written"
     say "ok from the recovery partition, marked for boot"
     say "step Writing boot"
     write_verify /tmp/rb-self.img $b
     say "ok written and read back"
     say "done RobustBoot is in boot: at power-up it starts $os (or shows the menu)"
+}
+hdr_id() { $BB dd if=$1 bs=4 skip=144 count=5 2>/dev/null | $BB od -An -tx1 | tr -d ' \n'; }   # see rb-model.sh
+hdr_label() { l=$($BB dd if=$1 bs=16 skip=3 count=1 2>/dev/null | tr -d '\000'); echo "${l:-an older build}"; }
+op_rb_update_boot() {   # boot holds an other RobustBoot than recovery: put recovery's in boot; the boot items stay
+    say "title Update RobustBoot in boot"
+    b=$(dev_of boot) || fail "no boot partition"; r=$(dev_of recovery) || fail "no recovery partition"
+    guard $b
+    is_rb_boot $b || fail "boot does not hold RobustBoot: use Install"
+    [ "$(hdr_id $b)" = "$(hdr_id $r)" ] && fail "boot already holds the same RobustBoot as recovery"
+    say "ok boot: $(hdr_label $b), recovery: $(hdr_label $r)"
+    say "step Preparing RobustBoot's image"
+    rb_self_image
+    [ "$(stat -c %s /tmp/rb-self.img)" -le "$(size_of $b)" ] || fail "RobustBoot is bigger than boot: nothing written"
+    say "ok from the recovery partition, marked for boot"
+    say "step Writing boot"
+    write_verify /tmp/rb-self.img $b
+    say "ok written and read back"
+    [ "$(hdr_id $b)" = "$(hdr_id $r)" ] || fail "boot and recovery still differ"
+    say "done boot holds RobustBoot $(hdr_label $b) now, the same as recovery; the boot menu is unchanged"
 }
 op_rb_uninstall_boot() {
     say "title Uninstall RobustBoot from boot"
@@ -423,9 +451,7 @@ op_rb_install_recovery() {
     is_rb_boot $b || fail "boot does not hold RobustBoot"
     say "step Preparing the image"
     head -c $(img_bytes $b) $b > /tmp/rb-rec.img
-    c=$(cat /rb/own-cmdline.txt)
-    printf '%s' "$c" | dd of=/tmp/rb-rec.img bs=1 seek=64 conv=notrunc 2>/dev/null
-    dd if=/dev/zero of=/tmp/rb-rec.img bs=1 seek=$((64 + ${#c})) count=$((512 - ${#c})) conv=notrunc 2>/dev/null
+    img_set_cmdline /tmp/rb-rec.img "$(cat /rb/own-cmdline.txt)"
     [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
     say "ok RobustBoot from boot, without the boot marker"
     say "step Writing recovery"
@@ -546,6 +572,7 @@ restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_resto
 install) [ $# = 1 ] || fail "usage: install <zip>"; op_install "$1" ;;
 rb-install-boot) op_rb_install_boot ;;
 rb-install-recovery) op_rb_install_recovery ;;
+rb-update-boot) op_rb_update_boot ;;
 delete-snapshot) op_delete_snapshot "$1" ;;
 mount) op_mount "$1" ;;
 unmount) op_unmount "$1" ;;

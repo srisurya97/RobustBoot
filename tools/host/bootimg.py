@@ -9,6 +9,7 @@
   bootimg.py ramdisk-add <boot.img> <out.img> <path-in-ramdisk>=<file>[:<octal mode>] ...
                                           same image with files added to (or replaced in) the ramdisk,
                                           owned by root; the ramdisk keeps its compression (gzip or lzma)
+  BOOTIMG_NAME=<label> (swap-kernel, ramdisk-add): put <label> (16 bytes at most) in the header's name field
 
 Writes files only on the computer; nothing here talks to a phone.
 """
@@ -47,8 +48,10 @@ def build(h, kernel, ramdisk, second):
     for part in (kernel, ramdisk, second):
         sha.update(part)
         sha.update(struct.pack("<I", len(part)))
+    # BOOTIMG_NAME: the header's 16-byte name field (bootloaders ignore it); RobustBoot keeps its version label there
+    name = os.environ["BOOTIMG_NAME"].encode()[:16].ljust(16, b"\0") if os.environ.get("BOOTIMG_NAME") else h["name"]
     hdr = struct.pack(HDR, MAGIC, len(kernel), h["ka"], len(ramdisk), h["ra"], len(second), h["sa"], h["ta"], ps,
-                      0, h["osv"], h["name"], h["cmd"], sha.digest().ljust(32, b"\0"), h["extra"])
+                      0, h["osv"], name, h["cmd"], sha.digest().ljust(32, b"\0"), h["extra"])
     pad = lambda x: x + b"\0" * ((ps - len(x) % ps) % ps)
     return pad(hdr) + pad(kernel) + pad(ramdisk) + (pad(second) if second else b"")
 
@@ -140,6 +143,7 @@ def main():
         print(f"page {h['ps']}  kernel {h['ks']} @0x{h['ka']:x}  ramdisk {h['rs']} @0x{h['ra']:x}  "
               f"second {h['ss']}  tags @0x{h['ta']:x}")
         print("cmdline:", cmdline(h))
+        print("name:", h["name"].split(b"\0")[0].decode(errors="replace"), " id:", h["id"][:20].hex())
     elif cmd == "unpack":
         out = sys.argv[3]
         os.makedirs(out, exist_ok=True)

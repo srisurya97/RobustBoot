@@ -67,7 +67,11 @@ boot_kver_read() {
         $BB grep -a -o -m1 'Linux version [^ ]*' | sed 's/^Linux version //'   # grep stops at the first: 10x faster than strings
     rm -f /tmp/rbm.k
 }
-boot_cmdline() { $BB dd if=$1 bs=1 skip=64 count=512 2>/dev/null | tr -d '\000'; }
+boot_cmdline() { { $BB dd if=$1 bs=1 skip=64 count=512; $BB dd if=$1 bs=1 skip=608 count=1024; } 2>/dev/null | tr -d '\000'; }   # cmdline + extra_cmdline
+# Header id (SHA-1 of kernel + ramdisk + second; the command line is not in it, so RobustBoot's copy in boot keeps
+# the id of the recovery image it was made from) and the name field (RobustBoot's version label)
+boot_id() { $BB dd if=$1 bs=4 skip=144 count=5 2>/dev/null | $BB od -An -tx1 | tr -d ' \n'; }
+boot_label() { $BB dd if=$1 bs=16 skip=3 count=1 2>/dev/null | tr -d '\000'; }
 boot_bytes() {
     ks=$(u32 $1 8); rs=$(u32 $1 16); ps=$(u32 $1 36)
     echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps ))
@@ -172,7 +176,12 @@ case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) echo "booted_from=boot part
 bi=$BYNAME/boot
 bk=$(boot_kver $bi)   # once: it unpacks the kernel
 if boot_cmdline $bi | grep -q "rb.slot=boot"; then
-    echo "boot_holds=robustboot|RobustBoot"
+    # boot_holds=robustboot|<boot's label>|same|differs|norecovery|<recovery's label>
+    r=$BYNAME/recovery
+    if [ "$(boot_cmdline $r)" != "$(cat /rb/own-cmdline.txt 2>/dev/null)" ]; then st=norecovery
+    elif [ "$(boot_id $bi)" = "$(boot_id $r)" ]; then st=same
+    else st=differs; fi
+    echo "boot_holds=robustboot|$(boot_label $bi)|$st|$(boot_label $r)"
 else
     os=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")
     echo "boot_holds=os|$os|$bk|$(boot_bytes $bi)"
@@ -197,7 +206,8 @@ echo "lock=0"
 echo "lock_timeout=60"
 echo "magisk=none|not checked"
 echo "boot_kernel=$bk"
-slog "boot: $(boot_cmdline $bi | grep -q rb.slot=boot && echo RobustBoot || echo "$(get_set os_name "${OS_NAME_DEFAULT:-Android}"), kernel $bk")"
+slog "boot: $(boot_cmdline $bi | grep -q rb.slot=boot && echo "RobustBoot $(boot_label $bi) ($st)" || echo "$(get_set os_name "${OS_NAME_DEFAULT:-Android}"), kernel $bk")"
+rl=$(boot_label $BYNAME/recovery); slog "recovery: RobustBoot ${rl:-(older build, no label)}"
 
 # ---- snapshots (backups): RobustBoot-backup/<id>/SHA256SUMS on every storage ----
 stage 85 looking for snapshots
