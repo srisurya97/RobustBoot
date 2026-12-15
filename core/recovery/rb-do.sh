@@ -461,6 +461,437 @@ op_rb_install_recovery() {
     say "done RobustBoot is the recovery too (Volume Up + Power)"
 }
 
+# ---- partitioning (multi-boot): shrink one partition and add new ones right after it ----
+# Plan file (rb-ui writes it, one item per line):
+#   disk=<mmcblk0|mmcblk1>
+#   shrink=<name> <new bytes> <fs after: f2fs-android|f2fs|ext4|vfat|exfat|keep-none>
+#   new=<name> <bytes> <fs: f2fs-android|f2fs|ext4|vfat|exfat|none>      (in order, after the shrunk partition)
+# The table is saved first (sgdisk --backup, /cache/robustboot/gpt/). Only the shrunk entry's end and the new entries
+# change: every other entry is compared byte for byte before and after. The kernel is told without a restart.
+# The shrunk partition is formatted (its old filesystem would claim the old size); userdata also loses its
+# encryption key, as in a factory reset. All formats are quick (no discard).
+SGD=$B/sgdisk
+gpt_entries() {   # disk -> one line per table entry: "<index> <128 bytes in hex>"
+    $BB dd if=$1 bs=512 skip=1 count=1 2>/dev/null > /tmp/rb-gpt.hdr
+    [ "$($BB head -c 8 /tmp/rb-gpt.hdr)" = "EFI PART" ] || return 1
+    lba=$($BB od -An -tu4 -j 72 -N 4 /tmp/rb-gpt.hdr | tr -d ' ')
+    n=$($BB od -An -tu4 -j 80 -N 4 /tmp/rb-gpt.hdr | tr -d ' ')
+    [ "${n:-0}" -gt 0 ] && [ "${lba:-0}" -gt 1 ] || return 1
+    $BB dd if=$1 bs=512 skip=$lba count=$(( (n * 128 + 511) / 512 )) 2>/dev/null | $BB head -c $((n * 128)) |
+        $BB hexdump -v -e '128/1 "%02x" "\n"' | $BB awk '{print NR, $0}'
+}
+fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesystem is found there)
+    case $2 in
+    none) $BB dd if=/dev/zero of=$1 bs=1048576 count=1 conv=fsync 2>>$LOG || fail "cannot clear $1" ;;
+    *) mkfs_on $1 $2 || fail "mkfs $2 failed on $1" ;;
+    esac
+}
+remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does
+    md=$(dev_of oem) || return 0
+    mm=/tmp/rb-meta.$$; mkdir -p $mm
+    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
+    run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
+    [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
+}
+part_apply() {   # the plan's partition changes (without title / done: op_install_item uses it too)
+    # Where the new partitions go: after the shrunk partition (shrink=), else in the largest free region; fresh=1
+    # first makes a new, empty table (only on a disk with no protected or identity partition: an SD card or USB).
+    plan=$1
+    [ -r "$plan" ] || fail "no plan $plan"
+    disk=$(sed -n 's/^disk=//p' $plan); dk=/dev/block/$disk
+    case $disk in mmcblk[0-9]|sd[a-z]) ;; *) fail "unknown disk $disk" ;; esac
+    [ -b $dk ] || fail "no disk $dk"
+    al=2048   # 1 MiB
+    fresh=$(plan_get fresh $plan)
+    if [ "$fresh" = 1 ]; then
+        for pp in /sys/class/block/${disk}*/partition; do
+            [ -e "$pp" ] || continue
+            pn=$(name_of /dev/block/$(basename $(dirname $pp)))
+            [ "$(class_of "$pn")" = other ] || fail "$disk holds $pn: a new table is refused on this disk"
+        done
+        say "step New partition table on $disk"
+        for pp in /sys/class/block/${disk}*/partition; do [ -e "$pp" ] && unmount_dev /dev/block/$(basename $(dirname $pp)); done
+        mkdir -p /cache/robustboot/gpt
+        $SGD -p $dk >/dev/null 2>&1 && run $SGD --backup=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt $dk
+        run $SGD -Z $dk >/dev/null 2>&1
+        run $SGD -o $dk || fail "cannot make a new table on $disk"
+        run $B/partx -d $dk
+        for l in $BYNAME/*; do   # names of the partitions that went with the old table
+            case "$(readlink $l)" in */$disk[0-9]*|*/${disk}p[0-9]*) rm -f $l ;; esac
+        done
+        say "ok empty GPT on $disk ($(( $(size_of $dk) / 1048576 )) MiB)"
+    fi
+    set -- $(sed -n 's/^shrink=//p' $plan); sn=$1; sbytes=$2; sfs=$3
+    used=" $($SGD -p $dk | awk '$1 ~ /^[0-9]+$/ {printf "%s ", $1}')"
+    max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
+    [ -n "$max" ] || fail "$disk has no GPT partition table (a new one: fresh=1)"
+    if [ -n "$sn" ]; then
+        [ -n "$sbytes" ] && [ -n "$sfs" ] || fail "bad shrink line"
+        sd=$(dev_of $sn) || fail "no partition $sn"
+        case $sd in ${dk}p*|${dk}[0-9]*) ;; *) fail "$sn is not on $disk" ;; esac
+        guard $sd
+        sb=$(basename $sd); snum=$(cat /sys/class/block/$sb/partition)
+        sstart=$(cat /sys/class/block/$sb/start); ssize=$(cat /sys/class/block/$sb/size)
+        newsec=$(( sbytes / 512 / al * al ))
+        [ $newsec -ge $al ] && [ $newsec -le $ssize ] || fail "$sn: new size must be 1 MiB to its current size"
+        # the room: up to the next partition's start (or the last usable sector)
+        limit=$($SGD -p $dk | sed -n 's/.*last usable sector is \([0-9]*\).*/\1/p')
+        for st in $($SGD -p $dk | awk '$1 ~ /^[0-9]+$/ {print $2}'); do
+            [ $st -gt $sstart ] && [ $st -le $limit ] && limit=$((st - 1))
+        done
+        pos=$((sstart + newsec))
+    else
+        snum=""; pos=$($SGD -f $dk | tail -1); limit=$($SGD -E $dk | tail -1)
+        case "$pos$limit" in *[!0-9]*|"") fail "cannot find free space on $disk" ;; esac
+    fi
+    args="" news=""; free=1
+    while read -r ln; do
+        case "$ln" in new=*) ;; *) continue ;; esac
+        set -- ${ln#new=}; nm=$1; bytes=$2; fs=$3
+        [ -n "$fs" ] || fail "plan line without a filesystem: $ln"
+        echo "$nm" | grep -qE '^[A-Za-z0-9_]{1,35}$' || fail "bad partition name: $nm"
+        [ -e $BYNAME/$nm ] && fail "a partition named $nm exists already"
+        [ "$(class_of $nm)" = other ] || fail "$nm is a reserved name"
+        while case "$used" in *" $free "*) true ;; *) false ;; esac; do free=$((free + 1)); done
+        [ $free -le $max ] || fail "the partition table has no free entry (it holds $max)"
+        case $bytes in rest) sec=$(( (limit + 1 - (pos + al - 1) / al * al) / al * al )) ;;
+                       *) sec=$(( (bytes / 512 + al - 1) / al * al )) ;; esac
+        start=$(( (pos + al - 1) / al * al )); end=$((start + sec - 1))
+        [ $sec -ge $al ] && [ $end -le $limit ] || fail "$nm does not fit: needs up to sector $end, room up to $limit"
+        args="$args -n $free:$start:$end -t $free:8300 -c $free:$nm"
+        news="$news $free:$nm:$fs"; used="$used$free "; pos=$((end + 1))
+    done < $plan
+    [ -n "$news" ] || fail "the plan adds no partition"
+    say "ok ${sn:+$sn: $((ssize / 2048)) MiB -> $((newsec / 2048)) MiB; }new:$(for x in $news; do printf ' %s' "${x#*:}"; done | sed 's/:[a-z0-9-]*//g')"
+
+    say "step Saving the partition table"
+    mkdir -p /cache/robustboot/gpt
+    snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
+    run $SGD --backup=$snap $dk || fail "cannot save the table"
+    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the partition table entries"
+    [ "$(wc -l < /tmp/rb-gpt.before)" = "$max" ] || fail "read $(wc -l < /tmp/rb-gpt.before) table entries, the table holds $max"
+    say "ok $snap"
+
+    if [ -n "$sn" ]; then
+        say "step Unmounting $sn"
+        unmount_dev $sd
+        grep -q "^$sd " /proc/mounts && fail "$sn is still mounted"
+        say "ok"
+    fi
+
+    say "step Writing the partition table"
+    sargs=""
+    if [ -n "$sn" ]; then
+        tc=$($SGD -i $snum $dk | sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p')
+        ug=$($SGD -i $snum $dk | sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p')
+        at=$($SGD -i $snum $dk | sed -n 's/^Attribute flags: \([0-9a-fA-F]*\).*/\1/p')
+        [ "$at" = 0000000000000000 ] || fail "$sn has attribute flags $at: not handled"
+        sargs="-d $snum -n $snum:$sstart:$((sstart + newsec - 1)) -t $snum:$tc -u $snum:$ug -c $snum:$sn"
+    fi
+    run $SGD $sargs $args $dk || fail "sgdisk refused the change (the table is unchanged)"
+    $SGD -v $dk >> $LOG 2>&1; $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
+    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
+    [ "$(wc -l < /tmp/rb-gpt.after)" = "$max" ] || fail "the new table has a different size (saved table: $snap)"
+    keep=" $snum $(for x in $news; do printf '%s ' ${x%%:*}; done)"
+    nchg=$(echo $snum $news | wc -w)
+    n=0
+    while read -r i hex; do
+        case "$keep" in *" $i "*) continue ;; esac
+        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
+        n=$((n + 1))
+    done < /tmp/rb-gpt.before
+    [ $n = $((max - nchg)) ] || fail "compared $n entries, expected $((max - nchg))"
+    say "ok verified; the other $n entries are unchanged byte for byte"
+
+    say "step Telling the kernel"
+    # partx tells the kernel one entry at a time (the disk is in use: it cannot re-read the whole table). If the
+    # kernel re-read it by itself (a disk nothing uses), the entries are there already: start and size decide.
+    if [ -n "$sn" ]; then
+        [ "$(cat /sys/class/block/$sb/size)" = $newsec ] || run $B/partx -u --nr $snum $dk
+        [ "$(cat /sys/class/block/$sb/size)" = $newsec ] || fail "the kernel still sees $sn's old size"
+        [ "$(cat /sys/class/block/$sb/start)" = $sstart ] || fail "the kernel sees $sn at another start"
+    fi
+    case $disk in *[0-9]) pfx=${disk}p ;; *) pfx=$disk ;; esac
+    for x in $news; do
+        num=${x%%:*}; r=${x#*:}; nm=${r%%:*}; pd=/dev/block/$pfx$num; pb=$pfx$num
+        [ -e /sys/class/block/$pb ] || run $B/partx -a --nr $num $dk
+        for i in 1 2 3 4 5 6 7 8 9 10; do [ -b $pd ] && break; sleep 0.5; done
+        [ -b $pd ] || fail "no device $pd"
+        want=$($SGD -i $num $dk | sed -n 's/^First sector: \([0-9]*\).*/\1/p') wsz=$($SGD -i $num $dk | sed -n 's/^Partition size: \([0-9]*\).*/\1/p')
+        [ "$(cat /sys/class/block/$pb/start)" = "$want" ] && [ "$(cat /sys/class/block/$pb/size)" = "$wsz" ] ||
+            fail "the kernel sees $pb at another place than the table"
+        # added by partx, a partition has no name until the next start (the kernel's call carries none): the place
+        # was checked against the table above; a different name would be another partition
+        pn=$(name_of $pd); [ -z "$pn" ] || [ "$pn" = "$nm" ] || fail "$pd is named $pn, not $nm"
+        [ -e $BYNAME/$nm ] || ln -s $pd $BYNAME/$nm
+    done
+    say "ok without a restart"
+
+    say "step Formatting"
+    if [ -n "$sn" ]; then
+        [ "$sfs" = keep-none ] || fs_format $sd $sfs
+        [ "$sn" = userdata ] && remove_meta_key
+    fi
+    for x in $news; do num=${x%%:*}; r=${x#*:}; fs_format /dev/block/$pfx$num ${r#*:}; done
+    say "ok ${sn:+$sn ($sfs), }$(for x in $news; do r=${x#*:}; printf '%s (%s) ' ${r%%:*} ${r#*:}; done)"
+    PART_SNAP=$snap
+}
+op_partition() { say "title Partitions"; part_apply "$1"; say "done partitions made; the old table is saved in $PART_SNAP"; }
+
+# ---- install a zip as a new boot item, into its own partitions ----
+# Plan file: as for partition (disk=, shrink=, new=... with a 4th field, the role: sys, data or meta), plus
+#   zip=<path>   item=<id>   name=<display name>
+# The new= lines may be left out when the partitions exist already (installing again into the same item).
+# How: the zip's installer is run as written, but in a mount namespace of its own whose /dev/block/by-name points
+# "system" at a window of the new super partition (a loop device), "cust" (the layout's second block device, if any)
+# at a second window after it, and "boot" at a file. Afterwards the layout is made one block device (rb-lp flatten),
+# so the new system needs nothing outside its own partition. Its fstab (boot ramdisk and vendor) is changed to use
+# the item's data and metadata partitions; its command line names its super partition.
+RBLP=${RBLP:-$B/rb-lp}
+plan_get() { sed -n "s/^$1=//p" "$2" | head -1; }
+plan_role() {   # role plan -> partition name (new=<name> <bytes> <fs> <role> or use=<name> <role> <fs|keep>)
+    { sed -n 's/^new=//p' "$2" | awk -v r="$1" '$4 == r {print $1}'
+      sed -n 's/^use=//p' "$2" | awk -v r="$1" '$2 == r {print $1}'; } | head -1
+}
+put32() { printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $(($3 & 255)) $((($3 >> 8) & 255)) $((($3 >> 16) & 255)) $((($3 >> 24) & 255)))" |
+    $BB dd of=$1 bs=1 seek=$2 conv=notrunc 2>/dev/null; }
+fstab_dev() {   # fstab mountpoint -> the by-name partition mounted there ("" if none or not by name)
+    awk -v m="$2" '$1 !~ /^#/ && $2 == m {print $1; exit}' "$1" | sed -n 's#^/dev/block/\(.*/\)\{0,1\}by-name/##p'
+}
+fstab_patch() {   # in out data meta: the partitions at /data and /metadata replaced by the item's, same length
+    # (the name is space padded: fstab fields are whitespace separated), so files stored in place can be patched
+    _fi=$1; _fo=$2; cp "$_fi" "$_fo"
+    for _fm in /data:$3 /metadata:$4; do
+        _fp=${_fm%%:*}; _fn=${_fm#*:}; _fd=$(fstab_dev "$_fi" $_fp)
+        [ -n "$_fd" ] || { [ $_fp = /metadata ] && continue; fail "the fstab mounts no by-name partition at $_fp"; }
+        [ ${#_fn} -le ${#_fd} ] || fail "$_fn is longer than $_fd: the name must fit in place"
+        _fpad=$(printf "%-${#_fd}s" "$_fn")
+        sed -i "s#^\(/dev/block/\([^ \t]*/\)\{0,1\}by-name/\)$_fd\([[:space:]]\)#\1$_fpad\3#" "$_fo"
+    done
+    [ "$(stat -c %s "$_fi")" = "$(stat -c %s "$_fo")" ] || fail "the patched fstab changed length"
+    [ "$(fstab_dev "$_fo" /data)" = "$3" ] || fail "fstab: /data does not point at $3 after the patch"
+}
+ramdisk_of() {   # boot image (header v0), out: its ramdisk, decompressed (gzip, lz4 or none)
+    _ri=$1
+    [ "$($BB head -c 8 $_ri)" = "ANDROID!" ] && [ "$(u32 $_ri 40)" = 0 ] || fail "the boot image is not header v0: not handled"
+    _rks=$(u32 $_ri 8); _rrs=$(u32 $_ri 16); _rps=$(u32 $_ri 36)
+    $BB dd if=$_ri bs=$_rps skip=$((1 + (_rks + _rps - 1) / _rps)) count=$(( (_rrs + _rps - 1) / _rps )) 2>/dev/null |
+        $BB head -c $_rrs > $2.c
+    case "$($BB head -c 4 $2.c | $BB hexdump -v -e '4/1 "%02x"')" in
+    1f8b*) $BB gunzip -c $2.c > $2 ;;
+    02214c18|04224d18) $B/lz4 -dc $2.c > $2 2>/dev/null ;;
+    303730*) cp $2.c $2 ;;
+    *) fail "the ramdisk is in a format not handled" ;;
+    esac
+    rm -f $2.c
+}
+ramdisk_fstab() {   # boot image, dir: its first-stage fstab (fstab.<androidboot.hardware>) extracted there; prints the name
+    _hw=$(img_cmdline $1 | tr ' ' '\n' | sed -n 's/^androidboot.hardware=//p')
+    ramdisk_of $1 $2/rd.cpio
+    _fs=""
+    for _c in fstab.${_hw:-none} $( (cd $2 && $BB cpio -t < rd.cpio 2>/dev/null) | grep -E '^(first_stage_ramdisk/)?fstab\.' ); do
+        ( cd $2 && $BB cpio -i -d "$_c" < rd.cpio 2>/dev/null )
+        [ -s $2/$_c ] && { _fs=$_c; break; }
+    done
+    rm -f $2/rd.cpio
+    [ -n "$_fs" ] || fail "the boot image's ramdisk has no fstab"
+    echo $_fs
+}
+vendor_fstab_patch() {   # vendor device (mapped rw), fstab file name, data, meta: in place; erofs stores it flat inline
+    _v=$1; _f=/etc/$(basename $2)
+    case "$(fs_of $_v)" in
+    erofs) ;;
+    ext4)   # ext4 is written by mounting it
+        _vm=/tmp/rb-vmnt; mkdir -p $_vm; run mount -t ext4 $_v $_vm || fail "cannot mount vendor"
+        [ -f $_vm$_f ] || { umount $_vm; fail "vendor has no $_f"; }
+        fstab_patch $_vm$_f /tmp/rb-vfstab.new "$3" "$4"; cat /tmp/rb-vfstab.new > $_vm$_f; rm /tmp/rb-vfstab.new
+        umount $_vm; return ;;
+    *) fail "vendor is $(fs_of $_v): not handled" ;;
+    esac
+    _vi=$($B/dump.erofs --path=$_f $_v 2>&1) || { echo "$_vi" >> $LOG; fail "vendor has no $_f"; }
+    _vnid=$(echo "$_vi" | sed -n 's/.*NID: \([0-9]*\).*/\1/p')
+    _vsz=$(echo "$_vi" | sed -n 's/^Size: \([0-9]*\).*/\1/p')
+    _visz=$(echo "$_vi" | sed -n 's/^Inode size: \([0-9]*\).*/\1/p')
+    _vxsz=$(echo "$_vi" | sed -n 's/.*Xattr size: \([0-9]*\).*/\1/p')
+    echo "$_vi" | grep -q "Layout: 2 " && [ "$_vsz" -lt 4096 ] || fail "vendor $_f is not stored flat inline: not handled"
+    _vmb=$($B/dump.erofs -s $_v | sed -n 's/^Filesystem inode metadata start block: *\([0-9]*\).*/\1/p')
+    _voff=$((_vmb * 4096 + _vnid * 32 + _visz + _vxsz))
+    _vw=/tmp/rb-vfstab; rm -rf $_vw; mkdir -p $_vw
+    $B/dump.erofs --cat --nid=$_vnid $_v > $_vw/orig 2>>$LOG
+    [ "$(stat -c %s $_vw/orig)" = "$_vsz" ] || fail "cannot read vendor $_f"
+    $BB dd if=$_v bs=1 skip=$_voff count=$_vsz 2>/dev/null > $_vw/disk
+    cmp -s $_vw/orig $_vw/disk || fail "vendor $_f is not where it was computed"
+    fstab_patch $_vw/orig $_vw/new "$3" "$4"
+    $BB dd if=$_vw/new of=$_v bs=1 seek=$_voff conv=notrunc,fsync 2>/dev/null || fail "cannot write vendor $_f"
+    echo 3 > /proc/sys/vm/drop_caches
+    $B/dump.erofs --cat --nid=$_vnid $_v 2>/dev/null | cmp -s - $_vw/new || fail "vendor $_f did not read back patched"
+    rm -rf $_vw
+}
+item_boot_build() {   # in out super data meta: the zip's boot image, for the item: its command line names the super
+    # partition; its ramdisk gets the patched fstab as a second cpio archive (the kernel unpacks both, the later
+    # file wins), so the original ramdisk stays byte for byte
+    _bi=$1; _bo=$2; _bw=/tmp/rb-ibuild; rm -rf $_bw; mkdir -p $_bw/x
+    _bks=$(u32 $_bi 8); _brs=$(u32 $_bi 16); _bss=$(u32 $_bi 24); _bps=$(u32 $_bi 36)
+    [ "$_bss" = 0 ] || fail "the boot image has a second stage: not handled"
+    _bkp=$(( (_bks + _bps - 1) / _bps ))
+    _bf=$(ramdisk_fstab $_bi $_bw/x) || exit 1
+    fstab_patch $_bw/x/$_bf $_bw/fstab "$4" "$5"
+    mv $_bw/fstab $_bw/x/$_bf; chmod 640 $_bw/x/$_bf
+    $BB dd if=$_bi bs=$_bps skip=$((1 + _bkp)) count=$(( (_brs + _bps - 1) / _bps )) 2>/dev/null | $BB head -c $_brs > $_bw/rd
+    # the overlay in the original's compression (the kernel takes mixed ones too, but keep it plain)
+    ( cd $_bw/x && echo $_bf | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 > ../over.gz )
+    _bpad=$(( (4 - _brs % 4) % 4 ))
+    { cat $_bw/rd; $BB head -c $_bpad /dev/zero; cat $_bw/over.gz; } > $_bw/rd2
+    _bnrs=$(stat -c %s $_bw/rd2)
+    { $BB head -c $((_bps + _bkp * _bps)) $_bi; cat $_bw/rd2; $BB head -c $(( (_bps - _bnrs % _bps) % _bps )) /dev/zero; } > $_bo
+    put32 $_bo 16 $_bnrs
+    [ "$(u32 $_bo 16)" = $_bnrs ] || fail "cannot set the ramdisk size"
+    _bc=$(img_cmdline $_bi)
+    case " $_bc " in *" androidboot.super_partition="*) _bc=$(echo "$_bc" | sed "s/androidboot.super_partition=[^ ]*/androidboot.super_partition=$3/") ;;
+                     *) _bc="$_bc androidboot.super_partition=$3" ;; esac
+    img_set_cmdline $_bo "$_bc"
+    $BB dd if=$_bo bs=$_bps skip=$((1 + _bkp)) count=$(( (_bnrs + _bps - 1) / _bps )) 2>/dev/null | $BB head -c $_brs | cmp -s - $_bw/rd ||
+        fail "the item's ramdisk does not start with the original"
+    rm -rf $_bw
+}
+dm_release() {   # unmount and remove every device-mapper device (TWRP's map of the super partition, a failed run's)
+    for n in $($RBLP dm-list | awk '{print $1}'); do
+        d=$(readlink -f /dev/block/mapper/$n 2>/dev/null)
+        for m in $(awk -v a="$d" -v b="/dev/block/mapper/$n" '$1==a || $1==b {print $2}' /proc/mounts | sort -r); do
+            run umount $m || run umount -l $m
+        done
+        run $RBLP dm-remove $n || fail "cannot remove the mapping $n (in use?)"
+    done
+}
+op_install_item() {
+    plan=$1
+    [ -r "$plan" ] || fail "no plan $plan"
+    z=$(plan_get zip $plan); id=$(plan_get item $plan); nm=$(plan_get name $plan)
+    sp=$(plan_role sys $plan); dp=$(plan_role data $plan); mp=$(plan_role meta $plan)
+    say "title Install $(basename "$z") as ${nm:-$id}"
+    echo "$id" | grep -qE '^[a-z0-9][a-z0-9-]{0,39}$' || fail "bad item id: $id"
+    [ -r "$z" ] || fail "cannot read $z"
+    [ -n "$sp" ] && [ -n "$dp" ] && [ -n "$mp" ] || fail "the plan needs partitions for sys, data and meta"
+    [ -d $ITEMS/$id ] && [ "$RB_REPLACE" != 1 ] && fail "a boot item $id exists already"
+
+    say "step Reading the zip"
+    w=/tmp/rb-item; rm -rf $w; mkdir -p $w
+    for f in META-INF/com/google/android/update-binary unsparse_super_empty.img dynamic_partitions_op_list boot.img; do
+        $BB unzip -p "$z" $f > $w/$(basename $f) 2>>$LOG
+        [ -s $w/$(basename $f) ] || fail "the zip has no $f (an Android zip with dynamic partitions is needed)"
+    done
+    chmod 755 $w/update-binary
+    $RBLP dump $w/unsparse_super_empty.img > $w/layout || fail "the zip's super layout does not read"
+    s0=$(awk '$1=="bdev" {print $3; exit}' $w/layout); s1=$(awk '$1=="bdev" {n++} $1=="bdev" && n==2 {print $3}' $w/layout)
+    b1=$(awk '$1=="bdev" {n++} $1=="bdev" && n==2 {print $2}' $w/layout)
+    say "ok layout: $(awk '$1=="bdev" {printf "%s %d MiB  ", $2, $3/1048576}' $w/layout)"
+    mkdir -p $w/rd; fsn=$(ramdisk_fstab $w/boot.img $w/rd) || exit 1
+    od_=$(fstab_dev $w/rd/$fsn /data); om_=$(fstab_dev $w/rd/$fsn /metadata)
+    [ -n "$od_" ] || fail "its fstab mounts no by-name partition at /data"
+    [ ${#dp} -le ${#od_} ] || fail "the data partition's name must be at most ${#od_} characters (it replaces $od_ in place)"
+    [ -z "$om_" ] || [ ${#mp} -le ${#om_} ] || fail "the metadata partition's name must be at most ${#om_} characters (it replaces $om_)"
+    say "ok its fstab: /data on $od_${om_:+, /metadata on $om_} ($fsn); the item uses $dp${om_:+ and $mp}"
+
+    # partitions: made now, or there already from an earlier run (all of them, else the plan does not fit the disk)
+    have=0 want=0
+    for n in $(sed -n 's/^new=//p' $plan | awk '{print $1}'); do want=$((want + 1)); [ -e $BYNAME/$n ] && have=$((have + 1)); done
+    if [ $have = 0 ] && [ $want -gt 0 ]; then part_apply $plan; say "step Installing"
+    elif [ $have != $want ]; then fail "$have of the plan's $want partitions exist: change the plan"
+    elif [ $want -gt 0 ]; then say "ok partitions $(sed -n 's/^new=//p' $plan | awk '{printf "%s ", $1}')exist already (used as they are)"; fi
+    for u in $(sed -n 's/^use=//p' $plan | awk '$3 != "keep" {print $1 ":" $3}'); do
+        ud=$(dev_of ${u%%:*}) || fail "no partition ${u%%:*}"; guard $ud
+        say "step Formatting ${u%%:*}"; unmount_dev $ud; fs_format $ud ${u#*:}; say "ok ${u#*:}"
+    done
+    sd=$(dev_of $sp) || fail "no partition $sp"; guard $sd
+    dd_=$(dev_of $dp) || fail "no partition $dp"; guard $dd_
+    md_=$(dev_of $mp) || fail "no partition $mp"; guard $md_
+    ssz=$(size_of $sd)
+    [ $ssz -ge $((s0 + ${s1:-0})) ] || fail "$sp is $((ssz / 1048576)) MiB; the zip's layout needs $(((s0 + ${s1:-0}) / 1048576)) MiB"
+
+    say "step Preparing $sp"
+    unmount_dev $sd
+    dm_release
+    L0=$(losetup -sf -S $s0 $sd) || fail "loop device"
+    # the empty layout is written through the window: the installer checks that its block device is that size
+    run $RBLP init-from $L0 $w/unsparse_super_empty.img || fail "cannot write the zip's empty layout"
+    L1=""; [ -n "$s1" ] && { L1=$(losetup -sf -o $s0 -S $s1 $sd) || fail "loop device"; }
+    : > $w/boot.out
+    f=$w/by-name; mkdir -p $f
+    for l in $BYNAME/*; do ln -s "$(readlink -f $l)" $f/$(basename $l); done
+    ln -sf $L0 $f/system; [ -n "$L1" ] && ln -sf $L1 $f/$b1; ln -sf $w/boot.out $f/boot
+    say "ok windows: system = $L0 ($((s0 / 1048576)) MiB)${L1:+, $b1 = $L1 ($((s1 / 1048576)) MiB at $((s0 / 1048576)) MiB)}"
+
+    say "step Running the zip's installer"
+    mkfifo $w/pipe
+    ( while read -r cmd arg; do
+          case $cmd in ui_print) [ -n "$arg" ] && say "ok $arg" ;; esac
+          echo "updater: $cmd $arg" >> $LOG
+      done < $w/pipe ) &
+    reader=$!
+    unshare -m sh -c "$BB mount --make-rprivate / && $BB mount --bind $f $BYNAME && cd $w && ./update-binary 3 3 '$z'" \
+        3>$w/pipe >> $LOG 2>&1; r=$?
+    wait $reader
+    sync
+    # whatever the result: the installer's mappings and the windows go, the phone's own super is mapped again
+    for n in $($RBLP dm-list | awk '{print $1}'); do run $RBLP dm-remove $n; done
+    losetup -d $L0; [ -n "$L1" ] && losetup -d $L1
+    run $RBLP map $(dev_of system) || say "ok (the phone's own system could not be mapped again)"
+    [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
+    [ -s $w/boot.out ] || fail "the installer wrote no boot image"
+    say "ok installed into $sp"
+
+    say "step Making $sp stand alone"
+    run $RBLP flatten $sd $sp $s0 || fail "flatten failed"
+    $RBLP dump $sd > $w/new-layout || fail "the new layout does not verify"
+    grep -q "^bdev $sp " $w/new-layout && [ "$(grep -c '^bdev' $w/new-layout)" = 1 ] || fail "the new layout is not one block device"
+    say "ok one block device; $(grep -c '^part' $w/new-layout) partitions"
+
+    say "step Checking every partition"
+    for n in $($RBLP dm-list | awk '{print $1}'); do case $n in i-*) run $RBLP dm-remove $n ;; esac; done
+    $RBLP map $sd i- rw > $w/maps || fail "cannot map the new partitions"
+    for pn in $(awk '$1=="part" {print $2}' $w/new-layout); do
+        d=$(awk -v n="i-$pn" '$2==n {print $3}' $w/maps)
+        t=$(fs_of $d)
+        case $t in
+        erofs) run $B/fsck.erofs $d || fail "$pn: erofs check failed" ;;
+        ext4) run $B/e2fsck -fn $d || fail "$pn: ext4 check failed" ;;
+        *) fail "$pn: unknown filesystem '$t'" ;;
+        esac
+        echo "sha256 $pn $(sha256sum $d | cut -d' ' -f1)" >> $LOG
+    done
+    say "ok every filesystem checks clean (sha256 in the log)"
+
+    say "step Pointing it at its own data"
+    vd=$(awk '$2=="i-vendor" {print $3}' $w/maps)
+    [ -n "$vd" ] || fail "no vendor partition"
+    vendor_fstab_patch $vd $fsn $dp $mp
+    for n in $(awk '{print $2}' $w/maps); do run $RBLP dm-remove $n; done
+    # the item is made aside and moved into place last: a failed run leaves no half item in the boot menu
+    ni=$w/new-item; mkdir -p $ni
+    item_boot_build $w/boot.out $ni/boot.img $sp $dp $mp
+    h=$(sha256sum $ni/boot.img | cut -d' ' -f1)
+    # what it uses: its own partitions, and the phone's that its fstab mounts (shared with the other systems)
+    uses="$sp:sys${om_:+,$mp:meta},$dp:data"
+    for x in $(awk '$1 !~ /^#/ && $1 ~ /by-name\// {print $1 "|" $2}' $w/rd/$fsn | sort -u); do
+        pn=$(echo "${x%%|*}" | sed 's#.*/by-name/##'); mt=${x#*|}
+        case $mt in /data|/metadata|/boot|/recovery|/misc) continue ;; /cache) r=cache ;; *) r=fw ;; esac
+        case ",$uses," in *",$pn:"*) ;; *) uses="$uses,$pn:$r" ;; esac
+    done
+    cat > $ni/item <<EOF
+name=${nm:-$id}
+kind=android
+kernel=$(kver_of $ni/boot.img)
+where=Internal eMMC (its own partitions)
+uses=$uses
+sha256=$h
+EOF
+    mkdir -p $ITEMS; rm -rf $ITEMS/$id.old; [ -d $ITEMS/$id ] && mv $ITEMS/$id $ITEMS/$id.old
+    cp -r $ni $ITEMS/$id && [ "$(sha256sum $ITEMS/$id/boot.img | cut -d' ' -f1)" = "$h" ] || fail "cannot write the boot item"
+    rm -rf $ITEMS/$id.old
+    say "ok /data -> $dp${om_:+, /metadata -> $mp}; super -> $sp"
+    rm -rf $w
+    say "done ${nm:-$id} is a boot item"
+}
 op_delete_snapshot() {
     say "title Delete a snapshot"
     case "$1" in */RobustBoot-backup/?*) ;; *) fail "not a snapshot folder: $1" ;; esac
@@ -575,6 +1006,8 @@ rb-install-boot) op_rb_install_boot ;;
 rb-install-recovery) op_rb_install_recovery ;;
 rb-update-boot) op_rb_update_boot ;;
 delete-snapshot) op_delete_snapshot "$1" ;;
+partition) [ $# = 1 ] || fail "usage: partition <plan file>"; op_partition "$1" ;;
+install-item) [ $# = 1 ] || fail "usage: install-item <plan file>"; op_install_item "$1" ;;
 mount) op_mount "$1" ;;
 unmount) op_unmount "$1" ;;
 repair) op_repair "$1" ;;

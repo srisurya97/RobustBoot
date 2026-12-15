@@ -35,6 +35,13 @@ RBT=${RBT:-../build/rb-tools-dist/rb-tools-aarch64-armv8-a.tar.zst}
 zstd -dc "$RBT" | tar -x -C "$T"
 # the device's own Wi-Fi files (devices/<id>/wifi/), if any
 WIFI_FILES=$(for f in devices/$DEV/wifi/*; do [ -f "$f" ] && printf ' rb/wifi/%s=%s:644' "$(basename "$f")" "$f"; done)
+# RobustBoot's own small tools (core/<tool>/<tool>.c), built static in the rb-tools image, into the bundle's bin
+RBT_IMAGE=${RBT_IMAGE:-robustboot-rbtools:1}
+for src in core/rb-lp/rb-lp.c; do
+    docker run --rm -v "$PWD/$(dirname $src):/src:ro" -v "$T/rb-tools/bin:/out" "$RBT_IMAGE" sh -c \
+        "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) && strip /out/$(basename $src .c)" ||
+        { echo "cannot build $src"; exit 1; }
+done
 # every rb-tools binary in /rb/bin (kexec also in /system/bin, where the scripts call it)
 TOOLS=$(for f in "$T"/rb-tools/bin/*; do printf ' rb/bin/%s=%s:755' "$(basename "$f")" "$f"; done)
 # TWRP's splash shows RobustBoot's (the preview's splash screen, made with the same model): the first thing on the
