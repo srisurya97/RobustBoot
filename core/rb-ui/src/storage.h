@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define RB_MAX_STORAGE 6
+#define RB_MAX_STORAGE 16
 #define RB_MAX_ENTRIES 200
 
 typedef struct {

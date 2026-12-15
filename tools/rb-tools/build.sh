@@ -149,6 +149,16 @@ r_kexectools(){ fetch kexectools
   make -j"$JOBS" >/dev/null
   put build/sbin/kexec; licenses kexectools; }
 
+# gpgv: checks the signatures of system images (Ubuntu Touch's system-image archives) against their publisher's keys.
+# Classic GnuPG 1.4: no library dependencies, and only gpgv is built (verification, no keys made or used to sign).
+r_gnupg1(){ fetch gnupg1
+  ./configure -q --disable-nls --disable-asm --disable-card-support --disable-agent-support --disable-photo-viewers \
+    --disable-keyserver-helpers --disable-ldap --disable-hkp --disable-finger --disable-generic --without-libcurl \
+    --without-readline --disable-exec CC="$SCC" CFLAGS="$CFLAGS -fcommon" >/dev/null
+  make -j"$JOBS" -C util >/dev/null; make -j"$JOBS" -C mpi >/dev/null; make -j"$JOBS" -C cipher >/dev/null
+  make -j"$JOBS" -C zlib >/dev/null 2>&1 || true; make -j"$JOBS" -C g10 gpgv >/dev/null
+  put g10/gpgv; licenses gnupg1; }
+
 # Wi-Fi: wpa_supplicant (WPA/WPA2-PSK and open networks, nl80211) and wpa_cli, on a static libnl. Its own internal
 # crypto: no OpenSSL. No EAP (enterprise) and no WPA3-SAE (internal crypto has no elliptic curves).
 r_libnl(){ fetch libnl
@@ -215,7 +225,7 @@ write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
 EOF
 }
 
-ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools libnl wpasupplicant busybox"
+ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools gnupg1 libnl wpasupplicant busybox"
 : > "$DIST/sha256-seen.txt"
 for r in ${ONLY:-$ALL}; do
   log "$r $(ver "$r")"

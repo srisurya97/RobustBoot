@@ -55,7 +55,14 @@ starting LineageOS from RobustBoot's own ramdisk once it exists (this test used 
 The kexec tools need `--dtb` left out (the running device tree is used) and an uncompressed `Image`: rb-tools'
 kexec is built without zlib, so RobustBoot unpacks `Image.gz-dtb` first (tools/host/bootimg.py does the same).
 
-### If kexec does not work on a device: launch slot
+### Launch slot (the default since 2026-12-15)
+
+Tested on santoni, 2026-12-15: Sailfish OS 2.1.4 (3.18 kernel, which kexec cannot start) chosen in RobustBoot 0.9.0
+(image z2, running from recovery). rb-launch.sh copied its boot image into recovery and restarted with reason
+"recovery"; Sailfish reached its home screen, Wi-Fi works. kexec stays as Settings > Boot > "Start with kexec
+(experimental)".
+
+### How the launch slot works
 
 Fallback using only the bootloader's own behaviour: RobustBoot copies the chosen boot image into the
 **recovery** partition (only when it differs, checked by sha256) and reboots with reason `recovery`; LK then
@@ -89,7 +96,7 @@ replace RobustBoot.
 A **boot item** is a name in the menu, the boot image it starts, and the partitions it uses
 (`bootuses=<id>|<partition>:<role>,...`; roles: sys, data, cache, fw, meta). The system found in boot when
 RobustBoot is installed becomes the first item and the default; rbd reads its name from its build props and what it
-uses from its fstab. Anything else is made with **New boot item** (Boot screen, or "Install to" in Install):
+uses from its fstab. Anything else is made with **Add a system** (Systems screen, or "New system" in Install):
 
 1. **Name**: typed by the user; it is only what the menu shows.
 2. **Its partition** ("Choose a partition"): the storage (Internal eMMC, SD card, USB drive) and a map of its
@@ -155,13 +162,13 @@ RobustBoot is installed again.
 
 - **Critical and do-not-touch partitions are never shown or offered** outside Backup & Restore > Advanced: the guard's
   `protected` (bootloader, firmware) and `identity` (IMEI, calibration, keys) classes. One function (`rb_hidden`)
-  filters every list: Partitions, the partition sheet, Flash image, the boot item picker, Partitions and systems. On
+  filters every list: Partitions, the partition sheet, Flash image, the system picker. On
   the disk map they are grey and cannot be tapped. On santoni that is 36 of 49 partitions.
 - **Multi-boot asks for RobustBoot in boot first.** While boot still holds a system's own image, the Boot screen,
-  New boot item and the install checkpoints show "Multi-boot needs RobustBoot in boot", why, and that installing it
+  Add a system and the install checkpoints show "Multi-boot needs RobustBoot in boot", why, and that installing it
   breaks nothing (the system's boot image is kept byte for byte and starts as before; a failed step puts boot back;
   uninstall at any time). The system in boot is still listed as the first boot item ("starts directly").
-- **Partitions and systems** (Boot screen): every disk to scale, what each boot item uses with sizes, boot and
+- **Partitions** (Storage tab, and the Systems screen): read live each time; every disk to scale, then each partition as a block coloured by the system using it; what each system uses with sizes, boot and
   recovery, what no boot item uses, unallocated space, and how many partitions are not shown.
 
 ## Checkpoints before installing into a new boot item
@@ -255,17 +262,16 @@ has a checkbox, ticked by default; unticking one says what that costs (an old ve
 "Install to" picks what they are written to:
 
 - **Update <system>**: its own partitions (inside super; boot goes into the boot menu when RobustBoot is in boot).
-- **New boot item (multi-boot)**: choose eMMC, SD card or USB; the partitions are planned there from the zip (shrinking
+- **Add a system (multi-boot)**, four steps: 1 System (the package), 2 Disk (each drawn with whether it fits), 3 Room (free space, space taken from one partition, or replacing a system; hand editing behind a link), 4 Confirm (name, default, what will happen). Before: choose eMMC, SD card or USB; the partitions are planned there from the zip (shrinking
   a partition if needed, with whether its files are kept), and every listed write goes into them. Boot is kept for the
   menu; the boot partition is not touched.
 
-## Auto-rotate
+## Orientation
 
-Settings > Display: **Auto-rotate** (on by default) and **Orientation** (Portrait, Landscape, Reversed). Saved in
-`/cache/robustboot/settings.conf`, so they survive a reboot. rb-ui reads gravity from `--accel`, else the first IIO
-accelerometer, else an input device marked as an accelerometer; with none (santoni: see its NOTES.md), the chosen
-orientation is used. The display is turned in software by LVGL, touches are turned to match, and the screen is laid out
-again for 1280 x 720.
+Settings > Display > **Orientation**: 0°, 90°, 180° or 270° (clockwise). Saved in `/cache/robustboot/settings.conf`, so
+it survives a restart. The display is turned in software by LVGL, touches are turned to match, and every screen is laid
+out again for the new width and height. There is no auto-rotate: phones whose accelerometer sits behind a sensor DSP
+(santoni: see its NOTES.md) have none readable in recovery, and a fixed angle behaves the same on every phone.
 
 ## kexec limit: large ramdisks
 

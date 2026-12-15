@@ -36,7 +36,7 @@ read back (match), started by `adb reboot recovery`.
 | Reboot > Bootloader | fastboot mode |
 | Reboot > System | LineageOS (tested earlier today) |
 | Reboot > TWRP | TWRP's own UI; stays until the next boot (tested earlier today) |
-| Every screen one tap from Home, and Restore, Partitions, the SD card browser, Settings, Install to boot, Partitions and systems | render with live data; no errors |
+| Every screen one tap from Home, and Restore, Partitions, the SD card browser, Settings, Install to boot, Add a system (all four steps) | render with live data; no errors |
 | Not tested | Power off (needs a hand on the power key to come back); everything that writes (install, backup, restore, wipe, format, flash, partition plans) is still a demo |
 
 Bugs found and fixed while testing:
@@ -59,6 +59,5 @@ Bugs found and fixed while testing:
 | Install with the LineageOS zip, Update LineageOS 22.2 | lists system 1.0 GiB, vendor 275 MiB, product 1.7 GiB, odm 4.1 MiB, system_ext 466 MiB (inside super), boot 21.8 MiB, all ticked; unticking vendor shows the mixed-versions warning |
 | New boot item, eMMC | system 4.0 GiB + userdata 4.0 GiB; room from shrinking userdata by 8 GiB, files kept (green) |
 | New boot item, SD card | system 4.0 GiB + userdata 2.0 GiB (4 does not fit); shrinking mmcblk1p1 erases its files (red) |
-| Settings > Orientation > Landscape | the screen turns, every screen is laid out for 1280 x 720, taps and scrolling land where shown |
+| Settings > Orientation > 90°, 180°, 270°, 0° | the screen turns each time, every screen is laid out for 1280 x 720, taps and scrolling land where shown |
 | Landscape, then reboot into recovery | comes back in landscape (`/cache/robustboot/settings.conf`) |
-| Auto-rotate | santoni: no readable accelerometer in recovery (behind the ADSP); the switch says so and the chosen orientation is used. The sensor path is untested on a phone that has one |

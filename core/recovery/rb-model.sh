@@ -28,6 +28,7 @@ get_set() { v=$(sed -n "s/^$1=//p" $SET 2>/dev/null | tail -1); echo "${v:-$2}";
 eval "$(awk '$1 ~ /^(protected|identity|skip)$/ { for (i = 2; i <= NF; i++) { n = $i; gsub(/[^A-Za-z0-9_]/, "_", n)
         if (!(n in c)) { c[n] = 1; print "CLS_" n "=" $1 } } }' $PCONF 2>/dev/null)"
 cls() { n=$(echo "$1" | tr -c 'A-Za-z0-9_\n' '_'); eval "c=\${CLS_$n:-normal}"; echo $c; }
+echo "keep=$(awk '$1 == "keep" { for (i = 2; i <= NF; i++) printf "%s ", $i }' $PCONF 2>/dev/null)"   # never deleted
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
 u64() { $BB od -An -tu8 -j"$2" -N8 "$1" 2>/dev/null | tr -d ' \n'; }
 
@@ -115,6 +116,7 @@ echo "device_name=$DEVICE_NAME"
 slog "$DEVICE_NAME ($DEVICE_CODENAME), kernel $(uname -r)"
 echo "codename=$DEVICE_CODENAME"
 echo "kernel=$(uname -r)"
+[ -n "$DISPLAY_BACKLIGHT_LED" ] && echo "backlight_led=$DISPLAY_BACKLIGHT_LED"
 echo "guard=on"
 echo "byname=$BYNAME"
 echo "backup_dir=$BK"
@@ -144,6 +146,32 @@ fi
 for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card usb:$STORAGE_USB:USB\ drive; do
     kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
     echo "storage=$name|$path|$kind"
+done
+# Every other partition with files is storage too: on the SD card and USB drives, each partition with an ordinary
+# filesystem (not one a system uses) is mounted at /mnt/rb/<name>; on any disk, one mounted from Partitions
+# (Mount, /mnt/rb/<name>) is listed. The SD card's and USB drive's first ones are above already.
+for bd in /sys/block/mmcblk* /sys/block/sd*; do
+    [ -e "$bd" ] || continue
+    dk=$(basename $bd)
+    case $dk in mmcblk*) [ "$(cat $bd/device/type 2>/dev/null)" = SD ] || continue ;; esac
+    for pp in $bd/${dk}*; do
+        [ -e "$pp/partition" ] || continue
+        d=/dev/block/$(basename $pp)
+        grep -q "^$d " /proc/mounts && continue   # mounted already: listed below, or the SD card / USB drive above
+        pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); [ -n "$pn" ] || pn=$(basename $pp)
+        item_part "$pn" && continue
+        t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
+        case $t in vfat|exfat|ext4|f2fs) mkdir -p /mnt/rb/$pn; mount -t $t $d /mnt/rb/$pn 2>/dev/null || rmdir /mnt/rb/$pn ;; esac
+    done
+done
+awk '$2 ~ "^/mnt/rb/[^/]+$" {print $1, $2}' /proc/mounts | while read -r d m; do
+    pn=${m#/mnt/rb/}; item_part "$pn" && continue
+    pd=$(dirname "$(readlink -f /sys/class/block/$(basename $(readlink -f $d)))")
+    case $(basename $pd) in
+    mmcblk*) [ "$(cat $pd/device/type 2>/dev/null)" = SD ] && where="SD card" || where="internal" ;;
+    *) where="USB drive" ;;
+    esac
+    echo "storage=$pn ($where)|$m|part"
 done
 mkdir -p /tmp/rb-sideload; echo "storage=From a computer|/tmp/rb-sideload|pc"   # adb push target (RAM)
 
@@ -206,6 +234,7 @@ else
     echo "bootimg=${OS_ID:-os}|$bi"
     echo "bootuses=${OS_ID:-os}|$OS_PARTS"
 fi
+echo "os_parts=$OS_PARTS"   # the phone's own system partitions (device.env): Install's "the phone's own partitions"
 # this build's label (header name field, also /rb/label.txt) and the recovery partition's: equal = started from it
 echo "rb_label=$(cat /rb/label.txt 2>/dev/null)"
 [ "$(boot_cmdline $BYNAME/recovery)" = "$(cat /rb/own-cmdline.txt 2>/dev/null)" ] &&
@@ -222,7 +251,7 @@ for it in $ITEMS/*/item; do
     echo "bootimg=$id|$d/boot.img"
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
 done
-echo "bootmenu_show=$(get_set bootmenu_show multi)"
+echo "bootmenu_show=$(get_set bootmenu_show always)"
 echo "bootmenu_wait=$(get_set bootmenu_wait 5)"
 echo "bootmenu_remember=$(get_set bootmenu_remember 1)"
 echo "os_name=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")"

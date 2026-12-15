@@ -1,5 +1,6 @@
 /* storage.c: see storage.h */
 #include "storage.h"
+#include "ostypes.h"
 #include "model.h"
 #include <dirent.h>
 #include <stdio.h>
@@ -42,7 +43,12 @@ int rb_storage_load(rb_storage *out, int max) {
         memset(s, 0, sizeof *s);
         if (sscanf(v, "%31[^|]|%255[^|]|%11[^|]|%15[^|]", s->name, s->path, s->kind, fs_shown) < 3) continue;
         struct stat st;
-        if (stat(s->path, &st) == 0 && S_ISDIR(st.st_mode)) find_mount(s);
+        /* internal: /data/media/0 is made by a system at its first start; before that, /data itself (its top
+         * folder is safe to use: only the folders that system makes are encrypted) */
+        if (!strcmp(s->kind, "internal") && stat(s->path, &st) != 0 && !strncmp(s->path, "/data/", 6)) {
+            snprintf(s->path, sizeof s->path, "/data");
+            find_mount(s);   /* a /data that is only a folder of the root filesystem does not count */
+        } else if (stat(s->path, &st) == 0 && S_ISDIR(st.st_mode)) find_mount(s);
         /* "pc": the folder in RAM a computer pushes zips to; there whenever it exists */
         if (!strcmp(s->kind, "pc") && stat(s->path, &st) == 0 && S_ISDIR(st.st_mode)) {
             s->mounted = true;
@@ -90,6 +96,7 @@ int rb_dir_list(const char *path, rb_entry *e, int max) {
 const char *rb_file_kind(const char *name) {
     const char *dot = strrchr(name, '.');
     if (dot && !strcasecmp(dot, ".zip")) return "zip";
+    if (rb_ostype_of_name(name) >= 0) return "zip";   /* a system package recognised by its name (os-types.conf) */
     if (dot && !strcasecmp(dot, ".img")) return "img";
     return "file";
 }

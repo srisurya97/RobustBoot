@@ -1,8 +1,7 @@
 /* rb-ui: RobustBoot's touch UI.
  *   rb-ui --model FILE --snapshot DIR [--width 720 --height 1280]   render every screen to DIR/<screen>.png
  *   rb-ui --model FILE [--fb /dev/graphics/fb0] [--fb-format RGBX_8888|BGRX_8888] [--touch /dev/input/eventN |
- *         --touch-name NAME] [--accel IIO_DIR|/dev/input/eventN] [--settings FILE]
- *         --accel: where auto-rotate reads gravity (default: search, see orient.c)
+ *         --touch-name NAME] [--settings FILE]
  *         --settings: where settings that survive a reboot are kept (default /cache/robustboot/settings.conf)
  *         --power-up: started from the boot partition at power-up: the boot menu or the default system
  *         run on the phone (DISPLAY_* / touch values come from the device profile)
@@ -176,7 +175,7 @@ static uint32_t tick_ms(void) {
 
 int main(int argc, char **argv) {
     const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
-    const char *accel = NULL, *settings = "/cache/robustboot/settings.conf";
+    const char *settings = "/cache/robustboot/settings.conf";
     bool power_up = false, splash = false;   /* started from the boot partition at power-up: the boot menu (or the default system) */
     int w = 720, h = 1280;
     for (int i = 1; i < argc; i++) {
@@ -186,7 +185,6 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--touch") && i + 1 < argc) touch = argv[++i];
         else if (!strcmp(argv[i], "--touch-name") && i + 1 < argc) touch = find_input(argv[++i]);
         else if (!strcmp(argv[i], "--fb-format") && i + 1 < argc) fbfmt = argv[++i];
-        else if (!strcmp(argv[i], "--accel") && i + 1 < argc) accel = argv[++i];
         else if (!strcmp(argv[i], "--settings") && i + 1 < argc) settings = argv[++i];
         else if (!strcmp(argv[i], "--power-up")) power_up = true;
         else if (!strcmp(argv[i], "--splash")) splash = true;   /* RobustBoot starting: the splash until killed */
@@ -244,7 +242,7 @@ int main(int argc, char **argv) {
         if (in) fix_touch_range(in, touch);
         if (in && getenv("RB_UI_DEBUG")) lv_timer_create(debug_touch, 50, in);
     }
-    rb_orient_start(accel);
+    rb_orient_apply();
     /* At power-up: Volume Down held = RobustBoot itself, Volume Up held = the menu even with one system */
     int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : 0;
     lv_screen_load(rb_ui_build(first));

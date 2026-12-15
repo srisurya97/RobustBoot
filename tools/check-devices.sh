@@ -19,7 +19,7 @@ for id in $(rb_list_devices); do
   (
     rb_load_device "$id"; f=0; b(){ echo "  FAIL $id: $*"; f=1; }
     classes=$(awk '!/^#/ && NF{print $1}' "$DEVICE_DIR/partitions.conf" | sort -u)
-    for c in $classes; do case $c in protected|identity|backup-first|skip|linked) ;; *) b "partitions.conf: unknown class '$c'";; esac; done
+    for c in $classes; do case $c in protected|identity|backup-first|skip|linked|keep) ;; *) b "partitions.conf: unknown class '$c'";; esac; done
     for p in $(rb_parts identity); do rb_in_class backup-first "$p" || b "identity partition $p is not in backup-first"; done
     for p in $(rb_parts identity); do rb_in_class skip "$p" && b "identity partition $p must never be skipped"; done
     for p in $(rb_parts protected); do rb_in_class identity "$p" && b "$p is both protected and identity"; done

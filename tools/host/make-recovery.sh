@@ -18,6 +18,9 @@ sed -e "s|@DISPLAY_DEVICE@|$DISPLAY_DEVICE|g" -e "s|@DISPLAY_PIXEL_FORMAT@|$DISP
     -e "s|@INPUT_TOUCH_NAME@|$INPUT_TOUCH_NAME|g" -e "s|@STORAGE_SD@|$STORAGE_SD|g" \
     core/recovery/rb-ui-start.sh.in > "$T/rb-ui-start.sh"
 grep -q "@[A-Z][A-Z_]*@" "$T/rb-ui-start.sh" && { echo "unfilled value in rb-ui-start.sh"; exit 1; }
+# The image's own model (the splash, and the fallback if rb-model.sh fails) also carries the device's display facts
+grep -v "^backlight_led=" "$MODEL" > "$T/model.txt"
+[ -n "${DISPLAY_BACKLIGHT_LED:-}" ] && echo "backlight_led=$DISPLAY_BACKLIGHT_LED" >> "$T/model.txt"
 # RobustBoot's command line: the base image's, made to fit the 511 characters the bootloader reads (it ignores
 # extra_cmdline: santoni cut the base's 516 to "buildvariant=user"), with room for " rb.slot=boot" (13) that marks
 # the copy in the boot partition. earlycon (a serial console this phone does not expose) goes; buildvariant=user is
@@ -43,7 +46,9 @@ for src in core/rb-lp/rb-lp.c; do
         { echo "cannot build $src"; exit 1; }
 done
 # every rb-tools binary in /rb/bin (kexec also in /system/bin, where the scripts call it)
-TOOLS=$(for f in "$T"/rb-tools/bin/*; do printf ' rb/bin/%s=%s:755' "$(basename "$f")" "$f"; done)
+# bsdcpio and gdisk: nothing in RobustBoot uses them (busybox cpio, sgdisk), and the ramdisk has a size limit
+TOOLS=$(for f in "$T"/rb-tools/bin/*; do case ${f##*/} in bsdcpio|gdisk) continue ;; esac
+        printf ' rb/bin/%s=%s:755' "$(basename "$f")" "$f"; done)
 # TWRP's splash shows RobustBoot's (the preview's splash screen, made with the same model): the first thing on the
 # screen at start is RobustBoot, and rb-ui --splash takes over with the same picture
 SPNG=$(ls "$(dirname "$MODEL")"/*-splash.png 2>/dev/null | head -1)
@@ -72,9 +77,17 @@ BOOTIMG_CMDLINE="$OWN" BOOTIMG_NAME="$LABEL" RAMDISK_COMPRESSION=${RAMDISK_COMPR
   "system/bin/kexec=$T/rb-tools/bin/kexec:755" $TOOLS "rb/etc/mke2fs.conf=$T/rb-tools/etc/mke2fs.conf:644" \
   "system/bin/rb-do.sh=core/recovery/rb-do.sh:755" "system/bin/rb-model.sh=core/recovery/rb-model.sh:755" \
   "system/bin/rb-wifi.sh=core/recovery/rb-wifi.sh:755" $WIFI_FILES \
-  "rb/device.env=$ENV:644" "rb/partitions.conf=devices/$DEV/partitions.conf:644" \
-  "system/bin/rb-kexec-boot.sh=core/recovery/rb-kexec-boot.sh:755" "rb/own-cmdline.txt=$T/own-cmdline.txt:644" "rb/label.txt=$T/label.txt:644" \
+  "rb/device.env=$ENV:644" "rb/partitions.conf=devices/$DEV/partitions.conf:644" "rb/os-types.conf=core/recovery/os-types.conf:644" \
+  "rb/keys/ubports-archive-master.tar.xz=core/recovery/keys/ubports-archive-master.tar.xz:644" \
+  "rb/keys/ubports-archive-master.tar.xz.asc=core/recovery/keys/ubports-archive-master.tar.xz.asc:644" \
+  "system/bin/rb-kexec-boot.sh=core/recovery/rb-kexec-boot.sh:755" "system/bin/rb-launch.sh=core/recovery/rb-launch.sh:755" "rb/own-cmdline.txt=$T/own-cmdline.txt:644" "rb/label.txt=$T/label.txt:644" \
   "system/bin/rb-ui=$UI:755" "system/bin/rb-ui-start.sh=$T/rb-ui-start.sh:755" \
-  "system/etc/init/robustboot.rc=core/recovery/robustboot.rc:644" "rb/model.txt=$MODEL:644"
+  "system/etc/init/robustboot.rc=core/recovery/robustboot.rc:644" "rb/model.txt=$T/model.txt:644"
 python3 tools/host/bootimg.py info "$OUT"
+# The bootloader starts nothing whose ramdisk runs past RAMDISK_END_MAX (device.env): blank screen, no adb
+if [ -n "${RAMDISK_END_MAX:-}" ]; then
+    END=$(python3 -c "import struct,sys; d=open(sys.argv[1],'rb').read(24); print(struct.unpack('<I',d[20:24])[0]+struct.unpack('<I',d[16:20])[0])" "$OUT")
+    [ "$END" -le $((RAMDISK_END_MAX)) ] || { echo "ramdisk ends at $(printf 0x%x "$END"), past $RAMDISK_END_MAX: the bootloader will not start it"; rm -f "$OUT"; exit 1; }
+    echo "ramdisk ends at $(printf 0x%x "$END") ($(( (RAMDISK_END_MAX - END) / 1024 )) KiB left before $RAMDISK_END_MAX)"
+fi
 shasum -a 256 "$OUT"

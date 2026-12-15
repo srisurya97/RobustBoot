@@ -102,8 +102,8 @@ for l in open(m+'/gpt-table.txt'):
     print(f'dpart={f[0]}|{f[1]}|{st*512}|{n*512}|{fs(f[1])}')
 print('disk=mmcblk1|SD card|7948206080'); print('dpart=mmcblk1p1||1048576|7947157504|vfat')   # demo
 PY
-  echo "bootmenu_show=multi"; echo "bootmenu_wait=5"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
-  echo "boot_holds=robustboot|0.9.0 2612140930|differs|0.9.0 2612151030"   # demo: recovery was updated
+  echo "bootmenu_show=always"; echo "bootmenu_wait=5"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
+  echo "boot_holds=robustboot|0.1.0 2612140930|differs|0.1.0 2612151030"   # demo: recovery was updated
   echo "lock=0"; echo "lock_timeout=60"; echo "lock_pin_demo=1234"   # demo PIN; rbd keeps a salted hash
   # the backed-up boot image's real size (header + page-aligned kernel and ramdisk), for the "not installed yet" model
   OSIMG=$(python3 -c 'import sys,struct
