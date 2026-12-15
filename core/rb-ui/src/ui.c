@@ -4971,7 +4971,7 @@ static void add_scan(void) {
         }
     }
 }
-/* The boot menu name from the package's file name: lineage-22.2-20261201-nightly-santoni-signed.zip is
+/* The boot menu name from the package's file name: lineage-22.2-20261201-nightly-<codename>-signed.zip is
  * "LineageOS 22.2". Dates, build words and the phone's codename go; a few project names are spelled as their
  * makers do. Nothing left that says more than the kind: the kind's name (Android, Sailfish OS). */
 static void name_from_file(const char *file, int zk, char *out, size_t len) {
