@@ -20,6 +20,9 @@
  *   rb-lp map <super device> [prefix] [rw]
  *        Device-mapper devices for every partition: "<prefix><name>" (read-only unless rw). Extents on another
  *        block device use /dev/block/by-name/<its name>. Prints "map <dm name> /dev/block/dm-<n>".
+ *   rb-lp f2fs-shrink <mount point> <bytes>
+ *        Shrink a mounted f2fs to <bytes> with the kernel's own resize (F2FS_IOC_RESIZE_FS): it moves the blocks
+ *        itself, files kept. The partition is made smaller afterwards (by the caller).
  *   rb-lp dm-list                 device-mapper devices: "<name> <major>:<minor>"
  *   rb-lp dm-remove <name>...     remove device-mapper devices (they must not be mounted)
  *
@@ -464,6 +467,16 @@ static int cmd_map(const char *dev, const char *prefix, int rw) {
     return rc;
 }
 
+#define F2FS_IOC_RESIZE_FS _IOW(0xf5, 16, uint64_t)
+static int cmd_f2fs_shrink(const char *mnt, uint64_t bytes) {
+    int fd = open(mnt, O_RDONLY | O_DIRECTORY);
+    if (fd < 0) return die("open mount point");
+    uint64_t blocks = bytes / 4096;
+    if (ioctl(fd, F2FS_IOC_RESIZE_FS, &blocks) < 0) return die("F2FS_IOC_RESIZE_FS");
+    printf("f2fs-shrink %s: %llu blocks of 4096\n", mnt, (unsigned long long)blocks);
+    return close(fd) ? die("close") : 0;
+}
+
 int main(int argc, char **argv) {
     errno = 0;
     if (argc >= 4 && !strcmp(argv[1], "init"))
@@ -473,8 +486,9 @@ int main(int argc, char **argv) {
     if (argc == 5 && !strcmp(argv[1], "flatten")) return cmd_flatten(argv[2], argv[3], strtoull(argv[4], 0, 0));
     if (argc >= 3 && argc <= 5 && !strcmp(argv[1], "map"))
         return cmd_map(argv[2], argc > 3 ? argv[3] : "", argc > 4 && !strcmp(argv[4], "rw"));
+    if (argc == 4 && !strcmp(argv[1], "f2fs-shrink")) return cmd_f2fs_shrink(argv[2], strtoull(argv[3], 0, 0));
     if (argc == 2 && !strcmp(argv[1], "dm-list")) return cmd_dm_list();
     if (argc >= 3 && !strcmp(argv[1], "dm-remove")) return cmd_dm_remove(argc - 2, argv + 2);
-    fprintf(stderr, "usage: rb-lp init <dev> <name> [max] [slots] | init-from <dev> <img> | dump <dev> | flatten <dev> <name> <offset> | map <dev> [prefix] [rw] | dm-list | dm-remove <name>...\n");
+    fprintf(stderr, "usage: rb-lp init <dev> <name> [max] [slots] | init-from <dev> <img> | dump <dev> | flatten <dev> <name> <offset> | map <dev> [prefix] [rw] | f2fs-shrink <mnt> <bytes> | dm-list | dm-remove <name>...\n");
     return 2;
 }

@@ -577,6 +577,26 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
         unmount_dev $sd
         grep -q "^$sd " /proc/mounts && fail "$sn is still mounted"
         say "ok"
+        if [ "$sfs" = keep ]; then   # files kept: the filesystem is made smaller first (ext4 only: resize2fs)
+            say "step Shrinking $sn's filesystem (files kept)"
+            case $(fs_of $sd) in
+            ext4)
+                run $B/e2fsck -f -y $sd; [ $? -le 1 ] || fail "$sn has errors e2fsck could not fix"
+                run $B/resize2fs $sd $((newsec / 2))K || fail "$sn's files do not fit in $((newsec / 2048)) MiB (nothing changed)"
+                run $B/e2fsck -f -n $sd || fail "$sn does not check clean after shrinking" ;;
+            f2fs)   # the kernel moves the blocks (mounted); an encrypted one (metadata encryption) does not mount here
+                run $B/fsck.f2fs -f $sd || fail "$sn has errors"
+                fm=/tmp/rb-f2fs.$$; mkdir -p $fm
+                run mount -t f2fs $sd $fm || fail "$sn does not mount (encrypted?): its files cannot be kept"
+                # the kernel's cleaner moves blocks out of the cut-off end; it may need more than one pass (EAGAIN)
+                for t in 1 2 3 4 5; do sync; run $RBLP f2fs-shrink $fm $((newsec * 512)); r=$?; [ $r = 0 ] && break; done
+                run $B/umount $fm; rmdir $fm   # util-linux umount: Android's frees a loop device under it
+                [ $r = 0 ] || fail "the kernel could not move $sn's blocks below $((newsec / 2048)) MiB (nothing changed; a smaller cut may work)"
+                run $B/fsck.f2fs -f $sd || fail "$sn does not check clean after shrinking" ;;
+            *) fail "$sn is $(fs_of $sd): its files can only be kept on ext4 or f2fs" ;;
+            esac
+            say "ok $((newsec / 2048)) MiB, checked"
+        fi
     fi
 
     say "step Writing the partition table"
@@ -629,8 +649,7 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
 
     say "step Formatting"
     if [ -n "$sn" ]; then
-        [ "$sfs" = keep-none ] || fs_format $sd $sfs
-        [ "$sn" = userdata ] && remove_meta_key
+        case $sfs in keep|keep-none) ;; *) fs_format $sd $sfs; [ "$sn" = userdata ] && remove_meta_key ;; esac
     fi
     for x in $news; do num=${x%%:*}; r=${x#*:}; fs_format /dev/block/$pfx$num ${r#*:}; done
     say "ok ${sn:+$sn ($sfs), }$(for x in $news; do r=${x#*:}; printf '%s (%s) ' ${r%%:*} ${r#*:}; done)"

@@ -2454,8 +2454,8 @@ static void fsinfo(const rb_dpart *p, char *fs, int fl, bool *meta, uint64_t *us
 }
 
 /* Can the partition be shrunk with its files kept? why: how, or why not.
- * f2fs: the kernel's own shrink (F2FS_IOC_RESIZE_FS, mounted): it moves blocks itself, encrypted files included,
- *   without their keys. Under metadata encryption the partition is unlocked first (keymaster; no PIN needed).
+ * f2fs, unencrypted: the kernel's own shrink (F2FS_IOC_RESIZE_FS, mounted; rb-lp f2fs-shrink). Under metadata
+ *   encryption it does not mount here (its key is the system's): erase only.
  * ext4, unencrypted: resize2fs, unmounted. ext4 under metadata encryption: no; a tool outside the kernel would read
  *   per-file-encrypted blocks through dm-default-key and write them back changed. */
 static bool keep_ok(const rb_dpart *p, char *why, int wl) {
@@ -2463,8 +2463,9 @@ static bool keep_ok(const rb_dpart *p, char *why, int wl) {
     bool meta;
     uint64_t used;
     fsinfo(p, fs, sizeof fs, &meta, &used);
-    if (!strcmp(fs, "f2fs")) {
-        snprintf(why, wl, meta ? "f2fs (encrypted): files kept, moved by the kernel." : "f2fs: files kept, moved by the kernel.");
+    if (!strcmp(fs, "f2fs")) {   /* rb-lp f2fs-shrink: the kernel's resize, mounted; an encrypted one does not mount */
+        if (meta) { snprintf(why, wl, "Encrypted f2fs: only erasing works."); return false; }
+        snprintf(why, wl, "f2fs: files kept, moved by the kernel.");
         return true;
     }
     if (!strcmp(fs, "ext4") && !meta) {
