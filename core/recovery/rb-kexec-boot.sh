@@ -26,6 +26,13 @@ $BB dd if="$img" of=$w/ramdisk bs=$ps skip=$(( 1 + kp )) count=$(( (rs + ps - 1)
     $BB truncate -s $rs $w/ramdisk || fail "ramdisk read"
 say "ok read $(( ks / 1048576 )) MiB kernel, $(( rs / 1024 )) KiB ramdisk, sha256 $(sha256sum $w/kernel | cut -c1-12)"
 
+# The running device tree is passed on: it suits kernels of the running one's series only. Another series (an older
+# port's 3.18 kernel) needs its own tree with the bootloader's fixups, which kexec here does not make: refused, so the
+# phone is not reset into a kernel that cannot start.
+kv=$(sh /system/bin/rb-model.sh --kver "$img" 2>/dev/null); rv=$(uname -r)
+kmm=$(echo "$kv" | cut -d. -f1-2); rmm=$(echo "$rv" | cut -d. -f1-2)
+[ -z "$kmm" ] || [ "$kmm" = "$rmm" ] ||
+    fail "its kernel is $kv; this phone's device tree suits $rmm kernels. Not started (nothing written): start it with fastboot boot from a computer for now"
 # Image.gz-dtb: a gzip stream with the device trees after it; kexec gets the plain Image and this phone's own tree
 if [ "$($BB od -An -tx1 -N2 $w/kernel | tr -d ' \n')" = "1f8b" ]; then
     $BB gunzip -c < $w/kernel > $w/Image 2>/dev/null
