@@ -5,12 +5,10 @@
                                  roboto-mono-latin-400-normal.ttf (Roboto / Roboto Mono, Apache-2.0, from fontsource)
 
   font_<name>.c   LVGL fonts (lv_font_fmt_txt, 4 bpp, no kerning), only the characters each size needs
-  rb_bg.c         the background of About and the splash: dark blue, a soft light streak and glows (180x320 RGB888,
-                  shown 4x: it is a blur, so the scaling cannot be seen)
 Needs Pillow. The outputs are committed; run this again only to change them.
 """
-import math, os, sys
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+import os, sys
+from PIL import Image, ImageDraw, ImageFont
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "rb-ui", "src")
 ASCII = [c for c in range(0x20, 0x7F)]
@@ -19,7 +17,6 @@ FONTS = [  # name, file, px, characters
     ("light_88", "roboto-latin-300-normal.ttf", 88, [ord(c) for c in " RobustBoAMNPQUW"]),
     ("light_56", "roboto-latin-300-normal.ttf", 56, ASCII),
     ("reg_80", "roboto-latin-400-normal.ttf", 80, LOWER),
-    ("reg_48", "roboto-latin-400-normal.ttf", 48, LOWER),
     ("reg_28", "roboto-latin-400-normal.ttf", 28, ASCII),
     ("mono_24", "roboto-mono-latin-400-normal.ttf", 24, ASCII),
     ("mono_18", "roboto-mono-latin-400-normal.ttf", 18, ASCII + [0xA9]),
@@ -103,53 +100,15 @@ const lv_font_t {fid} = {{
 """
 
 
-def background():
-    """Dark blue, lighter at the top; a soft streak from the upper left down towards the middle; faint glows."""
-    W, H = 180, 320
-    im = Image.new("RGB", (W, H))
-    top, bottom = (14, 30, 40), (3, 6, 9)
-    for y in range(H):
-        t = (y / (H - 1)) ** 0.8
-        im.paste(tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)), (0, y, W, y + 1))
-    glow = Image.new("RGB", (W, H), (0, 0, 0))
-    d = ImageDraw.Draw(glow)
-    d.line([(-14, 64), (98, 238)], fill=(30, 56, 74), width=30)         # the streak
-    for cx, cy, r, col in [(150, 248, 26, (14, 36, 52)), (182, 92, 16, (14, 38, 50)),
-                           (-2, 92, 14, (14, 34, 46)), (6, 282, 18, (10, 26, 34)), (124, 48, 28, (10, 22, 30))]:
-        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=col)
-    glow = glow.filter(ImageFilter.GaussianBlur(14))
-    px = [tuple(min(255, a + b) for a, b in zip(p, g)) for p, g in zip(im.getdata(), glow.getdata())]
-    data = bytearray()
-    for r, g, b in px:   # LVGL RGB888 is B, G, R in memory
-        data += bytes((b, g, r))
-    return f"""/* rb_bg: the background of About and the splash, {W}x{H} RGB888, shown 4x. Made by tools/ui/make-assets.py */
-#include "lvgl.h"
-
-static LV_ATTRIBUTE_LARGE_CONST const uint8_t bg_data[] = {{
-{carray(data, 24)}
-}};
-
-const lv_image_dsc_t rb_bg = {{
-    .header = {{.magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB888, .flags = 0, .w = {W}, .h = {H},
-                .stride = {W * 3}}},
-    .data_size = sizeof(bg_data),
-    .data = bg_data,
-}};
-"""
-
-
 def main():
     fdir = sys.argv[1]
     for name, file, px, chars in FONTS:
         with open(os.path.join(OUT, f"font_{name}.c"), "w") as o:
             o.write(font_c(name, os.path.join(fdir, file), px, chars))
-    with open(os.path.join(OUT, "rb_bg.c"), "w") as o:
-        o.write(background())
     with open(os.path.join(OUT, "brand.h"), "w") as o:
         o.write("/* RobustBoot's brand assets (tools/ui/make-assets.py) */\n#pragma once\n#include \"lvgl.h\"\n" +
-                "".join(f"extern const lv_font_t rb_font_{n};\n" for n, *_ in FONTS) +
-                "extern const lv_image_dsc_t rb_bg;\n")
-    print("ok:", ", ".join(f"font_{n}.c" for n, *_ in FONTS), "rb_bg.c brand.h")
+                "".join(f"extern const lv_font_t rb_font_{n};\n" for n, *_ in FONTS))
+    print("ok:", ", ".join(f"font_{n}.c" for n, *_ in FONTS), "brand.h")
 
 
 if __name__ == "__main__":

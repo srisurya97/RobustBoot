@@ -8,6 +8,7 @@
 #   rb-do.sh backup  <folder> <partition>...           raw images + SHA256SUMS, each read back and checked
 #   rb-do.sh restore <folder> <partition>...           checks the files first, writes, reads back
 #   rb-do.sh install <zip>                             runs the zip's own installer (update-binary), like TWRP
+#   rb-do.sh delete-item <id> [free]                   a boot item; free: its own partitions emptied, the ones made removed
 #   rb-do.sh install-zip <plan>                        a zip into its own partitions (map=<its name> <partition> lines)
 #   rb-do.sh can-write <partition|/dev/block/X>        only the write guard: says allowed or refused, writes nothing
 #   rb-do.sh rb-install-boot                           RobustBoot into boot; what boot held becomes the first boot item
@@ -300,13 +301,21 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     kr=${RB_KEEP_RECOVERY:-$(get_setting keep_recovery)}
     r=$(dev_of recovery) && [ "${kr:-1}" = 1 ] && [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] &&
         head -c $(img_bytes $r) $r > /tmp/rb-keep-recovery.img
+    for spec in $RB_FORMAT; do   # name:fs, like TWRP's wipe before an install (chosen on the install screen)
+        fd=$(dev_of ${spec%%:*}) || fail "no partition ${spec%%:*}"; guard $fd
+        say "step Formatting ${spec%%:*} (${spec#*:})"; unmount_dev $fd; fs_format $fd ${spec#*:}
+        [ "${spec%%:*}" = userdata ] && remove_meta_key
+        say "ok"
+    done
     say "step Running it"
     say "watch $(disk_of $BYNAME/boot)"
-    mkfifo $w/pipe
-    updater_reader $w/pipe &
-    reader=$!
-    ( cd $w && ./update-binary 3 3 "$z" 3>$w/pipe >> $LOG 2>&1 ); r=$?
-    wait $reader
+    f=""
+    if [ -n "$RB_SKIP" ]; then   # unticked partitions: the installer sees /dev/null under their names
+        fake_byname
+        for n in $RB_SKIP; do ln -sf /dev/null $f/$n; done
+        say "ok not written: $RB_SKIP"
+    fi
+    run_updater "$z" $f; r=$?
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     sync
     if [ -f /tmp/rb-keep-boot.img ]; then   # the zip wrote its boot image over RobustBoot: move it into the boot item
@@ -338,6 +347,53 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
 
 # The installer's messages (fd 3): ui_print lines become steps, progress / set_progress become "progress <percent>"
 # (edify: progress <part of the bar> <seconds> starts a new part; set_progress <0..1> is how far into that part)
+fake_byname() {   # $w/by-name: the phone's partition links, for the installer to see changed ones
+    f=$w/by-name; mkdir -p $f
+    for l in $BYNAME/*; do ln -s "$(readlink -f $l)" $f/$(basename $l); done
+}
+run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir, in a namespace where by-name is it
+    mkfifo $w/pipe
+    updater_reader $w/pipe &
+    reader=$!
+    if [ -n "$2" ]; then
+        binds="$BB mount --bind $2 $BYNAME"
+        for bd in /dev/block/bootdevice/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name; do
+            [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && binds="$binds && $BB mount --bind $2 $(readlink -f $bd)"
+        done
+        # Installers built before Android 8 read properties through /property_contexts (prefix and area, two fields):
+        # made from this system's contexts, shown only inside the installer's namespace
+        pc=""
+        if [ ! -e /property_contexts ]; then
+            cat /*property_contexts /system/etc/selinux/*property_contexts /vendor/etc/selinux/*property_contexts 2>/dev/null |
+                awk '$1 !~ /^#/ && NF >= 2 {print $1, $2}' > $w/property_contexts
+            [ -s $w/property_contexts ] && : > /property_contexts && pc=1 &&
+                binds="$binds && $BB mount --bind $w/property_contexts /property_contexts"
+        fi
+        PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && cd $w && ./update-binary 3 3 '$1'" \
+            3>$w/pipe >> $LOG 2>&1; _r=$?
+        [ -n "$pc" ] && rm -f /property_contexts
+    else
+        ( cd $w && ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
+    fi
+    wait $reader
+    return $_r
+}
+plan_parts() {   # plan: its new= partitions made (or there already from an earlier run), its use= ones formatted
+    have=0 want=0
+    for n in $(sed -n 's/^new=//p' $1 | awk '{print $1}'); do want=$((want + 1)); [ -e $BYNAME/$n ] && have=$((have + 1)); done
+    if [ $want -gt 0 ] && { [ $have = 0 ] || grep -q '^delete=' $1; }; then part_apply $1
+    elif [ $have != $want ]; then fail "$have of the plan's $want partitions exist: change the plan"
+    elif [ $want -gt 0 ]; then say "ok partitions $(sed -n 's/^new=//p' $1 | awk '{printf "%s ", $1}')exist already (used as they are)"; fi
+    for u in $(sed -n 's/^use=//p' $1 | awk '$3 != "keep" {print $1 ":" $3}'); do
+        ud=$(dev_of ${u%%:*}) || fail "no partition ${u%%:*}"; guard $ud
+        say "step Formatting ${u%%:*}"; unmount_dev $ud; fs_format $ud ${u#*:}; say "ok ${u#*:}"
+    done
+}
+store_item() {   # id folder sha: the new boot item into place, its boot image checked
+    mkdir -p $ITEMS; rm -rf "${ITEMS:?}/${1:?}.old"; [ -d $ITEMS/$1 ] && mv $ITEMS/$1 $ITEMS/$1.old
+    cp -r $2 $ITEMS/$1 && [ "$(sha256sum $ITEMS/$1/boot.img | cut -d' ' -f1)" = "$3" ] || fail "cannot write the boot item"
+    rm -rf "${ITEMS:?}/${1:?}.old"
+}
 updater_reader() {
     $BB awk -v st=$ST -v lg=$LOG '
         function pct(p) { p = int(cur * 100); if (p > 100) p = 100; if (p != last) { print "progress " p >> st; fflush(st); last = p } }
@@ -350,6 +406,7 @@ updater_reader() {
 
 # ---- RobustBoot in the boot partition ----
 ITEMS=/cache/robustboot/items
+MADE=/cache/robustboot/made   # the partitions RobustBoot made, one name a line
 SET=/cache/robustboot/settings.conf
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
 img_bytes() {   # a header v0 boot image's real length (header + kernel + ramdisk + second, page aligned)
@@ -507,13 +564,50 @@ remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key),
     run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
     [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
 }
+part_delete() {   # disk item name...: the item's own partitions out of the table, the space left unallocated.
+    # Another item's partition is never removed. The table before is saved; afterwards every other entry is
+    # compared byte for byte.
+    disk=$1 _owner=$2; shift 2; dels="$*"; dk=/dev/block/$disk
+    dnums=""
+    for dn in $dels; do
+        dd_=$(dev_of $dn) || fail "no partition $dn"
+        case $dd_ in ${dk}p*|${dk}[0-9]*) ;; *) fail "$dn is not on $disk" ;; esac
+        guard $dd_
+        for it in $ITEMS/*/item; do   # another system's partition is never removed
+            [ -f "$it" ] || continue
+            iid=$(basename $(dirname $it)); [ "$iid" = "$_owner" ] && continue
+            sed -n 's/^uses=//p' $it | tr ',' '\n' | grep -q "^$dn:" && fail "$dn is used by $(sed -n 's/^name=//p' $it) too: not removed"
+        done
+        unmount_dev $dd_; grep -q "^$dd_ " /proc/mounts && fail "$dn is still mounted"
+        dnums="$dnums $(cat /sys/class/block/$(basename $dd_)/partition)"
+    done
+    dmax=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
+    mkdir -p /cache/robustboot/gpt
+    dsnap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S)-before-delete.gpt
+    run $SGD --backup=$dsnap $dk || fail "cannot save the table"
+    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table entries"
+    dargs=""; for n in $dnums; do dargs="$dargs -d $n"; done
+    run $SGD $dargs $dk || fail "sgdisk refused to remove them (the table is unchanged)"
+    $SGD -v $dk | grep -q "No problems found" || fail "the table does not verify after removing (saved: $dsnap)"
+    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the table (saved: $dsnap)"
+    n=0
+    while read -r i hex; do
+        case " $dnums " in *" $i "*) continue ;; esac
+        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $dsnap)"
+        n=$((n + 1))
+    done < /tmp/rb-gpt.before
+    [ $n = $((dmax - $(echo $dnums | wc -w))) ] || fail "compared $n entries (saved table: $dsnap)"
+    for dno in $dnums; do run $B/partx -d --nr $dno $dk; done
+    for dn in $dels; do rm -f $BYNAME/$dn; [ -f $MADE ] && sed -i "/^$dn\$/d" $MADE; done
+    say "ok removed:$(for dn in $dels; do printf ' %s' $dn; done); the other $n entries unchanged; saved $dsnap"
+}
 part_apply() {   # the plan's partition changes (without title / done: op_install_item uses it too)
     # Where the new partitions go: after the shrunk partition (shrink=), else in the largest unallocated region; fresh=1
     # first makes a new, empty table (only on a disk with no protected or identity partition: an SD card or USB).
     plan=$1
     [ -r "$plan" ] || fail "no plan $plan"
     disk=$(sed -n 's/^disk=//p' $plan); dk=/dev/block/$disk
-    case $disk in mmcblk[0-9]|sd[a-z]) ;; *) fail "unknown disk $disk" ;; esac
+    case $disk in mmcblk[0-9]|sd[a-z]) ;; loop[0-9]*) [ "$RB_TEST" = 1 ] || fail "unknown disk $disk" ;; *) fail "unknown disk $disk" ;; esac
     [ -b $dk ] || fail "no disk $dk"
     al=2048   # 1 MiB
     fresh=$(plan_get fresh $plan)
@@ -535,6 +629,10 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
         done
         say "ok empty GPT on $disk ($(( $(size_of $dk) / 1048576 )) MiB)"
     fi
+    # delete=<name>: a system's own partitions, removed first so new ones can be made in their place (replacing
+    # that system). Written as its own table change, checked entry by entry; the table before is saved.
+    dels=$(sed -n 's/^delete=//p' $plan)
+    [ -n "$dels" ] && { say "step Removing the partitions it replaces"; part_delete $disk "$(plan_get item $plan)" $dels; }
     set -- $(sed -n 's/^shrink=//p' $plan); sn=$1; sbytes=$2; sfs=$3
     used=" $($SGD -p $dk | awk '$1 ~ /^[0-9]+$/ {printf "%s ", $1}')"
     max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
@@ -658,6 +756,7 @@ part_apply() {   # the plan's partition changes (without title / done: op_instal
         # was checked against the table above; a different name would be another partition
         pn=$(name_of $pd); [ -z "$pn" ] || [ "$pn" = "$nm" ] || fail "$pd is named $pn, not $nm"
         [ -e $BYNAME/$nm ] || ln -s $pd $BYNAME/$nm
+        echo $nm >> $MADE   # made by RobustBoot: removed again when its system is deleted
     done
     say "ok without a restart"
 
@@ -796,6 +895,14 @@ dm_release() {   # unmount and remove every device-mapper device (TWRP's map of 
         run $RBLP dm-remove $n || fail "cannot remove the mapping $n (in use?)"
     done
 }
+boot_too() {   # plan item: bootpart=1 (the system the boot partition starts was replaced): its new boot image there too
+    grep -qx 'bootpart=1' "$1" || return 0
+    b=$(dev_of boot) || fail "no boot partition"; guard $b
+    is_rb_boot $b && { say "ok RobustBoot is in boot: the menu starts it"; return 0; }
+    say "step Writing its boot image to the boot partition"
+    write_verify $ITEMS/$2/boot.img $b
+    say "ok boot holds it now (read back and compared)"
+}
 op_install_item() {
     plan=$1
     [ -r "$plan" ] || fail "no plan $plan"
@@ -826,15 +933,7 @@ op_install_item() {
     say "ok its fstab: /data on $od_${om_:+, /metadata on $om_} ($fsn); the item uses $dp${om_:+ and $mp}"
 
     # partitions: made now, or there already from an earlier run (all of them, else the plan does not fit the disk)
-    have=0 want=0
-    for n in $(sed -n 's/^new=//p' $plan | awk '{print $1}'); do want=$((want + 1)); [ -e $BYNAME/$n ] && have=$((have + 1)); done
-    if [ $have = 0 ] && [ $want -gt 0 ]; then part_apply $plan; say "step Installing"
-    elif [ $have != $want ]; then fail "$have of the plan's $want partitions exist: change the plan"
-    elif [ $want -gt 0 ]; then say "ok partitions $(sed -n 's/^new=//p' $plan | awk '{printf "%s ", $1}')exist already (used as they are)"; fi
-    for u in $(sed -n 's/^use=//p' $plan | awk '$3 != "keep" {print $1 ":" $3}'); do
-        ud=$(dev_of ${u%%:*}) || fail "no partition ${u%%:*}"; guard $ud
-        say "step Formatting ${u%%:*}"; unmount_dev $ud; fs_format $ud ${u#*:}; say "ok ${u#*:}"
-    done
+    plan_parts $plan
     sd=$(dev_of $sp) || fail "no partition $sp"; guard $sd
     dd_=$(dev_of $dp) || fail "no partition $dp"; guard $dd_
     md_=$(dev_of $mp) || fail "no partition $mp"; guard $md_
@@ -849,19 +948,13 @@ op_install_item() {
     run $RBLP init-from $L0 $w/unsparse_super_empty.img || fail "cannot write the zip's empty layout"
     L1=""; [ -n "$s1" ] && { L1=$(losetup -sf -o $s0 -S $s1 $sd) || fail "loop device"; }
     : > $w/boot.out
-    f=$w/by-name; mkdir -p $f
-    for l in $BYNAME/*; do ln -s "$(readlink -f $l)" $f/$(basename $l); done
+    fake_byname
     ln -sf $L0 $f/system; [ -n "$L1" ] && ln -sf $L1 $f/$b1; ln -sf $w/boot.out $f/boot
     say "ok windows: system = $L0 ($((s0 / 1048576)) MiB)${L1:+, $b1 = $L1 ($((s1 / 1048576)) MiB at $((s0 / 1048576)) MiB)}"
 
     say "step Running the zip's installer"
     say "watch $(disk_of $sd)"
-    mkfifo $w/pipe
-    updater_reader $w/pipe &
-    reader=$!
-    unshare -m sh -c "$BB mount --make-rprivate / && $BB mount --bind $f $BYNAME && cd $w && ./update-binary 3 3 '$z'" \
-        3>$w/pipe >> $LOG 2>&1; r=$?
-    wait $reader
+    run_updater "$z" $f; r=$?
     sync
     # whatever the result: the installer's mappings and the windows go, the phone's own super is mapped again
     for n in $($RBLP dm-list | awk '{print $1}'); do run $RBLP dm-remove $n; done
@@ -916,10 +1009,9 @@ where=Internal eMMC (its own partitions)
 uses=$uses
 sha256=$h
 EOF
-    mkdir -p $ITEMS; rm -rf $ITEMS/$id.old; [ -d $ITEMS/$id ] && mv $ITEMS/$id $ITEMS/$id.old
-    cp -r $ni $ITEMS/$id && [ "$(sha256sum $ITEMS/$id/boot.img | cut -d' ' -f1)" = "$h" ] || fail "cannot write the boot item"
-    rm -rf $ITEMS/$id.old
+    store_item $id $ni $h
     say "ok /data -> $dp${om_:+, /metadata -> $mp}; super -> $sp"
+    boot_too $plan $id
     rm -rf $w
     say "done ${nm:-$id} is a boot item"
 }
@@ -1031,16 +1123,10 @@ op_install_zip() {
     done
     grep -qx boot $w/names || fail "the zip writes no boot image: nothing to start"
     # partitions: made by the plan, or there already
-    have=0 want=0
-    for n in $(sed -n 's/^new=//p' $plan | awk '{print $1}'); do want=$((want + 1)); [ -e $BYNAME/$n ] && have=$((have + 1)); done
-    if [ $have = 0 ] && [ $want -gt 0 ]; then part_apply $plan
-    elif [ $have != $want ]; then fail "$have of the plan's $want partitions exist: change the plan"; fi
-    for u in $(sed -n 's/^use=//p' $plan | awk '$3 != "keep" {print $1 ":" $3}'); do
-        ud=$(dev_of ${u%%:*}) || fail "no partition ${u%%:*}"; guard $ud
-        say "step Formatting ${u%%:*}"; unmount_dev $ud; fs_format $ud ${u#*:}; say "ok ${u#*:}"
-    done
+    plan_parts $plan
     f=$w/by-name; mkdir -p $f
     while read -r from to; do
+        [ "$to" = @skip ] && { ln -s /dev/null $f/$from; continue; }   # unticked: written to nowhere
         d=$(dev_of $to) || fail "no partition $to"; guard $d; unmount_dev $d
         ln -s $d $f/$from
     done < $w/maps
@@ -1048,27 +1134,8 @@ op_install_zip() {
     say "ok $(awk '{printf "%s -> %s  ", $1, $2}' $w/maps)boot -> a file"
 
     say "step Running the zip's installer"
-    say "watch $(disk_of $(dev_of $(awk 'NR==1 {print $2}' $w/maps)))"
-    binds="$BB mount --bind $f $BYNAME"
-    for bd in /dev/block/bootdevice/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name; do
-        [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && binds="$binds && $BB mount --bind $f $(readlink -f $bd)"
-    done
-    # Installers built before Android 8 read properties through /property_contexts (prefix and area, two fields):
-    # made from this system's contexts, shown only inside the installer's namespace
-    pc=""
-    if [ ! -e /property_contexts ]; then
-        cat /*property_contexts /system/etc/selinux/*property_contexts /vendor/etc/selinux/*property_contexts 2>/dev/null |
-            awk '$1 !~ /^#/ && NF >= 2 {print $1, $2}' > $w/property_contexts
-        [ -s $w/property_contexts ] && : > /property_contexts && pc=1 &&
-            binds="$binds && $BB mount --bind $w/property_contexts /property_contexts"
-    fi
-    mkfifo $w/pipe
-    updater_reader $w/pipe &
-    reader=$!
-    PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && cd $w && ./update-binary 3 3 '$z'" \
-        3>$w/pipe >> $LOG 2>&1; r=$?
-    wait $reader
-    [ -n "$pc" ] && rm -f /property_contexts
+    say "watch $(disk_of $(dev_of $(awk '$2 != "@skip" {print $2; exit}' $w/maps)))"
+    run_updater "$z" $f; r=$?
     sync
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     [ -s $w/boot.out ] || fail "the installer wrote no boot image"
@@ -1076,6 +1143,7 @@ op_install_zip() {
 
     say "step Checking its partitions"
     while read -r from to; do
+        [ "$to" = @skip ] && continue
         grep -qx "$from" $w/names || { say "ok $to: not written by the zip, not checked"; continue; }
         d=$(dev_of $to); t=$(fs_of $d)
         case $t in
@@ -1103,7 +1171,7 @@ op_install_zip() {
     while read -r from to; do case ",$uses," in *",$to:"*) ;; *) uses="$uses,$to:sys" ;; esac; done < $w/maps
     h=$(sha256sum $ni/boot.img | cut -d' ' -f1)
     disk=$(basename $(dirname $(readlink -f /sys/class/block/$(basename $(dev_of $dp)))))
-    case $disk in mmcblk0) where="Internal eMMC" ;; mmcblk*) where="SD card" ;; *) where="USB drive" ;; esac
+    case $(cat /sys/block/$disk/device/type 2>/dev/null) in MMC) where="Internal eMMC" ;; SD) where="SD card" ;; *) where="USB drive" ;; esac
     cat > $ni/item <<EOI
 name=${nm:-$id}
 kind=$kind
@@ -1112,11 +1180,50 @@ where=$where (its own partitions)
 uses=$uses
 sha256=$h
 EOI
-    mkdir -p $ITEMS; rm -rf "${ITEMS:?}/${id:?}.old"; [ -d $ITEMS/$id ] && mv $ITEMS/$id $ITEMS/$id.old
-    cp -r $ni $ITEMS/$id && [ "$(sha256sum $ITEMS/$id/boot.img | cut -d' ' -f1)" = "$h" ] || fail "cannot write the boot item"
-    rm -rf "${ITEMS:?}/${id:?}.old"
+    store_item $id $ni $h
+    boot_too $plan $id
     rm -rf "${w:?}"
     say "done ${nm:-$id} is a boot item"
+}
+op_delete_item() {   # id [free]: the boot item goes; with free, its partitions go too
+    # free: each partition only this system uses is quick-formatted (its data is gone); one RobustBoot made is then
+    # removed from the table, its space left unallocated. The phone's own partitions stay (formatted): the bootloader
+    # and fastboot know them by name. Shared, firmware, identity and protected partitions are never touched.
+    id=$1; it=$ITEMS/$id/item
+    [ -n "$id" ] && [ -f "$it" ] || fail "no boot item $id"
+    nm=$(sed -n 's/^name=//p' $it)
+    say "title Delete $nm"
+    b=$(dev_of boot) && ! is_rb_boot $b && [ "$(sha256sum < $ITEMS/$id/boot.img | cut -d' ' -f1)" = \
+        "$(head -c $(stat -c %s $ITEMS/$id/boot.img) $b | sha256sum | cut -d' ' -f1)" ] &&
+        fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
+    fmt="" rm_="" odisk=""
+    if [ "$2" = free ]; then
+        for u in $(sed -n 's/^uses=//p' $it | tr ',' ' '); do
+            pn=${u%%:*}
+            [ "${u#*:}" = fw ] && continue
+            [ "$(class_of $pn)" = other ] || continue
+            o=""; for x in $ITEMS/*/item; do
+                [ "$x" = "$it" ] && continue
+                sed -n 's/^uses=//p' $x | tr ',' '\n' | grep -q "^$pn:" && o=$(sed -n 's/^name=//p' $x)
+            done
+            [ -n "$o" ] && { say "ok $pn: $o uses it too, kept"; continue; }
+            d=$(dev_of $pn) || continue
+            fmt="$fmt $pn"
+            grep -qx "$pn" $MADE 2>/dev/null || continue
+            dk_=$(disk_of $d); [ -z "$odisk" ] || [ "$odisk" = "$dk_" ] || fail "its partitions are on two disks"
+            odisk=$dk_; rm_="$rm_ $pn"
+        done
+        for pn in $fmt; do
+            d=$(dev_of $pn); guard $d
+            say "step Formatting $pn"; unmount_dev $d; fs_format $d none
+            [ "$pn" = userdata ] && remove_meta_key
+            say "ok emptied"
+        done
+        [ -n "$rm_" ] && { say "step Removing its partitions"; part_delete $odisk $id $rm_; }
+    fi
+    rm -rf "${ITEMS:?}/${id:?}"
+    [ "$(get_setting boot_default)" = "$id" ] && set_setting boot_default ""
+    say "done $nm is deleted${fmt:+; emptied:$fmt}${rm_:+; unallocated now:$rm_}"
 }
 op_delete_snapshot() {
     say "title Delete a snapshot"
@@ -1245,6 +1352,7 @@ module) op_module "$1" "$2" ;;
 modules-off) op_modules_off "$1" ;;
 delete-file) op_delete_file "$1" ;;
 rb-uninstall-boot) op_rb_uninstall_boot "$1" ;;
+delete-item) [ $# -ge 1 ] || fail "usage: delete-item <id> [free]"; op_delete_item "$@" ;;
 can-write) d=$(dev_of "$1") || fail "no partition $1"; guard $d; say "done allowed: $1 ($d)" ;;
 *) fail "unknown command $cmd" ;;
 esac
