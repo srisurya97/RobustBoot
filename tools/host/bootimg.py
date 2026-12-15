@@ -9,6 +9,7 @@
   bootimg.py ramdisk-add <boot.img> <out.img> <path-in-ramdisk>=<file>[:<octal mode>] ...
                                           same image with files added to (or replaced in) the ramdisk,
                                           owned by root; the ramdisk keeps its compression (gzip or lzma)
+  BOOTIMG_CMDLINE=<command line> (511 characters at most): replaces the header's command line
   BOOTIMG_NAME=<label> (swap-kernel, ramdisk-add): put <label> (16 bytes at most) in the header's name field
 
 Writes files only on the computer; nothing here talks to a phone.
@@ -49,9 +50,17 @@ def build(h, kernel, ramdisk, second):
         sha.update(part)
         sha.update(struct.pack("<I", len(part)))
     # BOOTIMG_NAME: the header's 16-byte name field (bootloaders ignore it); RobustBoot keeps its version label there
+    # BOOTIMG_CMDLINE: a new command line. Bootloaders such as santoni's read only the cmdline field (511
+    # characters) and ignore extra_cmdline, so a longer one is refused rather than split.
+    cmd, extra = h["cmd"], h["extra"]
+    if os.environ.get("BOOTIMG_CMDLINE"):
+        c = os.environ["BOOTIMG_CMDLINE"].encode()
+        if len(c) > 511:
+            sys.exit(f"command line {len(c)} characters: the bootloader reads 511")
+        cmd, extra = c.ljust(512, b"\0"), b"\0" * 1024
     name = os.environ["BOOTIMG_NAME"].encode()[:16].ljust(16, b"\0") if os.environ.get("BOOTIMG_NAME") else h["name"]
     hdr = struct.pack(HDR, MAGIC, len(kernel), h["ka"], len(ramdisk), h["ra"], len(second), h["sa"], h["ta"], ps,
-                      0, h["osv"], name, h["cmd"], sha.digest().ljust(32, b"\0"), h["extra"])
+                      0, h["osv"], name, cmd, sha.digest().ljust(32, b"\0"), extra)
     pad = lambda x: x + b"\0" * ((ps - len(x) % ps) % ps)
     return pad(hdr) + pad(kernel) + pad(ramdisk) + (pad(second) if second else b"")
 

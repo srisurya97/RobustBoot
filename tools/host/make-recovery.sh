@@ -18,9 +18,17 @@ sed -e "s|@DISPLAY_DEVICE@|$DISPLAY_DEVICE|g" -e "s|@DISPLAY_PIXEL_FORMAT@|$DISP
     -e "s|@INPUT_TOUCH_NAME@|$INPUT_TOUCH_NAME|g" -e "s|@STORAGE_SD@|$STORAGE_SD|g" \
     core/recovery/rb-ui-start.sh.in > "$T/rb-ui-start.sh"
 grep -q "@[A-Z][A-Z_]*@" "$T/rb-ui-start.sh" && { echo "unfilled value in rb-ui-start.sh"; exit 1; }
-# The base image's own command line: the boot menu's kexec finds what the bootloader added around it
+# RobustBoot's command line: the base image's, made to fit the 511 characters the bootloader reads (it ignores
+# extra_cmdline: santoni cut the base's 516 to "buildvariant=user"), with room for " rb.slot=boot" (13) that marks
+# the copy in the boot partition. earlycon (a serial console this phone does not expose) goes; buildvariant=user is
+# what the kernel already got. The boot menu's kexec finds what the bootloader added around this.
 python3 -c 'import sys; sys.path.insert(0, "tools/host"); import bootimg as B
-print(B.cmdline(B.parse(open(sys.argv[1], "rb").read())))' "$BASE" > "$T/own-cmdline.txt"
+c = B.cmdline(B.parse(open(sys.argv[1], "rb").read())).split()
+c = [w for w in c if not w.startswith("earlycon=")]
+c = ["buildvariant=user" if w.startswith("buildvariant=") else w for w in c]
+print(" ".join(c))' "$BASE" > "$T/own-cmdline.txt"
+OWN=$(cat "$T/own-cmdline.txt")
+[ $(( ${#OWN} + 13 )) -le 511 ] || { echo "command line ${#OWN} characters: no room for the boot marker in 511"; exit 1; }
 # kexec and busybox from rb-tools (build/rb-tools-dist, made by tools/rb-tools/build.sh)
 RBT=${RBT:-../build/rb-tools-dist/rb-tools-aarch64-armv8-a.tar.zst}
 [ -f "$RBT" ] || { echo "rb-tools bundle $RBT not found"; exit 1; }
@@ -51,7 +59,7 @@ XML
 LABEL="$(cat VERSION) $(date -u +%y%m%d%H%M)"
 [ ${#LABEL} -le 16 ] || { echo "version label too long: $LABEL"; exit 1; }
 # gzip: the kernel unpacks it several times faster than the base image's lzma (7.4 s at every start)
-BOOTIMG_NAME="$LABEL" RAMDISK_COMPRESSION=${RAMDISK_COMPRESSION:-gzip} python3 tools/host/bootimg.py ramdisk-add "$BASE" "$OUT" \
+BOOTIMG_CMDLINE="$OWN" BOOTIMG_NAME="$LABEL" RAMDISK_COMPRESSION=${RAMDISK_COMPRESSION:-gzip} python3 tools/host/bootimg.py ramdisk-add "$BASE" "$OUT" \
   "twres/splash.xml=$T/splash.xml:644" "twres/images/rbsplash.png=$SPNG:644" \
   "system/bin/kexec=$T/rb-tools/bin/kexec:755" $TOOLS "rb/etc/mke2fs.conf=$T/rb-tools/etc/mke2fs.conf:644" \
   "system/bin/rb-do.sh=core/recovery/rb-do.sh:755" "system/bin/rb-model.sh=core/recovery/rb-model.sh:755" \

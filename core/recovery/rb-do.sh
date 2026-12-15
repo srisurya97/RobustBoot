@@ -343,10 +343,11 @@ img_bytes() {   # a header v0 boot image's real length (header + kernel + ramdis
     echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps + (ss + ps - 1) / ps * ps ))
 }
 # The command line is in two header fields: cmdline (512 bytes at 64: the first 511 characters) and extra_cmdline
-# (1024 bytes at 608: the rest). RobustBoot's own is longer than 511 on santoni; the bootloader passes both.
+# (1024 bytes at 608: the rest). Both are read; but santoni's bootloader passes only the first, so RobustBoot's own
+# is built short (make-recovery) and img_set_cmdline refuses anything longer than 511.
 img_cmdline() { { $BB dd if=$1 bs=1 skip=64 count=512; $BB dd if=$1 bs=1 skip=608 count=1024; } 2>/dev/null | tr -d '\000'; }
 img_set_cmdline() {   # file "command line": written over both fields, the rest of each zeroed
-    [ ${#2} -le 1534 ] || fail "command line too long for the header"
+    [ ${#2} -le 511 ] || fail "command line ${#2} characters: the bootloader reads only 511"
     a=$(printf '%s' "$2" | $BB cut -c1-511); z=${2#"$a"}
     $BB dd if=/dev/zero of=$1 bs=1 seek=64 count=512 conv=notrunc 2>/dev/null
     $BB dd if=/dev/zero of=$1 bs=1 seek=608 count=1024 conv=notrunc 2>/dev/null

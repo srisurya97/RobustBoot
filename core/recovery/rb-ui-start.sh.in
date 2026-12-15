@@ -21,6 +21,15 @@ fi
 # 2. Take the screen (TWRP's UI and rb-ui share the framebuffer and the touchscreen), and show the splash at once
 setprop ctl.stop recovery
 slog "TWRP's startup done (mounts, decryption); its UI stopped"
+# TWRP writes "boot-recovery" into the bootloader message (misc) as it starts, so that a crash comes back to
+# recovery, and clears it when its own menu reboots. RobustBoot stopped it first, so it clears it: otherwise every
+# restart (power off and on too) starts recovery again. Only the command and recovery fields (bytes 0-31, 64-831).
+MISC=/dev/block/by-name/misc
+if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" = "boot-recovery" ]; then
+    /rb/bin/busybox dd if=/dev/zero of=$MISC bs=32 count=1 conv=notrunc,fsync 2>/dev/null
+    /rb/bin/busybox dd if=/dev/zero of=$MISC bs=64 seek=1 count=12 conv=notrunc,fsync 2>/dev/null
+    slog "bootloader message cleared: the next restart starts boot, not recovery"
+fi
 echo "15 starting RobustBoot" > $ST
 # Faster: every core online and a governor that rises at once (recovery starts with 2 cores, "conservative")
 for c in /sys/devices/system/cpu/cpu[0-9]*; do echo 1 > $c/online 2>/dev/null; done
