@@ -31,18 +31,26 @@ def main():
     with open(out, "wb") as o:
         if size:
             o.truncate(size)
-        # the new data is one brotli stream, consumed in order by the "new" commands
-        br = subprocess.Popen(["brotli", "-d", "-c"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        import threading
-        def feed():
-            with z.open(f"{part}.new.dat.br") as src:
-                while True:
-                    b = src.read(1 << 20)
-                    if not b:
-                        break
-                    br.stdin.write(b)
-            br.stdin.close()
-        threading.Thread(target=feed, daemon=True).start()
+        # the new data: one brotli stream (<part>.new.dat.br), or plain (<part>.new.dat, older OTAs)
+        names = z.namelist()
+        if f"{part}.new.dat.br" in names:
+            br = subprocess.Popen(["brotli", "-d", "-c"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            import threading
+            def feed():
+                with z.open(f"{part}.new.dat.br") as src:
+                    while True:
+                        b = src.read(1 << 20)
+                        if not b:
+                            break
+                        br.stdin.write(b)
+                br.stdin.close()
+            threading.Thread(target=feed, daemon=True).start()
+            data = br.stdout
+        elif f"{part}.new.dat" in names:
+            br = None
+            data = z.open(f"{part}.new.dat")
+        else:
+            sys.exit(f"{part}: no {part}.new.dat.br or {part}.new.dat in the zip")
         written = 0
         for cmd, arg in cmds:
             if cmd == "new":
@@ -50,7 +58,7 @@ def main():
                     o.seek(a * BS)
                     n = (b - a) * BS
                     while n:
-                        chunk = br.stdout.read(min(n, 1 << 20))
+                        chunk = data.read(min(n, 1 << 20))
                         if not chunk:
                             sys.exit(f"{part}: new data ended early")
                         o.write(chunk)
@@ -62,9 +70,10 @@ def main():
                     o.write(b"\0" * ((b - a) * BS))
             else:
                 sys.exit(f"{part}: '{cmd}' is not a full-OTA command (incremental OTA?)")
-        if br.stdout.read(1):
+        if data.read(1):
             sys.exit(f"{part}: new data left over")
-        br.wait()
+        if br:
+            br.wait()
     print(f"{part}: {written} of {total} blocks written ({written * BS} bytes), image {size or 'unsized'}")
 
 
