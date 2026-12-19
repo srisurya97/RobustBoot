@@ -15,6 +15,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <sys/stat.h>
 #include <stdio.h>
 #include <sys/ioctl.h>
 #include <stdlib.h>
@@ -132,7 +133,7 @@ static void keys_open(const char *touch) {
 static char touch_path[40];
 static int hfd[8], htype[8], nhfd;   /* 1 = keyboard, 2 = mouse */
 static char hpath[8][24];
-static bool hid_shift, hid_caps;
+static bool hid_shift, hid_caps, hid_ctrl;
 static int m_x = 360, m_y = 640, m_dx, m_dy, m_wheel;
 static bool m_left, m_seen;
 static lv_obj_t *m_cursor;
@@ -144,8 +145,15 @@ static bool open_already(const char *path) {
     for (int i = 0; i < nhfd; i++) if (!strcmp(hpath[i], path)) return true;
     return false;
 }
+/* Looking means opening each input device, and closing one waits for the kernel's RCU grace period (about 0.15 s
+ * on an Android 4.19 kernel, measured): looking every second froze the screen a third of the time. So it looks again only when a
+ * device appeared or went (devtmpfs changes /dev/input's times then). */
 static void hid_scan(lv_timer_t *t) {
-    (void)t;
+    static struct timespec seen_m, seen_c;
+    struct stat ds;
+    if (t && !stat("/dev/input", &ds) && ds.st_mtim.tv_sec == seen_m.tv_sec && ds.st_mtim.tv_nsec == seen_m.tv_nsec &&
+        ds.st_ctim.tv_sec == seen_c.tv_sec && ds.st_ctim.tv_nsec == seen_c.tv_nsec) return;
+    if (!stat("/dev/input", &ds)) { seen_m = ds.st_mtim; seen_c = ds.st_ctim; }
     char path[24];
     for (int i = 0; i < 32 && nhfd < 8; i++) {
         snprintf(path, sizeof path, "/dev/input/event%d", i);
@@ -190,12 +198,14 @@ static char key_char(int c, bool shift) {
 static void hid_key(int code, int value) {   /* a keyboard's key: value 1 press, 2 repeat, 0 release */
     if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) { hid_shift = value != 0; return; }
     if (code == KEY_CAPSLOCK && value == 1) { hid_caps = !hid_caps; return; }
+    if (code == KEY_LEFTCTRL || code == KEY_RIGHTCTRL) { hid_ctrl = value != 0; return; }
     if (!value) return;
     if (value == 1 && rb_ui_key_wake()) return;   /* the waking press does nothing else */
     rb_ui_key_activity();
     char ch = key_char(code, hid_shift);
     if (ch >= 'a' && ch <= 'z' && hid_caps) ch -= 32;
     else if (ch >= 'A' && ch <= 'Z' && hid_caps) ch += 32;
+    if (rb_ui_term_key(code, ch, hid_ctrl)) return;   /* the Terminal: every key to its shell */
     if (ch) { rb_ui_type((uint8_t)ch); return; }
     switch (code) {
     case KEY_BACKSPACE: if (!rb_ui_type(8)) rb_ui_back(); return;

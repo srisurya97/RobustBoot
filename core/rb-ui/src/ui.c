@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "brand.h"
+#include <linux/input.h>   /* KEY_* for USB keyboards in the Terminal */
 
 /* Palette */
 #define C_BG      0x0e1116

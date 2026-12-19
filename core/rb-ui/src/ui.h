@@ -17,6 +17,7 @@ bool rb_ui_key_wake(void);
 void rb_ui_key_activity(void);
 bool rb_ui_key_first(void);
 void rb_ui_back(void);              /* Esc on a USB keyboard: the screen's back button */
+bool rb_ui_term_key(int code, char ch, bool ctrl);   /* the Terminal takes every key: true when it did */
 bool rb_ui_type(uint32_t c);        /* typed into the screen's text field (8 backspace, 127 delete, 10 enter) */
 int rb_ui_splash_screen(void);   /* the splash screen's index (rb-ui --splash) */   /* the first key on a screen: show the focus only (true) */
 #endif

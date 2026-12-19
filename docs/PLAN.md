@@ -300,6 +300,14 @@ Next (development):
 - [x] 0.3.8: About showed the version and build rb-ui was compiled with (0.3.4 in the 0.3.7 image). Every screen
   now reads the image's own: ro.robustboot.version and ro.robustboot.build in /rb/prop.default (make-image.sh).
   Checked on santoni from recovery
+- [x] 0.3.9 Terminal: a real terminal (rb-ui term.c): one root shell (busybox sh -i) on a pseudo-terminal, kept
+  while RobustBoot runs; VT100/xterm screen (colours, cursor moves, scroll regions, alternate screen) so line
+  editing, history, Tab, Ctrl-C, cd, vi, top and less work; drag to scroll back 2000 lines; key row Esc, Tab, Ctrl,
+  arrows, keyboard hide/show; USB keyboards type into it. Was: one `sh -c` per command (no stdin, 30 s, no cd),
+  run inside the UI loop, and the output box could not scroll (not clickable)
+- [x] 0.3.9 UI stalls: the USB keyboard search opened and closed every input device each second, and each close
+  waits for an RCU grace period (~0.15 s on santoni's 4.19): about 0.3 s of every second frozen. It now looks again
+  only when /dev/input changes
 - [ ] Status bar clock: written once at start (rb-model.sh time=) and never refreshed; and wrong anyway, the RTC
   reads 1970 (Qualcomm's RTC is read-only; Android keeps the offset in /data). Fix: refresh it every minute, and
   set the time over the network (busybox ntpd) once Wi-Fi joins
