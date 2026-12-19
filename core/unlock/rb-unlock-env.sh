@@ -15,6 +15,38 @@ mnt() {   # dev dir fstype opts
     mkdir -p "$2" 2>/dev/null
     mount -t "$3" -o "$4" "$1" "$2" || fail "cannot mount $1 at $2"
 }
+running() {   # a process whose argv0 is exactly $1 (pgrep -f would also match our own shell)
+    for p in /proc/[0-9]*; do
+        a0=$($B tr '\0' ' ' < "$p/cmdline" 2>/dev/null | $B awk '{print $1}')
+        [ "$a0" = "$1" ] && return 0
+    done
+    return 1
+}
+preload() { echo "RB_PROPS=/tmp/rb-props LD_PRELOAD=/data/nativetest64/vendor/rb-props-shim.so"; }
+# A stock vendor daemon, in its own SELinux domain (runcon), inside the chroot. RobustBoot's init does not
+# domain-transition, so everything is u:r:kernel:s0 by default and servicemanager refuses addService; runcon
+# puts each where its policy expects it.
+km_svc() {   # context  program  logname
+    running "$2" && return 0
+    (cd /; env $(preload) $B setsid chroot $K /system/bin/runcon "$1" "$2" </dev/null >/tmp/$3.log 2>&1 &)
+    sleep 2
+    running "$2" || log "warning: $3 did not stay up (see /tmp/$3.log)"
+}
+# The installed OS's own SELinux policy, loaded permissive: stock servicemanager/HAL check service_contexts and
+# refuse to register without it. The kernel rejects a chunked write, so the whole policy goes in one dd block.
+km_selinux() {
+    [ -e /sys/fs/selinux/enforce ] || mount -t selinuxfs selinuxfs /sys/fs/selinux 2>/dev/null
+    if [ ! -d /sys/fs/selinux/class/service_manager ]; then
+        for p in $K/odm/etc/selinux/precompiled_sepolicy $K/vendor/etc/selinux/precompiled_sepolicy \
+                 $K/system/etc/selinux/precompiled_sepolicy; do
+            [ -f "$p" ] || continue
+            dd if="$p" of=/sys/fs/selinux/load bs=4194304 2>/dev/null && break
+        done
+    fi
+    echo 0 > /sys/fs/selinux/enforce 2>/dev/null   # permissive: denials are logged, never blocked
+    mkdir -p $K/sys/fs/selinux
+    grep -q " $K/sys/fs/selinux " /proc/mounts || mount -o bind /sys/fs/selinux $K/sys/fs/selinux
+}
 
 up() {
     [ -e /dev/block/mapper/system ] || fail "the installed Android's logical partitions are not mapped"
@@ -53,7 +85,9 @@ up() {
         $K/odm/etc/build.prop 2>/dev/null | grep -E '^[a-z][^=]*=' > $K/tmp/rb-props
     mkdir -p $K/data/nativetest64/vendor   # the linker's vendor namespace: it may load the vendor's libraries
     cp $BIN/rb-km $BIN/rb-props-shim.so $K/data/nativetest64/vendor/ && chmod 755 $K/data/nativetest64/vendor/rb-km
-    # the time (TrustZone takes it from the system clock): given, or left as it is
+    # Linux clock: for file timestamps and as a hint only. The TrustZone secure clock is NOT taken from it
+    # (proven: setting it to a future date never cleared KEY_NOT_YET_VALID). time_daemon (below) restores the
+    # real secure clock from the offset the OS persisted.
     [ -n "$1" ] && date -u -s "$1" >/dev/null
     if ! pidof qseecomd >/dev/null; then
         (ulimit -l 65536; cd /; RB_PROPS=/tmp/rb-props LD_PRELOAD=/data/nativetest64/vendor/rb-props-shim.so \
@@ -64,15 +98,53 @@ up() {
         i=$((i + 1)); [ $i -gt 100 ] && fail "qseecomd did not register its listeners (see /tmp/qseecomd.log)"
         sleep 0.1
     done
+    # the HIDL + keymaster stack, each in its own domain: hwservicemanager owns /dev/hwbinder, servicemanager
+    # owns /dev/binder, then android.hardware.keymaster@3.0-service registers through hwservicemanager. Order
+    # matters, and no malformed Keymaster call must come first: the TA loads once per power cycle and a bad first
+    # call wedges it (every later request returns -24) until the next restart.
+    km_selinux
+    # Restore the TrustZone secure clock BEFORE any keymaster call. In recovery the TEE clock reads ~1970, so the
+    # installed /data's metadata key fails as KEY_NOT_YET_VALID. The OS saved the real time as a generic-offset in
+    # persist (/mnt/vendor/persist/time/ats_*, mounted above); time_daemon reads those and pushes the offset to the
+    # TEE. It needs a writable /data/vendor/time (the chroot's tmpfs) and its socket dir. The modem time source is
+    # absent in recovery, but the persisted offset alone is enough. The keymaster TA reads the secure clock on each
+    # call, so having time_daemon set it first is what matters.
+    mkdir -p $K/data/vendor/time $K/dev/socket
+    # time_daemon reads the LIVE offset from /data/vendor/time (persist is only its backup). The chroot's /data is a
+    # fresh tmpfs, so seed it from the offsets the OS saved in persist, or every base reads 0 and the clock stays 1970.
+    cp $K/mnt/vendor/persist/time/ats_* $K/data/vendor/time/ 2>/dev/null
+    km_svc u:r:time_daemon:s0 /vendor/bin/time_daemon timed
+    km_svc u:r:hwservicemanager:s0      /system/bin/hwservicemanager                         hwsm
+    km_svc u:r:servicemanager:s0        /system/bin/servicemanager                           sm
+    km_svc u:r:hal_keymaster_default:s0 /vendor/bin/hw/android.hardware.keymaster@3.0-service km3
+    # the installed /data's metadata key is in oem (/metadata); mount it read-only for rb-km (never written)
+    mkdir -p /tmp/md $K/tmp/md
+    grep -q " /tmp/md " /proc/mounts || mount -t ext4 -o ro,noload /dev/block/by-name/oem /tmp/md 2>/dev/null
+    grep -q " $K/tmp/md " /proc/mounts || mount -o bind,ro /tmp/md $K/tmp/md
     log "ready"
 }
+
+# Run rb-km inside the chroot in vold's domain (the one that normally talks to keymaster for the metadata key).
+#   rb-unlock-env.sh km probe | selftest | chars <dir> | unwrap <dir> <outfile>
+km() {
+    env $(preload) $B chroot $K /system/bin/runcon u:r:vold:s0 /data/nativetest64/vendor/rb-km "$@"
+}
 down() {
+    for prog in /vendor/bin/hw/android.hardware.keymaster@3.0-service /system/bin/servicemanager \
+                /system/bin/hwservicemanager; do
+        for p in /proc/[0-9]*; do
+            a0=$($B tr '\0' ' ' < "$p/cmdline" 2>/dev/null | $B awk '{print $1}')
+            [ "$a0" = "$prog" ] && kill "$(basename "$p")" 2>/dev/null
+        done
+    done
     kill $(pidof qseecomd) 2>/dev/null
     for m in $(awk -v k="$K" '$2 == k || index($2, k "/") == 1 {print $2}' /proc/mounts | sort -r); do umount -l "$m" 2>/dev/null; done
+    umount -l /tmp/md 2>/dev/null
     log "down"
 }
 case "$1" in
 up) shift; up "$@" ;;
+km) shift; km "$@" ;;
 down) down ;;
-*) echo "usage: rb-unlock-env.sh up [utc-time] | down" >&2; exit 2 ;;
+*) echo "usage: rb-unlock-env.sh up [utc-time] | km <probe|selftest|chars DIR|unwrap DIR OUT> | down" >&2; exit 2 ;;
 esac

@@ -114,10 +114,18 @@ static lv_obj_t *build_settings(void) {
     on_tap(ab, SCR_ABOUT);
     mark_control(ab);
     lock_settings(s);
+
+    lv_obj_t *cg = card(s);
+    section(cg, "STARTUP");
+    setting_switch(cg, "Remember Wi-Fi & ADB",
+                   "Turn Wi-Fi and wireless ADB back on automatically after a reboot or power cycle", "remember", 1);
+
+    lv_obj_t *ci = card(s);
+    section(ci, "INSTALL");
+    setting_switch(ci, "Wipe caches after an install", NULL, "install_wipe_cache", 0);
+    setting_switch(ci, "Restart after an install", NULL, "install_reboot", 0);
+
     lv_obj_t *c = card(s);
-    section(c, "INSTALL");
-    setting_switch(c, "Wipe caches after an install", NULL, "install_wipe_cache", 0);
-    setting_switch(c, "Restart after an install", NULL, "install_reboot", 0);
     section(c, "DISPLAY");
     wrap_text(c, "Orientation", &lv_font_montserrat_24, C_TEXT);
     lv_obj_t *orr = row(c, 10);

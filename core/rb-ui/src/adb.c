@@ -10,6 +10,7 @@
  */
 #include "adb.h"
 #include "model.h"
+#include "settings.h"
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
@@ -314,6 +315,9 @@ int rb_adb_set_wireless(int port) {
     snprintf(v, sizeof v, "%d", port > 0 ? port : 0);
     fprintf(stderr, "rb-adb: wireless adb %s (service.adb.tcp.port=%s), restarting adbd\n", port > 0 ? "on" : "off", v);
     if (setprop("service.adb.tcp.port", v)) return -1;
+    /* so wireless adb comes back after a reboot/power cycle (Settings > Remember, default on); rb-ui-start.sh
+     * restores the port and restarts adbd at boot. adbd has no key check, so a remembered peer reconnects. */
+    if (rb_setting_int("remember", 1)) rb_setting_set_int("adb_wireless_port", port > 0 ? port : 0);
     return setprop("ctl.restart", "adbd");
 }
 

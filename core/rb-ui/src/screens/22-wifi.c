@@ -76,6 +76,8 @@ static void wifi_switch_cb(lv_event_t *e) {
         if (f) { fputs(on ? "starting\n" : "off\n", f); fclose(f); }
     }
     wifi_run(on ? "on" : "off", NULL, NULL);
+    /* so it comes back on after a reboot/power cycle (Settings > Remember, default on). rb-ui-start.sh restores it. */
+    if (rb_setting_int("remember", 1)) rb_setting_set_int("wifi_on", on);
     lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
 }
 static void wifi_scan_cb(lv_event_t *e) {
