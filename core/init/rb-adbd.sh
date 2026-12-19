@@ -3,7 +3,8 @@
 export PATH=/system/bin:/rb/bin
 B=/rb/bin/busybox
 G=/config/usb_gadget/g1   # the names Android and TWRP use (g1, b.1): some vendor kernels look for them
-p() { /rb/bin/rb-props get "$1" "$2"; }
+# a property, or the default when it is missing or empty (configfs strings must never be left empty)
+p() { v=$(/rb/bin/rb-props get "$1" "" 2>/dev/null); [ -n "$v" ] && echo "$v" || echo "$2"; }
 if [ ! -d $G ]; then
     $B mkdir -p $G/strings/0x409 $G/configs/b.1/strings/0x409 $G/functions/ffs.adb
     echo 0x18d1 > $G/idVendor; echo 0xd001 > $G/idProduct; echo 0x0200 > $G/bcdUSB
@@ -18,12 +19,23 @@ if [ ! -d $G ]; then
                            $B ln -s $G/configs/b.1 $G/os_desc/b.1; }
 fi
 grep -q " /dev/usb-ffs/adb " /proc/mounts || $B mount -t functionfs adb /dev/usb-ffs/adb
+# the names adb shows for the phone (adb devices -l): adbd reads them from here (patch 0100)
+export ADBD_PRODUCT_NAME="$(p ro.product.name RobustBoot)" ADBD_PRODUCT_MODEL="$(p ro.product.model RobustBoot)" \
+       ADBD_PRODUCT_DEVICE="$(p ro.product.device RobustBoot)"
 /rb/bin/adbd >> /tmp/rb-adbd.log 2>&1 &
 pid=$!
 # adbd writes its descriptors into ep0; the endpoints appear; then the gadget is attached to the USB controller
 i=0; while [ ! -e /dev/usb-ffs/adb/ep1 ] && [ $i -lt 50 ]; do $B sleep 0.1; i=$((i + 1)); done
-[ -n "$(cat $G/UDC 2>/dev/null)" ] || $B ls /sys/class/udc | $B head -1 > $G/UDC
-echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget on $(cat $G/UDC), ep1 after $i tries" >> /tmp/rb-adbd.log
+# Attach the gadget to the USB controller. On santoni the first try right after adbd's start fails with "No such
+# device" (found 2026-12-19: the controller was ready, a second try a moment later worked); so: try until it holds.
+n=0
+while [ -z "$(cat $G/UDC 2>/dev/null)" ] && [ $n -lt 30 ]; do
+    u=$($B ls /sys/class/udc 2>/dev/null | $B head -1)
+    [ -n "$u" ] && echo "$u" > $G/UDC 2>>/tmp/rb-adbd.log
+    [ -n "$(cat $G/UDC 2>/dev/null)" ] && break
+    n=$((n + 1)); $B sleep 0.5
+done
+echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget on '$(cat $G/UDC)' after $n retries (ep1 after $i)" >> /tmp/rb-adbd.log
 wait $pid
 echo "adbd ended ($?)" >> /tmp/rb-adbd.log
 echo "" > $G/UDC 2>/dev/null

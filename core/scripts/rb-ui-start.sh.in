@@ -30,9 +30,11 @@ if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
 fi
 if ! grep -q " @STORAGE_SD@ " /proc/mounts; then
     echo "20 looking for the SD card" > $ST
+    # the card slot is added late (rb-init.sh): give it up to 3 s to show a second MMC disk
+    w=0; while [ $w -lt 15 ] && [ "$(ls -d /sys/block/mmcblk* 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.2; w=$((w + 1)); done
     for d in /sys/block/mmcblk*; do
         [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
-        n=$(basename $d); p=/dev/block/${n}p1; [ -e $p ] || p=/dev/block/$n
+        n=$(basename $d); p=/dev/${n}p1; [ -e $p ] || p=/dev/$n   # devtmpfs nodes: there at once
         t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
         case $t in vfat|exfat|ext4|f2fs) mkdir -p @STORAGE_SD@; mount -t $t $p @STORAGE_SD@ && slog "SD card: $p ($t) on @STORAGE_SD@" ;; esac
     done

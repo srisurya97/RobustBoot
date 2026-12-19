@@ -1,0 +1,18 @@
+--- a/core/adbd/adb.c
++++ b/core/adbd/adb.c
+@@ -301,11 +301,10 @@
+         "ro.product.device",
+     };
+     static const int num_cnxn_props = ARRAY_SIZE(cnxn_props);
+-    static const char *values[] = {
+-        "occam",
+-        "Nexus 4",
+-        "mako",
+-    };
++    /* RobustBoot: no Android property service here; rb-adbd.sh passes the phone's names in the environment */
++    static const char *envs[] = { "ADBD_PRODUCT_NAME", "ADBD_PRODUCT_MODEL", "ADBD_PRODUCT_DEVICE" };
++    const char *values[3];
++    for (int k = 0; k < 3; k++) { values[k] = getenv(envs[k]); if (!values[k] || !values[k][0]) values[k] = "robustboot"; }
+     int i;
+     size_t remaining = bufsize;
+     size_t len;
