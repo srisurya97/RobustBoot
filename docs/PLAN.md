@@ -261,6 +261,9 @@ Done; tested on santoni from RAM (`fastboot boot build/robustboot-recovery/robus
   never written; protected, identity and unknown are read-only in the kernel (blockdev --setro) for every program;
   unverified phones get ordinary writes but no table changes. santoni: classes unchanged (29/7/15), guard 60 ms at
   start, tested from RAM 2026-12-19 (not written to recovery: 0.3.1 is there for the user's test)
+- [x] 0.3.3: Reboot screen: "System" starts the default system (RobustBoot in boot) or names the OS in boot, read again
+  at every start (it was read once, so it kept "LineageOS 22.x" after other installs); TWRP-era "Recovery: /data
+  unlocked" text and the fastbootd button (no fastbootd since TWRP) removed
 - [x] 0.3.3: touch reader of its own (core/rb-ui/src/touch.c): LVGL 9.6's evdev driver reports only the last state per
   poll, so a quick tap (down and up between two polls) was lost and taps needed two or three tries (user, santoni
   0.3.2, 2026-12-19). Tested with queued fake events in the build container; not yet on the phone

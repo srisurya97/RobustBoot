@@ -30,18 +30,40 @@ static lv_obj_t *reboot_item(lv_obj_t *parent, const char *sym, const char *titl
 }
 static void reboot_to(lv_obj_t *b, const char *how) { lv_obj_add_event_cb(b, reboot_cb, LV_EVENT_CLICKED, (void *)how); }
 
+/* System, with RobustBoot in boot: the default system starts now, as the boot menu starts it (its start screen,
+ * the launch slot or kexec); a plain restart would only reach RobustBoot's own menu */
+static void start_default_cb(lv_event_t *e) {
+    (void)e;
+    if (!live || load_boots() == 0) return;
+    sel_boot = default_boot();   /* the start screen asks "Start EvoX?" first (opened from here, not the menu) */
+    lv_async_call(go_now, (void *)(intptr_t)SCR_BOOTING);
+}
+
 static lv_obj_t *build_reboot(void) {
     lv_obj_t *s = scroll_screen("Reboot", SCR_HOME);
-    reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", rb_get("os_name", "Android"), C_ACCENT), "reboot,");
+    char t[160];
+    if (rb_in_boot()) {
+        /* the systems are boot items: name the default, start it directly */
+        int d = load_boots() > 0 ? default_boot() : -1;
+        if (d >= 0) {
+            snprintf(t, sizeof t, "Start %s now (the default)", BOOTS[d].name);
+            lv_obj_t *b = reboot_item(s, LV_SYMBOL_HOME, "System", t, C_ACCENT);
+            lv_obj_add_event_cb(b, start_default_cb, LV_EVENT_CLICKED, NULL);
+        }
+    } else {
+        /* boot holds an OS: a plain restart starts it; its name as rb-model.sh read it from its build.prop */
+        char held[48] = "";
+        if (sscanf(rb_get("boot_holds", ""), "os|%47[^|]", held) != 1) snprintf(held, sizeof held, "the system in boot");
+        snprintf(t, sizeof t, "Restart into %s", held);
+        reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", t, C_ACCENT), "reboot,");
+    }
     /* RobustBoot in boot: a plain restart reaches it (recovery is the launch slot, holding the last system started) */
     reboot_to(reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT),
               rb_in_boot() ? "reboot" : "reboot,recovery");
-    if (rb_in_boot())   /* the recovery partition: RobustBoot again, started as recovery (TWRP's full start, /data unlocked) */
-        reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", "RobustBoot as recovery: full start, /data unlocked",
+    if (rb_in_boot())   /* the recovery partition: RobustBoot again, or the last system started (the launch slot) */
+        reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", "RobustBoot from the recovery partition",
                               C_ACCENT), "reboot,recovery");
     reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT), "reboot,bootloader");
-    reboot_to(reboot_item(s, LV_SYMBOL_DRIVE, "Fastboot (userspace)", "fastbootd, for partitions inside super",
-                          C_ACCENT), "reboot,fastboot");
     reboot_to(reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT), "shutdown,");
     reboot_to(reboot_item(s, LV_SYMBOL_WARNING, "Emergency download (EDL)",
                           "Qualcomm 9008, for unbricking", C_RED), "reboot,edl");

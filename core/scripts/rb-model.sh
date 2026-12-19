@@ -99,9 +99,11 @@ f2fs_used() {
 
 [ "$1" = --kver ] && { boot_kver "$2"; exit 0; }
 
-# The OS in boot: its name from its own build.prop (inside super), once per start; kept in the settings
+# The OS in boot: its name from its own build.prop (inside super), at every start while boot holds an OS (it was
+# read once and kept, so a later install still showed the first one's name); kept in the settings, where
+# rb-do.sh install-boot reads it to name the boot item. With RobustBoot in boot the systems are boot items instead.
 os_detect() {
-    [ -n "$(get_set os_name "")" ] && return
+    boot_cmdline $BYNAME/boot | grep -q "rb.slot=boot" && return
     m=/tmp/rbm.sys; mkdir -p $m
     for dev in /dev/block/mapper/system /dev/block/mapper/system_a; do
         [ -e $dev ] || continue
@@ -110,7 +112,7 @@ os_detect() {
         v=$(sed -n 's/^ro.lineage.build.version=//p' $bp | head -1)
         if [ -n "$v" ]; then n="LineageOS $v"; else n="Android $(sed -n 's/^ro.build.version.release=//p' $bp | head -1)"; fi
         umount $m
-        [ -n "$n" ] && { mkdir -p $(dirname $SET); echo "os_name=$n" >> $SET; }
+        [ -n "$n" ] && [ "$n" != "$(get_set os_name "")" ] && { mkdir -p $(dirname $SET); echo "os_name=$n" >> $SET; }
         break
     done
     rmdir $m 2>/dev/null
