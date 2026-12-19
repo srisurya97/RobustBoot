@@ -134,9 +134,10 @@ LABEL="$(cat VERSION) $(date -u +%y%m%d%H%M)"
 [ ${#LABEL} -le 16 ] || { echo "version label too long: $LABEL"; exit 1; }
 echo "$LABEL" > "$R/rb/label.txt"
 echo "$BOOT_CMDLINE" > "$R/rb/own-cmdline.txt"
-# adbd (4.2, rb-tools) opens the network port but does not complete the adb handshake over it yet (found
-# 2026-12-19, docs/PLAN.md): the ADB screen says so instead of offering a switch that does nothing
-echo "Not in this build yet: use USB" > "$R/rb/no-wireless-adb"
+# Wireless adb is on offer. (A build whose adbd cannot serve adb over the network writes the reason to
+# /rb/no-wireless-adb: the ADB screen then shows it instead of a switch that would do nothing.) 2026-12-19: rb-tools'
+# adbd answers adb over TCP (tested in an arm64 container, with and without its USB side); the on-phone tests that
+# had failed connected from inside the phone through adbd itself (adb forward, nc in adb shell).
 
 BOOTIMG_CMDLINE="$BOOT_CMDLINE" BOOTIMG_NAME="$LABEL" python3 tools/host/bootimg.py create "$OUT" "$KERNEL" "$R" \
     "$BOOT_PAGESIZE" "$BOOT_KERNEL_ADDR" "$BOOT_RAMDISK_ADDR" "$BOOT_TAGS_ADDR"

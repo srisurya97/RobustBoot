@@ -287,10 +287,10 @@ Next (on the phone):
 - [ ] ugg: the family image (build/family/) instead of the ugg-only one; tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
 
 Next (development):
-- [ ] **wireless adb**: adbd (4.2) now listens on service.adb.tcp.port (patch 0100; `setprop ctl.restart adbd`
-  restarts it via rb-props) but closes a connection without answering CNXN (traced 2026-12-19: no reply even on
-  127.0.0.1). Until fixed, /rb/no-wireless-adb greys the switch out with a reason. Look at transport_local.c's
-  server socket path vs. 4.2's USB-only build flags (ADB_HOST, local transport registration)
+- [~] **wireless adb**: 0.3.4 offers the switch again. rb-tools' adbd answers adb over TCP in an arm64 container
+  (Apple Silicon runs it natively: CNXN reply, `adb connect`, `adb shell`), with and without its USB side. The
+  2026-12-19 on-phone failures connected from inside the phone through adbd itself (adb forward; nc in adb shell).
+  To confirm on the phone over real Wi-Fi: ADB screen, Wireless on, `adb connect <phone>:5555`
 - [ ] **unlock module** (docs/UNLOCK.md): vendor keymaster/gatekeeper stack from an installed LineageOS item at run
   time; far-future patch level, upgraded keys in RAM only; metadata key + dm-default-key; DE keys; then PIN (CE) for
   Android 15. Open: one Keymaster configure per power cycle? the patch level 0.2.1's TWRP reports? checkpoint=fs
