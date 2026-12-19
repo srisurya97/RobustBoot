@@ -31,6 +31,12 @@ static void ro_all(void) {   /* every mounted block file system read-only, deepe
 
 int main(int argc, char **argv) {
     const char *r = argc > 1 ? argv[1] : "";
+    /* Run from an adb shell, the SIGTERM below ends adbd, then the shell, and the hangup (or a write to the closed
+     * output) would end us before the restart: a session of our own, those signals ignored (found 2026-12-19) */
+    signal(SIGHUP, SIG_IGN);
+    signal(SIGPIPE, SIG_IGN);
+    signal(SIGTERM, SIG_IGN);
+    setsid();
     sync();
     kill(-1, SIGTERM);   /* everything but init and us */
     usleep(500000);

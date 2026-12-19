@@ -292,6 +292,8 @@ Next (development):
   `adb connect` over the forward gives a device and a root shell (santoni, 2026-12-19). rb-init.sh now brings lo up.
   The ADB screen's switch was tested with injected taps: off stops the port, on brings it back. Over Wi-Fi itself:
   re-test after the antenna fix
+- [x] 0.3.6: rb-reboot from an adb shell restarts the phone (it ended adbd and the shell, and their hangup ended it
+  before the restart): its own session, SIGHUP/SIGPIPE/SIGTERM ignored. `adb shell reboot recovery` tested
 - [ ] Status bar clock: written once at start (rb-model.sh time=) and never refreshed; and wrong anyway, the RTC
   reads 1970 (Qualcomm's RTC is read-only; Android keeps the offset in /data). Fix: refresh it every minute, and
   set the time over the network (busybox ntpd) once Wi-Fi joins
