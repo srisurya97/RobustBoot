@@ -8,7 +8,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 | Device | Status |
 |---|---|
 | Xiaomi Redmi 4X (`xiaomi/santoni`), family `xiaomi/mi8937`, kernel 4.19 | verified |
-| Xiaomi Redmi Note 5A Prime (`xiaomi/ugg`), family `xiaomi/mi8937` | draft, being tested (partition writes refused) |
+| Xiaomi Redmi Note 5A Prime (`xiaomi/ugg`), family `xiaomi/mi8937` | partitions checked on a tester's phone; all operations allowed; RobustBoot itself not yet started on one |
 
 ## Planned features
 - A kernel rebuilt from the same source as the ROM, with recovery extras (e.g. Wi-Fi kept in)
@@ -28,7 +28,7 @@ phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from it
 |---|---|---|---|---|
 | CPU | arm64 (rb-tools and RobustUI are built per CPU target) | `ARCH`, `RB_TOOLS_ARCH`, `RB_TOOLS_MARCH` | ✅ msm8940 | 📄 msm8940 |
 | Bootloader | starts a header-v0 boot image; `fastboot boot` from RAM; restart reasons `recovery`, `bootloader`; a ramdisk size limit | `BOOT_*`, `FASTBOOT_BOOT_WORKS`, `RAMDISK_END_MAX` | ✅ LK | 📄 LK, limit to measure |
-| Internal storage | one disk with a GPT, partition names (by-name), dynamic partitions in super | `DISK`, `BYNAME`, `SECTOR_SIZE`, `SUPER_METADATA_PART`, partitions.conf | ✅ eMMC, 51 partitions | 📄 same layout |
+| Internal storage | one disk with a GPT, partition names (by-name), dynamic partitions in super | `DISK`, `BYNAME`, `SECTOR_SIZE`, `SUPER_METADATA_PART`, partitions.conf | ✅ eMMC, 51 partitions | ✅ eMMC, 52 partitions (tester's list, 2026-12-19) |
 | SD card | the card slot (Qualcomm kernels add it after `/sys/kernel/sdhci_msm/add_host`) | `STORAGE_SD` | ✅ | 📄 |
 | Display | a framebuffer (`/dev/fb0`, double buffered), its pixel format; blank/unblank | `DISPLAY_BACKEND`, `DISPLAY_DEVICE`, `DISPLAY_PIXEL_FORMAT` | ✅ 720×1280 RGBX | ✅ (tester) |
 | Brightness | an LED class device for the backlight; optionally the LED that really drives the panel | `DISPLAY_BRIGHTNESS_PATH`, `DISPLAY_MAX_BRIGHTNESS`, `DISPLAY_BACKLIGHT_LED` | ✅ lcd-backlight + wled | 📄 lcd-backlight (DSI commands) |

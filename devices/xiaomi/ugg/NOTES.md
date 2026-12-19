@@ -1,5 +1,5 @@
 # Xiaomi Redmi Note 5A Prime / Y1 (ugg)
-**Draft from public sources, 2026-12-16. Nothing here is measured on a real phone yet** (no ugg at hand; testers
+**From public sources, 2026-12-16; partitions, inputs and panel measured on a tester's phone 2026-12-19 (below). DEVICE_STATUS=verified since 2026-12-19, the owner's decision: all operations allowed.** (no ugg at hand; testers
 from the community run `tools/device/collect-facts.sh` and a RAM-only test image).
 
 From sources:
