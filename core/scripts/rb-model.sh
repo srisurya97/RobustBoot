@@ -25,8 +25,16 @@ BK=$STORAGE_SD/RobustBoot-backup
 
 get_set() { v=$(sed -n "s/^$1=//p" $SET 2>/dev/null | tail -1); echo "${v:-$2}"; }
 # Partition classes, read once (a grep per partition took seconds): CLS_<name> (- and . as _)
-eval "$(awk '$1 ~ /^(protected|identity|skip)$/ { for (i = 2; i <= NF; i++) { n = $i; gsub(/[^A-Za-z0-9_]/, "_", n)
-        if (!(n in c)) { c[n] = 1; print "CLS_" n "=" $1 } } }' $PCONF 2>/dev/null)"
+# protected, identity and unknown from rb-part-class.sh (profile + built-in rules; unknown is shown as protected:
+# nothing writes it), skip from the profile
+eval "$( { sh /system/bin/rb-part-class.sh 2>/dev/null | awk '{ print "c", $1, $2 }'
+          awk '$1 == "skip" { for (i = 2; i <= NF; i++) print "s", $i }' $PCONF 2>/dev/null; } |
+        awk '{ n = $2; gsub(/[^A-Za-z0-9_]/, "_", n)
+               if ($1 == "c") { v = ($3 == "unknown") ? "protected" : $3; if (v != "other") print "CLS_" n "=" v }
+               else if (!(n in done)) print "CLS_" n "=skip"; done[n] = 1 }')"
+# a profile written for another layout, or partitions it does not explain: shown on the home screen
+_unk=$(sh /system/bin/rb-part-class.sh 2>/dev/null | awk '$2 == "unknown" { printf "%s ", $1 }')
+_mis=$(sh /system/bin/rb-part-class.sh --missing 2>/dev/null | tr '\n' ' ')
 cls() { n=$(echo "$1" | tr -c 'A-Za-z0-9_\n' '_'); eval "c=\${CLS_$n:-normal}"; echo $c; }
 [ "$1" = --kver ] || echo "keep=$(awk '$1 == "keep" { for (i = 2; i <= NF; i++) printf "%s ", $i }' $PCONF 2>/dev/null)"   # never deleted
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
@@ -123,6 +131,8 @@ elif [ "$DEVICE_STATUS" = unverified ]; then echo "devstatus=unverified"; fi
 echo "kernel=$(uname -r)"
 [ -n "$DISPLAY_BACKLIGHT_LED" ] && echo "backlight_led=$DISPLAY_BACKLIGHT_LED"
 echo "guard=on"
+[ -n "$_unk" ] && echo "parts_unknown=${_unk% }"
+[ -n "$_mis" ] && echo "parts_missing=${_mis% }"
 echo "byname=$BYNAME"
 echo "backup_dir=$BK"
 echo "today=$(date +%F)"

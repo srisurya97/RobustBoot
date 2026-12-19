@@ -257,6 +257,10 @@ Done; tested on santoni from RAM (`fastboot boot build/robustboot-recovery/robus
 - [x] 0.3.1: one image per family (`make-image.sh xiaomi/mi8937 ...`): every member's profile in /rb/devices/,
   rb-init.sh picks by device tree; santoni picks santoni (RAM, then from recovery). Written to santoni's recovery
   2026-12-19 (read back OK); the 0.2.1 it replaced is build/robustboot-recovery/robustboot-0.2.1.img (identical)
+- [x] 0.3.2: write guard the TWRP way (an allow-list): built-in Qualcomm rules + the profile; unknown partitions are
+  never written; protected, identity and unknown are read-only in the kernel (blockdev --setro) for every program;
+  unverified phones get ordinary writes but no table changes. santoni: classes unchanged (29/7/15), guard 60 ms at
+  start, tested from RAM 2026-12-19 (not written to recovery: 0.3.1 is there for the user's test)
 - [x] test-only safety nets removed (`grep -rn "deadman\|test-diag" core tools` empty, phone's test-logs deleted)
 
 Next (on the phone):

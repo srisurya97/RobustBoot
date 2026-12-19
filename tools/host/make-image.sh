@@ -86,10 +86,10 @@ cp core/init/rb-init.sh core/init/rb-hotplug.sh core/init/rb-adbd.sh "$R/rb/init
 chmod 755 "$R"/rb/init/*.sh
 
 # 3. RobustBoot: the scripts, rb-ui, the family's shared files, then each device's profile
-for s in rb-do.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-launch.sh rb-ui-start.sh; do cp core/scripts/$s "$R/system/bin/"; done
+for s in rb-do.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-launch.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
-cp core/scripts/os-types.conf "$R/rb/"
+cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
 cp core/scripts/keys/* "$R/rb/keys/"
 # Files the family adds to the ramdisk (families/<id>/rootfs/, at the same path): the ROM's fstab (mount points for
 # rb-do), anything else every member needs. Its Wi-Fi configuration goes to /rb/wifi.

@@ -13,7 +13,8 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 ## Planned features
 - A kernel rebuilt from the same source as the ROM, with recovery extras (e.g. Wi-Fi kept in)
 - **Wireless adb** with key authentication, plus USB networking with ssh
-- A **firmware write guard**: each device's boot chain (its `protected` partitions) is read-only
+- A **firmware write guard** (done, 0.3.2): protected, identity and unknown partitions are read-only in the kernel,
+  for every program; see docs/ARCHITECTURE.md "Write guard"
 - `robustboot backup|restore`: raw GPT partitions in an OS-agnostic format (RBF v1), sha256-verified
 - A pstore keeper, a boot-image store, a data-mode switch, dynamic-partition (super) tools
 - rb-tools: current upstream filesystem, archive and partition tools, static, tested on each device's kernel

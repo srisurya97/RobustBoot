@@ -148,7 +148,11 @@ static lv_obj_t *build_home(void) {
     lv_obj_set_style_pad_row(chips, 10, 0);
     const char *dst = rb_get("devstatus", "");
     if (!strcmp(dst, "wrong")) chip(chips, LV_SYMBOL_WARNING " Built for another phone: read-only", C_RED);
-    else if (!strcmp(dst, "unverified")) chip(chips, LV_SYMBOL_WARNING " Test build: partitions read-only", C_AMBER);
+    else if (!strcmp(dst, "unverified")) chip(chips, LV_SYMBOL_WARNING " Unconfirmed phone: no partition table changes", C_AMBER);
+    /* partitions the profile and the built-in rules do not explain (left alone), or profile names this phone
+     * lacks: the profile may be for another layout (rb-part-class.sh) */
+    if (rb_get("parts_unknown", NULL) || rb_get("parts_missing", NULL))
+        chip(chips, LV_SYMBOL_WARNING " Unknown partitions: left alone", C_AMBER);
     if (!strcmp(rb_get("guard", "on"), "on")) chip(chips, LV_SYMBOL_OK " Write guard on", C_GREEN);
     else chip(chips, LV_SYMBOL_WARNING " Write guard OFF", C_RED);
     snprintf(line, sizeof line, !strcmp(rb_get("booted_from", "boot partition"), "recovery") ? "Running in recovery mode"

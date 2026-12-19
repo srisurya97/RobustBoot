@@ -26,6 +26,9 @@ add|change)
     [ -e /dev/block/$n ] || $B ln -sf /dev/$DEVNAME /dev/block/$n
     if [ -n "$PARTNAME" ] && [ -n "$disk" ] && [ "${n#${disk}p}" != "$n" ]; then
         $B ln -sf /dev/block/$n "/dev/block/by-name/$PARTNAME"
+        # a new partition of the phone's own disk is writable until classed: the kernel write guard for it
+        # (not during rb-init.sh's coldplug: it applies the guard to all of them once)
+        [ -z "$RB_COLDPLUG" ] && [ -x /system/bin/rb-part-class.sh ] && $B sh /system/bin/rb-part-class.sh --apply "$PARTNAME" >/dev/null 2>&1
     fi ;;
 remove)
     for l in /dev/block/by-name/*; do [ "$($B readlink "$l")" = /dev/block/$n ] && $B rm -f "$l"; done

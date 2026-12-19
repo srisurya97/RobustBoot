@@ -30,6 +30,9 @@ B=/rb/bin
 if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
     mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
 fi
+# the kernel write guard again, now that /cache says which partitions RobustBoot made (rb-part-class.sh)
+slog "$(sh /system/bin/rb-part-class.sh --apply)"
+
 if ! grep -q " $SD " /proc/mounts; then
     echo "20 looking for the SD card" > $ST
     # the card slot is added late (rb-init.sh): give it up to 3 s to show a second MMC disk

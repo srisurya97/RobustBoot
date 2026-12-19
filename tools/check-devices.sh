@@ -20,10 +20,15 @@ for id in $(rb_list_devices); do
     rb_load_device "$id"; f=0; b(){ echo "  FAIL $id: $*"; f=1; }
     PC=$(rb_file partitions.conf)
     classes=$(awk '!/^#/ && NF{print $1}' "$PC" | sort -u)
-    for c in $classes; do case $c in protected|identity|backup-first|skip|linked|keep) ;; *) b "partitions.conf: unknown class '$c'";; esac; done
+    for c in $classes; do case $c in protected|identity|writable|backup-first|skip|linked|keep) ;; *) b "partitions.conf: unknown class '$c'";; esac; done
     for p in $(rb_parts identity); do rb_in_class backup-first "$p" || b "identity partition $p is not in backup-first"; done
     for p in $(rb_parts identity); do rb_in_class skip "$p" && b "identity partition $p must never be skipped"; done
     for p in $(rb_parts protected); do rb_in_class identity "$p" && b "$p is both protected and identity"; done
+    # writable names must not contradict the built-in Qualcomm rules (protected and identity win there anyway)
+    for p in $(rb_parts writable); do
+      awk -v n="$p" '($1 == "protected" || $1 == "identity") { for (i = 2; i <= NF; i++) if ($i == n) f = 1 } END { exit !f }' \
+        core/scripts/qcom-partitions.conf && b "$p is writable here but protected/identity in core/scripts/qcom-partitions.conf"
+    done
     case ${DEVICE_STATUS:-} in verified|unverified) ;; *) b "DEVICE_STATUS must be verified or unverified";; esac
     # a family's members share product names: then only the device tree tells them apart
     [ -z "${FAMILY_DIR:-}" ] || [ -n "${DEVICE_DT_COMPATIBLE:-}" ] || b "a family member needs DEVICE_DT_COMPATIBLE"

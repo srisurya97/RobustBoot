@@ -33,7 +33,7 @@ does not match.
 |---|---|---|
 | `family.env` | family | shared keys; `RB_FAMILY_ID` must equal the folder path |
 | `device.env` | device | the profile: plain `KEY=value` lines, no commands. Required keys: `RB_REQUIRED_KEYS` in `tools/lib/device.sh` |
-| `partitions.conf` | either | `protected`, `identity`, `backup-first`, `skip`, `linked` (one set per line), `keep` |
+| `partitions.conf` | either | `protected`, `identity`, `writable`, `backup-first`, `skip`, `linked` (one set per line), `keep`; only the vendor's extras: Qualcomm's standard names are built in (`core/scripts/qcom-partitions.conf`) |
 | `kernel/companions.list` | either | extra kernel source repos (`repo`) and links (`link`) |
 | `kernel/robustboot-family.config` | family | kernel options for every member, after `core/kernel/robustboot-common.config` |
 | `kernel/robustboot-device.config` | device | options for one member, applied last |

@@ -31,9 +31,12 @@
 #   title <what>  |  step <what is being done>  |  ok <step done, details>  |  fail <why>  |  done <summary>
 # Everything a tool prints goes to /tmp/rb-op.log.
 #
-# The write guard (device's partitions.conf, copied to /rb/partitions.conf):
+# The write guard (rb-part-class.sh: the device's partitions.conf with the built-in Qualcomm rules,
+# /rb/qcom-partitions.conf):
 #   protected  never written, by any command
 #   identity   written only by restore, from this phone's own backup (RB_IDENTITY_OK=1 set by restore itself)
+#   unknown    on the phone's own disk but named by neither file: never written (TWRP's way: only what is listed)
+#   other      writable (the lists' writable and keep names, and partitions RobustBoot made)
 #   whole disks are never written here (partitioning has its own commands, which keep protected partitions in place)
 B=/rb/bin
 BB=$B/busybox
@@ -103,12 +106,10 @@ name_of() {  # block device -> its GPT name (empty for a whole disk or an unname
     fi
     echo "$_nn"
 }
-class_of() { # GPT name -> protected / identity / other
+class_of() { # GPT name -> protected / identity / unknown / other (rb-part-class.sh)
     [ -n "$1" ] || { echo other; return; }
-    for c in protected identity; do
-        grep -E "^$c[[:space:]]" $PCONF | tr ' \t' '\n\n' | grep -qx "$1" && { echo $c; return; }
-    done
-    echo other
+    _c=$(sh /system/bin/rb-part-class.sh "$1" | cut -d' ' -f2)
+    echo ${_c:-unknown}
 }
 guard() {    # may this command write this device?
     d=$1
@@ -116,7 +117,9 @@ guard() {    # may this command write this device?
     n=$(name_of $d)
     case $(class_of "$n") in
     protected) fail "refused: $n is protected (bootloader / TrustZone): RobustBoot never writes it" ;;
-    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $n holds this phone's identity; only a restore of its own backup writes it" ;;
+    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $n holds this phone's identity; only a restore of its own backup writes it"
+              [ -n "$_why" ] && fail "refused: $n holds this phone's identity, and $_why" ;;
+    unknown) fail "refused: $n is not in this phone's profile nor in RobustBoot's Qualcomm list, so nothing writes it (add it to partitions.conf once it is known to be safe)" ;;
     esac
     return 0
 }
@@ -243,7 +246,10 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     if [ -n "$md" ]; then
         say "step Removing its encryption key"
         mm=/tmp/rb-meta.$$; mkdir -p $mm
-        if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
+        # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
+    # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
+    $BB blockdev --setrw $md
+    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
         run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
         [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
         say "ok a new key is made at the next Android start"
@@ -300,6 +306,9 @@ op_restore() {
         [ "$sz" -le "$(size_of $d)" ] || fail "$p.img is bigger than the partition"
         unmount_dev $d
         say "step $p"
+        # identity partitions are read-only in the kernel (rb-part-class.sh --apply): lifted for this write only,
+        # put back when rb-do ends
+        [ "$(class_of $p)" = identity ] && $BB blockdev --setrw $d
         copy if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
         echo 3 > /proc/sys/vm/drop_caches
         [ "$(sha_of_dev $d $sz)" = "$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")" ] || fail "$p reads back differently"
@@ -634,6 +643,9 @@ fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesyst
 remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does
     md=$(dev_of oem) || return 0
     mm=/tmp/rb-meta.$$; mkdir -p $mm
+    # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
+    # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
+    $BB blockdev --setrw $md
     if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
     run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
     [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
@@ -2001,7 +2013,8 @@ mount|mount-storage) ;;
         fi
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
-    trap 'rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan' EXIT ;;
+    # the kernel write guard again at the end: a table change makes new partition devices, writable
+    trap 'sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan' EXIT ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
 # (the screen, for the next one) cannot change this one halfway
@@ -2013,20 +2026,26 @@ esac
 # Is this RobustBoot on the phone it was built for? Phones of one family share a kernel and a ROM, and report the
 # same product names (the unified Mi8937 ROM says Mi8937_4_19 on all of them), so device.env names a compatible
 # string of this phone's device tree. A RobustBoot on another phone, or a profile not yet confirmed on a real phone
-# (DEVICE_STATUS=unverified), only does what writes no partition: files, backups to storage, mounting, unlocking.
+# (DEVICE_STATUS=unverified), changes no partition table and writes no identity partition, and does not put
+# RobustBoot into boot. On another phone nothing writes a partition; on an unverified one, ordinary writes to
+# partitions the rules know (guard: rb-part-class.sh) are allowed, as TWRP allows them to its fstab's partitions.
 _dtc=$(sed -n 's/^DEVICE_DT_COMPATIBLE=//p' /rb/device.env 2>/dev/null | tr -d '"')
 _dst=$(sed -n 's/^DEVICE_STATUS=//p' /rb/device.env 2>/dev/null | tr -d '"')
 _why=""
 if [ -n "$_dtc" ] && [ -r /proc/device-tree/compatible ] &&
    ! tr '\000' '\n' < /proc/device-tree/compatible | grep -qx "$_dtc"; then
     _why="this RobustBoot is built for $(sed -n 's/^DEVICE_NAME=//p' /rb/device.env | tr -d '"'), not this phone ($(tr '\000' ' ' < /proc/device-tree/compatible))"
+    _why_all=1
 elif [ "$_dst" = unverified ]; then
-    _why="this phone's profile is not confirmed on a real phone yet: RobustBoot writes no partition on it"
+    _why="this phone's profile is not confirmed on a real phone yet"
 fi
 if [ -n "$_why" ]; then
     case $cmd in
     mount|mount-storage|unmount|save-logs|unlock-data|backup|copy-file|move-file|rename-file|delete-file|launch-image|can-write) ;;
-    *) fail "refused: $_why" ;;
+    # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
+    flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
+    *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
+       fail "refused: $_why: partition table changes, systems and RobustBoot in boot wait until it is confirmed" ;;
     esac
 fi
 case $cmd in

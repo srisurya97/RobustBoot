@@ -47,3 +47,30 @@ installers (rb-props), adbd (static build), super partitions (rb-lp). Still open
 
 Display and input are profile facts (`DISPLAY_*`, `INPUT_*`); the resolution is read from the framebuffer.
 `core/rb-ui/src/ui.c` includes the screens from `screens/NN-*.c` in order: one compile unit, so screens share helpers.
+
+## Write guard
+Which partitions may be written is decided the way TWRP decides what to offer, by a list, not by guessing from the
+phone. `core/scripts/rb-part-class.sh` classes every partition of the phone's own disk from the device's
+`partitions.conf` and RobustBoot's built-in Qualcomm rules (`core/scripts/qcom-partitions.conf`, which also cover
+each name's `bak`, `_a`, `_b` copies); first match wins:
+
+| Class | Comes from | Written |
+|---|---|---|
+| protected | boot chain, TrustZone, secure config | never |
+| identity | IMEI/EFS, calibration, device info, `/data`'s key (oem) | only by a restore of the phone's own backup; a factory reset deletes the old key folder |
+| other | the lists' `writable` and `keep` names, partitions RobustBoot made | yes |
+| unknown | named by neither file | never (shown as protected) |
+
+Partition type IDs are not used: Xiaomi marks `sbl1` as SBL1 but its copy `sbl1bak` as "basic data".
+
+Two layers enforce it. rb-do's `guard` refuses a command on a protected, identity or unknown partition. Below it,
+`rb-part-class.sh --apply` sets those partitions read-only in the kernel (`blockdev --setro`), so zip installers,
+the terminal and `adb shell dd` are refused too: at start before adb (rb-init.sh), after /cache is mounted
+(rb-ui-start.sh), for each new partition (rb-hotplug.sh), and when every rb-do operation ends. rb-do lifts it only
+for an identity partition it restores, and for the factory reset's key folder. Whole disks stay writable for
+rb-do's own table changes (which keep protected partitions in place).
+
+A phone whose profile is `unverified` gets ordinary writes to known partitions (flash, install, format, restore,
+wipe) but no partition table changes, no systems and no RobustBoot in boot. A RobustBoot on a phone it was not built
+for (device tree mismatch) writes nothing. The home screen shows "Unknown partitions: left alone" when the phone has
+partitions nobody named, or lacks ones the profile names (`rb-part-class.sh --missing`).

@@ -47,13 +47,16 @@ $B sed -n 's/^DISK=//p' /rb/device.env | $B sed 's#.*/##' > /rb/disk
 # ueventd); it is started before the coldplug, so nothing in between is missed.
 $B uevent /rb/init/rb-hotplug.sh </dev/null >/dev/null 2>&1 &
 for u in /sys/class/block/*/uevent; do
-    ( . "$u" 2>/dev/null; ACTION=add SUBSYSTEM=block DEVNAME=$DEVNAME PARTNAME=$PARTNAME $B sh /rb/init/rb-hotplug.sh )
+    ( . "$u" 2>/dev/null; RB_COLDPLUG=1 ACTION=add SUBSYSTEM=block DEVNAME=$DEVNAME PARTNAME=$PARTNAME $B sh /rb/init/rb-hotplug.sh )
 done
 echo /rb/init/rb-hotplug.sh > /proc/sys/kernel/hotplug 2>/dev/null   # kernels that do allow helpers
 # Qualcomm's sdhci-msm adds only the boot disk's controller by itself; the others (the SD card slot) wait for this
 # (Android and TWRP write it from their init scripts)
 [ -e /sys/kernel/sdhci_msm/add_host ] && echo 1 > /sys/kernel/sdhci_msm/add_host
 T "coldplug done: $($B ls /dev/block/by-name | $B wc -l) partition links"
+# The write guard in the kernel, before adb starts: protected, identity and unknown partitions read-only
+# (rb-part-class.sh; partitions RobustBoot made are writable again once /cache is mounted, rb-ui-start.sh)
+T "$($B sh /system/bin/rb-part-class.sh --apply)"
 # Properties (rb-props: bionic's area, for zip installers): the image's own, then the bootloader's androidboot.*
 { $B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot\.\([^=]*\)=\(.*\)/ro.boot.\1=\2/p'
   s=$($B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot.serialno=//p'); [ -n "$s" ] && echo "ro.serialno=$s"
