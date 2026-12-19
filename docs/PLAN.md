@@ -287,10 +287,16 @@ Next (on the phone):
 - [ ] ugg: the family image (build/family/) instead of the ugg-only one; tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
 
 Next (development):
-- [~] **wireless adb**: 0.3.4 offers the switch again. rb-tools' adbd answers adb over TCP in an arm64 container
-  (Apple Silicon runs it natively: CNXN reply, `adb connect`, `adb shell`), with and without its USB side. The
-  2026-12-19 on-phone failures connected from inside the phone through adbd itself (adb forward; nc in adb shell).
-  To confirm on the phone over real Wi-Fi: ADB screen, Wireless on, `adb connect <phone>:5555`
+- [x] **wireless adb** (0.3.4): the cause of every failed test was the loopback interface, down in RobustBoot (Android's
+  init brings it up; rb-init.sh did not): adb forward and nc on the phone reach adbd through 127.0.0.1. With lo up,
+  `adb connect` over the forward gives a device and a root shell (santoni, 2026-12-19). rb-init.sh now brings lo up.
+  The ADB screen's switch was tested with injected taps: off stops the port, on brings it back. Over Wi-Fi itself:
+  re-test after the antenna fix
+- [ ] Status bar clock: written once at start (rb-model.sh time=) and never refreshed; and wrong anyway, the RTC
+  reads 1970 (Qualcomm's RTC is read-only; Android keeps the offset in /data). Fix: refresh it every minute, and
+  set the time over the network (busybox ntpd) once Wi-Fi joins
+- [x] Taps without sendevent: write input_event structs straight to /dev/input/eventN (the kernel passes them to
+  every reader). Send a far-away position first: the kernel drops an MT position equal or close to the last one
 - [ ] **unlock module** (docs/UNLOCK.md): vendor keymaster/gatekeeper stack from an installed LineageOS item at run
   time; far-future patch level, upgraded keys in RAM only; metadata key + dm-default-key; DE keys; then PIN (CE) for
   Android 15. Open: one Keymaster configure per power cycle? the patch level 0.2.1's TWRP reports? checkpoint=fs

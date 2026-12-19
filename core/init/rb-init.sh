@@ -23,6 +23,9 @@ bd=$($B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot.bootdevice=//p')
                   $B ln -sf /dev/block/by-name /dev/block/platform/soc/$bd/by-name; }
 T() { echo "[$($B cut -d' ' -f1 /proc/uptime)] $*"; }
 T "mounts done"
+# The loopback interface, up as Android's init brings it up (ifup lo): without it nothing on the phone reaches
+# 127.0.0.1, so wireless adb could not be reached through adb forward, and local tools that talk over it fail
+$B ip link set lo up
 # Which phone this is: the image carries a profile per device (/rb/devices/<codename>/, tools/host/make-image.sh; one
 # for a device image, every member's for a family image). The one whose DEVICE_DT_COMPATIBLE the device tree lists is
 # copied over /rb (device.env, partitions.conf, model.txt, prop.default, wifi/) and its rootfs/ over /. No match:
