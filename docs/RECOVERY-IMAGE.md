@@ -23,5 +23,3 @@ docs/BOOT-FLOW.md, step by step.
 
 ## Testing an image
 `fastboot boot <out.img>` first when it is risky (RAM only); then write it to recovery with a read-back check.
-`RB_TEST_DEADMAN=<s>` builds a test image that restarts by itself unless kept over adb (unattended tests; test
-builds only).

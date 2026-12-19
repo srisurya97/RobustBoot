@@ -3,9 +3,22 @@
 # devices, which the scripts and zip installers use. devtmpfs makes the nodes (/dev/mmcblk0p20); this adds
 #   /dev/block/<name>               every block device (partitions, dm-N, loop, SD card, USB drives)
 #   /dev/block/by-name/<GPT name>   the partitions of the phone's own disk (DISK in device.env), as Android has them
-# Environment from the kernel: ACTION, SUBSYSTEM, DEVNAME, PARTNAME.
-[ "$SUBSYSTEM" = block ] || exit 0
+# Also answers drivers' firmware requests (SUBSYSTEM=firmware).
+# Environment from the kernel: ACTION, SUBSYSTEM, DEVNAME, PARTNAME (block); DEVPATH, FIRMWARE (firmware).
 B=/rb/bin/busybox
+# Firmware a driver asks for that the kernel did not find itself (firmware_class.path): give it from the usual
+# folders, or say "none" at once. Without an answer the driver waits 60 s (Android's ueventd answers these).
+if [ "$SUBSYSTEM" = firmware ] && [ "$ACTION" = add ] && [ -n "$FIRMWARE" ]; then
+    d=/sys$DEVPATH
+    for dir in /system/etc/firmware /vendor/firmware /vendor/firmware_mnt/image /firmware/image /lib/firmware; do
+        if [ -f "$dir/$FIRMWARE" ]; then
+            echo 1 > $d/loading; $B cat "$dir/$FIRMWARE" > $d/data; echo 0 > $d/loading; exit 0
+        fi
+    done
+    echo -1 > $d/loading
+    exit 0
+fi
+[ "$SUBSYSTEM" = block ] || exit 0
 n=${DEVNAME##*/}; [ -n "$n" ] || exit 0
 disk=$(cat /rb/disk 2>/dev/null)
 case $ACTION in

@@ -51,6 +51,4 @@ T "super mapped"
 # Every CPU core online (the bootloader leaves some off), a governor that rises at once
 for c in /sys/devices/system/cpu/cpu[0-9]*; do echo 1 2>/dev/null > $c/online; done
 for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo ondemand 2>/dev/null > $g; done
-# Test builds only (make-image.sh RB_TEST_DEADMAN): restart unless someone on adb said keep
-[ -f /rb/test-deadman ] && $B sh /rb/init/rb-test-diag.sh </dev/null >/dev/null 2>&1 &
 echo "[$($B cut -d' ' -f1 /proc/uptime)] init done"

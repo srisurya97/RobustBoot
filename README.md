@@ -18,6 +18,29 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 - A pstore keeper, a boot-image store, a data-mode switch, dynamic-partition (super) tools
 - rb-tools: current upstream filesystem, archive and partition tools, static, tested on each device's kernel
 
+## Hardware RobustBoot uses
+What a phone must offer for each RobustBoot feature, with the profile keys that describe it. When adding a phone,
+go down this list with `tools/device/collect-facts.sh` output: a missing row means that feature is off on that
+phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from its sources, to confirm · ❌ missing.
+
+| Area | What RobustBoot needs | Profile keys / kernel | santoni | ugg |
+|---|---|---|---|---|
+| CPU | arm64 (rb-tools and RobustUI are built per CPU target) | `ARCH`, `RB_TOOLS_ARCH`, `RB_TOOLS_MARCH` | ✅ msm8940 | 📄 msm8940 |
+| Bootloader | starts a header-v0 boot image; `fastboot boot` from RAM; restart reasons `recovery`, `bootloader`; a ramdisk size limit | `BOOT_*`, `FASTBOOT_BOOT_WORKS`, `RAMDISK_END_MAX` | ✅ LK | 📄 LK, limit to measure |
+| Internal storage | one disk with a GPT, partition names (by-name), dynamic partitions in super | `DISK`, `BYNAME`, `SECTOR_SIZE`, `SUPER_METADATA_PART`, partitions.conf | ✅ eMMC, 51 partitions | 📄 same layout |
+| SD card | the card slot (Qualcomm kernels add it after `/sys/kernel/sdhci_msm/add_host`) | `STORAGE_SD` | ✅ | 📄 |
+| Display | a framebuffer (`/dev/fb0`, double buffered), its pixel format; blank/unblank | `DISPLAY_BACKEND`, `DISPLAY_DEVICE`, `DISPLAY_PIXEL_FORMAT` | ✅ 720×1280 RGBX | ✅ (tester) |
+| Brightness | an LED class device for the backlight; optionally the LED that really drives the panel | `DISPLAY_BRIGHTNESS_PATH`, `DISPLAY_MAX_BRIGHTNESS`, `DISPLAY_BACKLIGHT_LED` | ✅ lcd-backlight + wled | 📄 lcd-backlight (DSI commands) |
+| Touchscreen | an evdev multitouch device (ABS_MT_POSITION_X/Y, INPUT_PROP_DIRECT); found by name, else any direct-touch device | `INPUT_TOUCH_NAME`, `INPUT_IGNORE` | ✅ fts_ts-mi8937 | ❌ before 0.3.0; 📄 goodix-ts or fts |
+| Keys | Volume Up/Down and Power as input devices (menu without touch, power-up keys) | `INPUT_KEYS_NAMES` | ✅ qpnp_pon, gpio_keys | 📄 |
+| USB to a computer | a USB device controller (UDC) with configfs gadgets and FunctionFS: adb | kernel: `USB_CONFIGFS_F_FS` | ✅ msm_hsusb | 📄 |
+| USB host (OTG) | USB keyboard and mouse, USB drives | kernel: `USB_HID`, `HIDRAW`, `USB_STORAGE`; `STORAGE_USB` | 📄 not yet tried with a device | 📄 |
+| Wi-Fi | a driver that comes up without Android (firmware from the modem partition, calibration from persist, a firmware loader for its requests), wpa_supplicant | `WIFI_DRIVER`, `WIFI_IFACE`, `WIFI_FW_*`, wifi/ | ✅ WCNSS pronto | ✅ scan (tester) |
+| Battery | power_supply `battery` (capacity, status) | — | ✅ | 📄 |
+| Kernel | devtmpfs, configfs, device-mapper (linear), loop, ext4, f2fs, vfat, exfat, erofs, ntfs; kexec for "Start it now" (optional); pstore/ramoops for logs across a restart | core/kernel/robustboot-common.config | ✅ | 📄 same kernel |
+| /data unlock (later) | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/UNLOCK.md | 0.2.1 only | — |
+| Not used | camera, audio, modem, sensors, GPU, vibrator, notification LED | — | | |
+
 ## How it's developed
 Each image is first tested from RAM (`fastboot boot`) when it is risky, then written to the recovery partition
 with a read-back check.

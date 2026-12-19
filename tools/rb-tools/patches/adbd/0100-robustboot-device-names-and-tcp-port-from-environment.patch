@@ -16,3 +16,15 @@
      int i;
      size_t remaining = bufsize;
      size_t len;
+@@ -1324,6 +1323,11 @@
+         // listen on TCP port specified by service.adb.tcp.port property
+     //    local_init(port);
+     //} else 
++    /* RobustBoot: wireless adb on the port rb-adbd.sh passes (service.adb.tcp.port), as Android's adbd does */
++    if (getenv("ADBD_TCP_PORT") && sscanf(getenv("ADBD_TCP_PORT"), "%d", &port) == 1 && port > 0) {
++        printf("using port=%d\n", port);
++        local_init(port);
++    } else
+     if (!usb) {
+         printf("Using USB\n");
+         // listen on default port

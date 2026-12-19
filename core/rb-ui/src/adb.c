@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -176,6 +177,12 @@ static bool has(const unsigned long *ino, int n, unsigned long i) {
 
 /* /proc/net/tcp prints each 32-bit address word as the bytes sit in memory: parsing the hex back into a
  * uint32 on the same machine restores network byte order. Ports are printed in host order. */
+/* 127.0.0.0/8, ::1 or ::ffff:127.x.x.x, in /proc/net/tcp's hex (the first address byte is printed last of its word) */
+static bool loopback(const char *a, bool v6) {
+    if (!v6) return strlen(a) == 8 && !strncasecmp(a + 6, "7F", 2);
+    if (!strcasecmp(a, "00000000000000000000000001000000")) return true;
+    return strlen(a) == 32 && !strncasecmp(a + 16, "FFFF0000", 8) && !strncasecmp(a + 30, "7F", 2);
+}
 static void scan(rb_adb_state *s, const char *file, bool v6, const unsigned long *ino, int nino) {
     FILE *f = fopen(file, "r");
     if (!f) return;
@@ -188,6 +195,7 @@ static void scan(rb_adb_state *s, const char *file, bool v6, const unsigned long
         if (sscanf(line, " %*d: %39[0-9A-Fa-f]:%x %39[0-9A-Fa-f]:%x %x %*s %*s %*s %*s %*s %lu",
                    la, &lp, ra, &rp, &st, &inode) != 6) continue;
         if (!has(ino, nino, inode)) continue;
+        if (loopback(la, v6)) continue;   /* adbd's own local socket (127.0.0.1:5037): not reachable over Wi-Fi */
         if (st == 0x0A) { s->tcp_port = (int)lp; continue; }          /* LISTEN */
         if (st != 0x01 || s->npeers >= RB_ADB_MAX_PEERS) continue;    /* ESTABLISHED only */
         rb_adb_peer *p = &s->peers[s->npeers];

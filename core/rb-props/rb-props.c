@@ -12,7 +12,8 @@
  *   rb-props get <key> [default]                    print one value
  *   rb-props list                                   print "[key]: [value]" for every property
  * Called as "getprop" / "setprop" (a link), it behaves like Android's: getprop [key [default]], setprop key value.
- * setprop sys.powerctl <reason> restarts the phone (rb-reboot); ctl.* and the other service controls do nothing.
+ * setprop sys.powerctl <reason> restarts the phone (rb-reboot). ctl.restart / ctl.stop adbd end adbd, which busybox init
+ * starts again (core/init/inittab: rb-adbd.sh, which reads service.adb.tcp.port); other services do nothing.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -23,6 +24,8 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <signal.h>
 
 #define AREA "/dev/__properties__"
 #define PA_SIZE (128 * 1024)
@@ -168,6 +171,24 @@ static int powerctl(const char *how) {   /* sys.powerctl: "reboot,<reason>", "re
     return 1;
 }
 
+static void stop_named(const char *name) {   /* SIGTERM to every process whose name (comm) is <name> */
+    DIR *d = opendir("/proc");
+    struct dirent *e;
+    if (!d) return;
+    while ((e = readdir(d))) {
+        char p[64], c[64] = "";
+        int pid = atoi(e->d_name);
+        if (pid <= 1) continue;
+        snprintf(p, sizeof p, "/proc/%d/comm", pid);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (fgets(c, sizeof c, f)) c[strcspn(c, "\n")] = 0;
+        fclose(f);
+        if (!strcmp(c, name)) kill(pid, SIGTERM);
+    }
+    closedir(d);
+}
+
 int main(int argc, char **argv) {
     const char *me = strrchr(argv[0], '/') ? strrchr(argv[0], '/') + 1 : argv[0];
     if (!strcmp(me, "getprop")) {
@@ -180,7 +201,11 @@ int main(int argc, char **argv) {
     if (!strcmp(me, "setprop")) {
         if (argc != 3) { fprintf(stderr, "usage: setprop <key> <value>\n"); return 1; }
         if (!strcmp(argv[1], "sys.powerctl")) return powerctl(argv[2]);
-        if (!strncmp(argv[1], "ctl.", 4)) return 0;   /* no services to start or stop here */
+        if (!strcmp(argv[1], "ctl.restart") || !strcmp(argv[1], "ctl.stop")) {
+            if (!strcmp(argv[2], "adbd")) stop_named("adbd");   /* respawned by init with the current settings */
+            return 0;
+        }
+        if (!strncmp(argv[1], "ctl.", 4)) return 0;   /* no other services here */
         if (map(0)) return 1;
         set(argv[1], argv[2]);
         return 0;

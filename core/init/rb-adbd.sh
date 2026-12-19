@@ -22,6 +22,8 @@ grep -q " /dev/usb-ffs/adb " /proc/mounts || $B mount -t functionfs adb /dev/usb
 # the names adb shows for the phone (adb devices -l): adbd reads them from here (patch 0100)
 export ADBD_PRODUCT_NAME="$(p ro.product.name RobustBoot)" ADBD_PRODUCT_MODEL="$(p ro.product.model RobustBoot)" \
        ADBD_PRODUCT_DEVICE="$(p ro.product.device RobustBoot)"
+# wireless adb: the port RobustUI's ADB screen sets (setprop service.adb.tcp.port, then ctl.restart adbd); 0 = off
+export ADBD_TCP_PORT="$(p service.adb.tcp.port 0)"
 /rb/bin/adbd >> /tmp/rb-adbd.log 2>&1 &
 pid=$!
 # adbd writes its descriptors into ep0; the endpoints appear; then the gadget is attached to the USB controller

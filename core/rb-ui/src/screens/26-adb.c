@@ -80,8 +80,13 @@ static lv_obj_t *build_adb(void) {
     if (ADB.tcp_port) lv_obj_set_checked(sw, true);
     lv_obj_set_style_bg_color(sw, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
     on_action(sw, LV_EVENT_VALUE_CHANGED, act_wireless, 0);
-
-    if (!ADB.tcp_port) {
+    /* a build whose adbd cannot serve adb over the network says why in /rb/no-wireless-adb (make-image.sh):
+     * then no switch that would do nothing (live only; the previews show the switch) */
+    char why[200] = "";
+    if (live && !rb_read_line("/rb/no-wireless-adb", why, sizeof why) && why[0] && !ADB.tcp_port) {
+        lv_obj_add_state(sw, LV_STATE_DISABLED);
+        wrap_text(w, why, &lv_font_montserrat_20, C_MUTED);
+    } else if (!ADB.tcp_port) {
         wrap_text(w, "Off", &lv_font_montserrat_20, C_MUTED);
     } else {
         if (ADB.wifi_ip[0]) snprintf(t, sizeof t, "%s:%d", ADB.wifi_ip, ADB.tcp_port);

@@ -230,8 +230,8 @@ Rules:
   protected never written); "Wireless ADB" became "ADB"; "Partitions" became "Partitions & filesystem"
 - [ ] rb-decrypt (later)
 
-## Own base, no TWRP (2026-12-19, version 0.3.0-dev)
-Done, not yet tested on a phone (santoni RAM test next: `fastboot boot build/robustboot-recovery/robustboot-0.3.0-dev.img`):
+## Own base, no TWRP (2026-12-19, version 0.3.0)
+Done; tested on santoni from RAM (`fastboot boot build/robustboot-recovery/robustboot-0.3.0.img`), 2026-12-19:
 - [x] busybox init (`core/init/`), devtmpfs, partition links, uevent helper; `rb-props` (bionic property area for zip
   installers' getprop), `rb-reboot` (restart with a reason); static adbd (Ubuntu + Buildroot patches, auth stub)
   over a configfs FunctionFS gadget; `tools/host/make-image.sh` builds the image from scratch (ramdisk 24 MiB
@@ -249,18 +249,28 @@ Done, not yet tested on a phone (santoni RAM test next: `fastboot boot build/rob
 - [x] docs/BOOT-FLOW.md (what shows from power-up), docs/UNLOCK.md (which /data can be unlocked, and how)
 - [x] no kexec start after a /data unlock in the same boot (`/tmp/rb-keymaster-used`; start screen takes the restart path)
 
+- [x] tested on santoni: adb over USB 5 s after start (names from the profile, adbd patch 0100); init 0.4 s; 51
+  partition links, super's 5 partitions; /cache and the SD card (sdhci `add_host`); uevent listener (Android kernels
+  ignore /proc/sys/kernel/hotplug: STATIC_USERMODEHELPER); touch; `reboot recovery` and `reboot bootloader`;
+  zip installers' getprop (a test zip running LineageOS's own update-binary: device asserts pass, nothing written);
+  `ro.bionic.arch` for GApps; Wi-Fi up in 0.1 s (the hotplug helper answers firmware requests: was a 60 s wait)
+- [x] test-only safety nets removed (`grep -rn "deadman\|test-diag" core tools` empty, phone's test-logs deleted)
+
 Next (on the phone):
-- [ ] santoni RAM test of 0.3.0-dev: splash timing (is the Mi logo kept until the splash?), touch, keys, adb over the
-  new gadget (Mac and Linux), zip install reading props, Wi-Fi, SD/USB storage, Reboot menu (recovery, bootloader,
-  power off), HID keyboard and mouse, the boot menu and both start paths
-- [ ] confirm santoni's `/proc/device-tree/compatible` has `xiaomi,santoni` before flashing an image that checks it
-- [ ] then write 0.3.0 to recovery (read-back verified); keep 0.2.1 at hand for unlocking /data until the unlock module
+- [ ] write 0.3.0 to recovery (read-back verified): asked for; boot keeps 0.2.1 for unlocking /data until the unlock
+  module
+- [ ] Wi-Fi: scan finds 0-1 networks at -86 dBm where the phone is; 0.2.1 the same (place, not base): re-test where
+  the saved network is in range, with auto-join
+- [ ] HID keyboard and mouse (needs a USB OTG adapter and someone at the phone); SD and USB drives over OTG
+- [ ] the boot menu's two start paths (restart into an item, kexec "Start it now") from the new base
+- [ ] splash timing (is the Mi logo kept until the splash?) and adb from Linux
 - [ ] ugg: tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
 
 Next (development):
-- [ ] **remove the test-only safety nets** once USB/adb on the new base works: `core/init/rb-test-diag.sh`, the
-  `RB_TEST_DEADMAN` block in `tools/host/make-image.sh`, the test-deadman line in `core/init/rb-init.sh`, and
-  /cache/robustboot/test-logs on the phone (`grep -rn "deadman\|test-diag" core tools` must be empty)
+- [ ] **wireless adb**: adbd (4.2) now listens on service.adb.tcp.port (patch 0100; `setprop ctl.restart adbd`
+  restarts it via rb-props) but closes a connection without answering CNXN (traced 2026-12-19: no reply even on
+  127.0.0.1). Until fixed, /rb/no-wireless-adb greys the switch out with a reason. Look at transport_local.c's
+  server socket path vs. 4.2's USB-only build flags (ADB_HOST, local transport registration)
 - [ ] **unlock module** (docs/UNLOCK.md): vendor keymaster/gatekeeper stack from an installed LineageOS item at run
   time; far-future patch level, upgraded keys in RAM only; metadata key + dm-default-key; DE keys; then PIN (CE) for
   Android 15. Open: one Keymaster configure per power cycle? the patch level 0.2.1's TWRP reports? checkpoint=fs

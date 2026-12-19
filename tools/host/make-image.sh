@@ -84,7 +84,10 @@ done
   echo "ro.product.device=$DEVICE_CODENAME"; echo "ro.build.product=$DEVICE_CODENAME"
   echo "ro.product.name=$DEVICE_CODENAME"; echo "ro.product.model=$DEVICE_NAME"
   echo "ro.product.manufacturer=${DEVICE_NAME%% *}"; echo "ro.product.brand=${DEVICE_NAME%% *}"
-  echo "ro.product.cpu.abi=arm64-v8a"; echo "ro.product.cpu.abilist=arm64-v8a"
+  # the CPU, as Android names it (installers such as GApps compare ro.bionic.arch with their own)
+  case $ARCH in arm64) abi=arm64-v8a ;; arm) abi=armeabi-v7a ;; x86_64) abi=x86_64 ;; *) abi=$ARCH ;; esac
+  echo "ro.product.cpu.abi=$abi"; echo "ro.product.cpu.abilist=$abi"; echo "ro.bionic.arch=$ARCH"
+  echo "ro.product.vendor.device=$DEVICE_CODENAME"; echo "ro.product.system.device=$DEVICE_CODENAME"
   echo "ro.build.type=userdebug"; echo "ro.debuggable=1"; echo "ro.secure=0"; echo "ro.adb.secure=0"
   echo "ro.robustboot.version=$(cat VERSION)"
   [ -n "${SUPER_METADATA_PART:-}" ] && echo "ro.boot.dynamic_partitions=true"
@@ -96,10 +99,9 @@ LABEL="$(cat VERSION) $(date -u +%y%m%d%H%M)"
 [ ${#LABEL} -le 16 ] || { echo "version label too long: $LABEL"; exit 1; }
 echo "$LABEL" > "$R/rb/label.txt"
 echo "$BOOT_CMDLINE" > "$R/rb/own-cmdline.txt"
-# Test builds for an unattended RAM test: RB_TEST_DEADMAN=<seconds> makes the phone restart by itself that long after
-# start unless /tmp/rb-test-keep exists (made over adb once adb works). A RAM-booted image that comes up without adb
-# then still ends in the phone's own boot partition, with nobody at the phone.
-if [ -n "${RB_TEST_DEADMAN:-}" ]; then echo "$RB_TEST_DEADMAN" > "$R/rb/test-deadman"; cp core/init/rb-test-diag.sh "$R/rb/init/"; chmod 755 "$R/rb/init/rb-test-diag.sh"; echo "test build: restarts after ${RB_TEST_DEADMAN} s unless kept"; fi
+# adbd (4.2, rb-tools) opens the network port but does not complete the adb handshake over it yet (found
+# 2026-12-19, docs/PLAN.md): the ADB screen says so instead of offering a switch that does nothing
+echo "Not in this build yet: use USB" > "$R/rb/no-wireless-adb"
 
 BOOTIMG_CMDLINE="$BOOT_CMDLINE" BOOTIMG_NAME="$LABEL" python3 tools/host/bootimg.py create "$OUT" "$KERNEL" "$R" \
     "$BOOT_PAGESIZE" "$BOOT_KERNEL_ADDR" "$BOOT_RAMDISK_ADDR" "$BOOT_TAGS_ADDR"
