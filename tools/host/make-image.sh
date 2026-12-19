@@ -3,17 +3,46 @@
 # (busybox init, rb-tools, adbd, rb-props, rb-ui and the scripts). No TWRP base, no Android userspace, no blobs.
 # Nothing here talks to a phone; test the result with `fastboot boot` before flashing it.
 #   tools/host/make-image.sh <vendor/codename> <kernel Image.gz-dtb> <rb-ui binary> <model.txt> <out.img>
+#   tools/host/make-image.sh <vendor/family>   <kernel Image.gz-dtb> <rb-ui binary> <model dir> <out.img>
+# The second form is a family image: one image for every device of families/<vendor>/<family>/ (they share the
+# kernel). Each device's profile goes in /rb/devices/<codename>/ and rb-init.sh picks the one whose
+# DEVICE_DT_COMPATIBLE the phone's device tree lists. <model dir>/<vendor>/<codename>/model-phone.txt is each one's
+# splash model (tools/ui/preview.sh). A device image is the same with one profile.
 # RBT=<rb-tools bundle> (default ../build/rb-tools-dist/rb-tools-<arch>-<march>.tar.zst)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-[ $# -eq 5 ] || { sed -n 4,5p "$0"; exit 2; }
+[ $# -eq 5 ] || { sed -n 4,6p "$0"; exit 2; }
 DEV=$1 KERNEL=$2 UI=$3 MODEL=$4 OUT=$5
 . tools/lib/device.sh
-rb_load_device "$DEV"   # the family's profile, then the device's over it
-for k in DISPLAY_DEVICE DISPLAY_PIXEL_FORMAT INPUT_TOUCH_NAME STORAGE_SD BOOT_PAGESIZE BOOT_KERNEL_ADDR \
-         BOOT_RAMDISK_ADDR BOOT_TAGS_ADDR BOOT_CMDLINE DEVICE_CODENAME RB_TOOLS_ARCH RB_TOOLS_MARCH; do
-  [ -n "${!k:-}" ] || { echo "$DEV: $k is not set (device.env or its family.env)"; exit 1; }
+if [ ! -f "devices/$DEV/device.env" ] && [ -f "families/$DEV/family.env" ]; then
+    MEMBERS=$(rb_list_devices | while read -r d; do
+        [ "$(sed -n 's/^RB_FAMILY=//p' "devices/$d/device.env" | tr -d '"')" = "$DEV" ] && echo "$d"; done)
+    [ -n "$MEMBERS" ] || { echo "family $DEV has no devices (RB_FAMILY=$DEV in devices/*/device.env)"; exit 1; }
+    [ -d "$MODEL" ] || { echo "a family image takes a model directory (tools/ui/preview.sh output), not $MODEL"; exit 1; }
+else
+    MEMBERS=$DEV
+fi
+# What goes in the boot image header and the shared files is the same for every member: refuse to build otherwise
+IMAGE_KEYS="BOOT_PAGESIZE BOOT_KERNEL_ADDR BOOT_RAMDISK_ADDR BOOT_TAGS_ADDR BOOT_CMDLINE BOOT_HEADER_VERSION ARCH
+            RB_TOOLS_ARCH RB_TOOLS_MARCH"
+first=""; ENDMAX=""
+for m in $MEMBERS; do
+    ( rb_load_device "$m"
+      for k in DISPLAY_DEVICE DISPLAY_PIXEL_FORMAT INPUT_TOUCH_NAME STORAGE_SD BOOT_PAGESIZE BOOT_KERNEL_ADDR \
+               BOOT_RAMDISK_ADDR BOOT_TAGS_ADDR BOOT_CMDLINE DEVICE_CODENAME RB_TOOLS_ARCH RB_TOOLS_MARCH; do
+        [ -n "${!k:-}" ] || { echo "$m: $k is not set (device.env or its family.env)"; exit 1; }
+      done ) || exit 1
+    sig=$(rb_load_device "$m"; for k in $IMAGE_KEYS; do echo "$k=${!k:-}"; done)
+    if [ -z "$first" ]; then first=$m; firstsig=$sig
+    elif [ "$sig" != "$firstsig" ]; then
+        echo "$m and $first differ in the image header or CPU (one image cannot serve both):"
+        diff <(echo "$firstsig") <(echo "$sig") | sed -n 's/^[<>] /  /p'; exit 1
+    fi
+    e=$(rb_load_device "$m"; echo "${RAMDISK_END_MAX:-}")   # the strictest bootloader limit of the members
+    [ -n "$e" ] && { [ -z "$ENDMAX" ] || [ $((e)) -lt $((ENDMAX)) ]; } && ENDMAX=$e
 done
+rb_load_device "$first"   # the shared values (header, CPU, family files) come from here
+RAMDISK_END_MAX=$ENDMAX
 [ $(( ${#BOOT_CMDLINE} + 13 )) -le 511 ] || { echo "BOOT_CMDLINE: no room for the boot marker in 511 characters"; exit 1; }
 RBT=${RBT:-../build/rb-tools-dist/rb-tools-$RB_TOOLS_ARCH-$RB_TOOLS_MARCH.tar.zst}
 RBT_IMAGE=${RBT_IMAGE:-robustboot-rbtools:1}
@@ -56,43 +85,49 @@ cp core/init/inittab "$R/system/etc/inittab"
 cp core/init/rb-init.sh core/init/rb-hotplug.sh core/init/rb-adbd.sh "$R/rb/init/"
 chmod 755 "$R"/rb/init/*.sh
 
-# 3. RobustBoot: the scripts, rb-ui, the device's facts
-sed -e "s|@DISPLAY_DEVICE@|$DISPLAY_DEVICE|g" -e "s|@DISPLAY_PIXEL_FORMAT@|$DISPLAY_PIXEL_FORMAT|g" \
-    -e "s|@INPUT_TOUCH_NAME@|$INPUT_TOUCH_NAME|g" -e "s|@STORAGE_SD@|$STORAGE_SD|g" \
-    core/scripts/rb-ui-start.sh.in > "$R/system/bin/rb-ui-start.sh"
-grep -q "@[A-Z][A-Z_]*@" "$R/system/bin/rb-ui-start.sh" && { echo "unfilled value in rb-ui-start.sh"; exit 1; }
-for s in rb-do.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-launch.sh; do cp core/scripts/$s "$R/system/bin/"; done
+# 3. RobustBoot: the scripts, rb-ui, the family's shared files, then each device's profile
+for s in rb-do.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-launch.sh rb-ui-start.sh; do cp core/scripts/$s "$R/system/bin/"; done
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf "$R/rb/"
 cp core/scripts/keys/* "$R/rb/keys/"
-rb_flat_env > "$R/rb/device.env"   # one file, the family's values with the device's over them
-cp "$(rb_file partitions.conf)" "$R/rb/partitions.conf"
-for f in ${FAMILY_DIR:+"$FAMILY_DIR"/wifi/*} "$DEVICE_DIR"/wifi/*; do [ -f "$f" ] && cp "$f" "$R/rb/wifi/"; done
-grep -v "^backlight_led=" "$MODEL" > "$R/rb/model.txt"
-[ -n "${DISPLAY_BACKLIGHT_LED:-}" ] && echo "backlight_led=$DISPLAY_BACKLIGHT_LED" >> "$R/rb/model.txt"
-# Files the family and then the device add to the ramdisk (<dir>/rootfs/, at the same path; the device's win):
-# the ROM's fstab (mount points for rb-do), anything else the phone needs
-for o in ${FAMILY_DIR:+"$FAMILY_DIR/rootfs"} "$DEVICE_DIR/rootfs"; do
-    [ -d "$o" ] || continue
-    (cd "$o" && find . -type f | sed 's#^\./##') | while read -r f; do
-        mkdir -p "$R/$(dirname "$f")"; cp "$o/$f" "$R/$f"
-    done
-done
-# Properties for zip installers (rb-props): who this phone is, as a recovery reports it
-{ echo "# RobustBoot's properties (tools/host/make-image.sh); the bootloader's androidboot.* are added at start"
-  echo "ro.product.device=$DEVICE_CODENAME"; echo "ro.build.product=$DEVICE_CODENAME"
-  echo "ro.product.name=$DEVICE_CODENAME"; echo "ro.product.model=$DEVICE_NAME"
-  echo "ro.product.manufacturer=${DEVICE_NAME%% *}"; echo "ro.product.brand=${DEVICE_NAME%% *}"
-  # the CPU, as Android names it (installers such as GApps compare ro.bionic.arch with their own)
-  case $ARCH in arm64) abi=arm64-v8a ;; arm) abi=armeabi-v7a ;; x86_64) abi=x86_64 ;; *) abi=$ARCH ;; esac
-  echo "ro.product.cpu.abi=$abi"; echo "ro.product.cpu.abilist=$abi"; echo "ro.bionic.arch=$ARCH"
-  echo "ro.product.vendor.device=$DEVICE_CODENAME"; echo "ro.product.system.device=$DEVICE_CODENAME"
-  echo "ro.build.type=userdebug"; echo "ro.debuggable=1"; echo "ro.secure=0"; echo "ro.adb.secure=0"
-  echo "ro.robustboot.version=$(cat VERSION)"
-  [ -n "${SUPER_METADATA_PART:-}" ] && echo "ro.boot.dynamic_partitions=true"
-  true
-} > "$R/rb/prop.default"
+# Files the family adds to the ramdisk (families/<id>/rootfs/, at the same path): the ROM's fstab (mount points for
+# rb-do), anything else every member needs. Its Wi-Fi configuration goes to /rb/wifi.
+copy_tree() { (cd "$1" && find . -type f | sed 's#^\./##') | while read -r f; do
+                  mkdir -p "$2/$(dirname "$f")"; cp "$1/$f" "$2/$f"; done; }
+[ -n "${FAMILY_DIR:-}" ] && [ -d "$FAMILY_DIR/rootfs" ] && copy_tree "$FAMILY_DIR/rootfs" "$R"
+[ -n "${FAMILY_DIR:-}" ] && for f in "$FAMILY_DIR"/wifi/*; do [ -f "$f" ] && cp "$f" "$R/rb/wifi/"; done
+# Each device's profile in /rb/devices/<codename>/: device.env (family's values with the device's over them),
+# partitions.conf, model.txt (splash), prop.default (what zip installers' getprop reads), and its own wifi/ and
+# rootfs/. rb-init.sh copies the phone's over /rb and / at start (core/init/rb-init.sh).
+for m in $MEMBERS; do (   # a subshell each: no value of one device carries over to the next
+    rb_load_device "$m"
+    P=$R/rb/devices/$DEVICE_CODENAME; mkdir -p "$P"
+    rb_flat_env > "$P/device.env"
+    cp "$(rb_file partitions.conf)" "$P/partitions.conf"
+    md=$MODEL; [ -d "$MODEL" ] && md=$MODEL/$m/model-phone.txt
+    [ -f "$md" ] || { echo "$m: no model $md (tools/ui/preview.sh $m)"; exit 1; }
+    grep -v "^backlight_led=" "$md" > "$P/model.txt"
+    [ -n "${DISPLAY_BACKLIGHT_LED:-}" ] && echo "backlight_led=$DISPLAY_BACKLIGHT_LED" >> "$P/model.txt"
+    for f in "$DEVICE_DIR"/wifi/*; do [ -f "$f" ] && { mkdir -p "$P/wifi"; cp "$f" "$P/wifi/"; }; done
+    [ -d "$DEVICE_DIR/rootfs" ] && copy_tree "$DEVICE_DIR/rootfs" "$P/rootfs"
+    # Properties for zip installers (rb-props): who this phone is, as a recovery reports it
+    { echo "# RobustBoot's properties for $m (tools/host/make-image.sh); the bootloader's androidboot.* are added at start"
+      echo "ro.product.device=$DEVICE_CODENAME"; echo "ro.build.product=$DEVICE_CODENAME"
+      echo "ro.product.name=$DEVICE_CODENAME"; echo "ro.product.model=$DEVICE_NAME"
+      echo "ro.product.manufacturer=${DEVICE_NAME%% *}"; echo "ro.product.brand=${DEVICE_NAME%% *}"
+      # the CPU, as Android names it (installers such as GApps compare ro.bionic.arch with their own)
+      case $ARCH in arm64) abi=arm64-v8a ;; arm) abi=armeabi-v7a ;; x86_64) abi=x86_64 ;; *) abi=$ARCH ;; esac
+      echo "ro.product.cpu.abi=$abi"; echo "ro.product.cpu.abilist=$abi"; echo "ro.bionic.arch=$ARCH"
+      echo "ro.product.vendor.device=$DEVICE_CODENAME"; echo "ro.product.system.device=$DEVICE_CODENAME"
+      echo "ro.build.type=userdebug"; echo "ro.debuggable=1"; echo "ro.secure=0"; echo "ro.adb.secure=0"
+      echo "ro.robustboot.version=$(cat VERSION)"
+      [ -n "${SUPER_METADATA_PART:-}" ] && echo "ro.boot.dynamic_partitions=true"
+      true
+    } > "$P/prop.default"
+    echo "profile: $m"
+) || exit 1; done
+rb_load_device "$first"; RAMDISK_END_MAX=$ENDMAX
 # Version label in the header's name field: "<VERSION> <yymmddHHMM>" (16 bytes at most). RobustBoot compares the
 # header id (SHA-1 of kernel + ramdisk; the boot copy keeps it) of boot and recovery, and shows this label.
 LABEL="$(cat VERSION) $(date -u +%y%m%d%H%M)"

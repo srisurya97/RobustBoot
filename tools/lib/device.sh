@@ -29,6 +29,8 @@ rb_load_device(){
   [ -f "$DEVICE_DIR/device.env" ] || rb_die "no profile $DEVICE_DIR/device.env (available: $(rb_list_devices | tr '\n' ' '))"
   # Profiles are data: plain assignments only, no command substitution
   if grep -nE '\$\(|`' "$DEVICE_DIR/device.env" >&2; then rb_die "$id/device.env must not run commands"; fi
+  # Loading another device: none of the previous one's values may stay (a key only it sets would leak into this one)
+  local k; for k in ${RB_LOADED_KEYS:-}; do unset "$k"; done
   local fam; fam=$(sed -n 's/^RB_FAMILY=//p' "$DEVICE_DIR/device.env" | tr -d '"')
   FAMILY_DIR=""
   if [ -n "$fam" ]; then
@@ -43,7 +45,9 @@ rb_load_device(){
   [ "$RB_DEVICE_ID" = "$id" ] || rb_die "$id/device.env says RB_DEVICE_ID=$RB_DEVICE_ID"
   rb_need $RB_REQUIRED_KEYS
   [ -n "$(rb_file partitions.conf)" ] || rb_die "$id has no partitions.conf (nor its family)"
-  export DEVICE_DIR FAMILY_DIR
+  RB_LOADED_KEYS=$( { [ -n "$FAMILY_DIR" ] && cat "$FAMILY_DIR/family.env"; cat "$DEVICE_DIR/device.env"; } |
+                   sed -n 's/^\([A-Z][A-Z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')
+  export DEVICE_DIR FAMILY_DIR RB_LOADED_KEYS
 }
 
 rb_file(){

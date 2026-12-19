@@ -1,6 +1,6 @@
 # What the phone shows, from power-up
 
-Sources: `core/init/` (inittab, rb-init.sh), `core/scripts/rb-ui-start.sh.in`, `rb_ui_power_up()` in
+Sources: `core/init/` (inittab, rb-init.sh), `core/scripts/rb-ui-start.sh`, `rb_ui_power_up()` in
 `core/rb-ui/src/screens/28-registry.c`. Steps 2 and 3 are RobustBoot's own base (0.3.0, no TWRP); the RAM test on
 santoni is still to do.
 
@@ -12,7 +12,7 @@ The vendor logo (splash partition; RobustBoot never changes it). The bootloader 
 On santoni LK appends `androidboot.mode=charger` when powered on by a charger (`QUIRK_LK_APPENDS_CHARGER_MODE`).
 
 ## 2. Kernel and RobustBoot's init (no picture of its own)
-busybox init runs `rb-init.sh`: /proc, /sys, devtmpfs, partition links, properties (`rb-props`), the super map
+busybox init runs `rb-init.sh`: /proc, /sys, devtmpfs, the phone's profile (picked by device tree from /rb/devices/), partition links, properties (`rb-props`), the super map
 (`rb-lp`), CPU cores. Then it starts adb (`rb-adbd.sh`, respawned) and `rb-ui-start.sh` once. Nothing is drawn
 yet: the bootloader's logo should stay on the panel for this short gap (to confirm on the phone).
 

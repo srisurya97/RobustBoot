@@ -80,7 +80,9 @@ Every key is documented where it is used in `devices/_template/device.env`. The 
    config), then `build robustboot`. One kernel per family, in `build/kernel-dist/<family>/robustboot/`.
 7. rb-tools for the CPU target (an existing bundle works when `RB_TOOLS_ARCH`/`RB_TOOLS_MARCH` match) and RobustUI
    (`core/rb-ui/build.sh`).
-8. Image: `tools/host/make-image.sh <vendor>/<codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>`.
+8. Image: `tools/host/make-image.sh <vendor>/<codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>`. A family
+   member also goes into the family image (`<vendor>/<family>`, docs/RECOVERY-IMAGE.md): `DEVICE_DT_COMPATIBLE` is
+   how that image tells the phones apart, so it must be the device tree's own name.
 9. **RAM test first**: `fastboot boot <out.img>`. Check screen, touch, keys, adb, Wi-Fi scan, Storage. Only then
    flash it to recovery, and only then set `DEVICE_STATUS=verified`.
 

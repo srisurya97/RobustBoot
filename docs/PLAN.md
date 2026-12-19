@@ -254,17 +254,19 @@ Done; tested on santoni from RAM (`fastboot boot build/robustboot-recovery/robus
   ignore /proc/sys/kernel/hotplug: STATIC_USERMODEHELPER); touch; `reboot recovery` and `reboot bootloader`;
   zip installers' getprop (a test zip running LineageOS's own update-binary: device asserts pass, nothing written);
   `ro.bionic.arch` for GApps; Wi-Fi up in 0.1 s (the hotplug helper answers firmware requests: was a 60 s wait)
+- [x] 0.3.1: one image per family (`make-image.sh xiaomi/mi8937 ...`): every member's profile in /rb/devices/,
+  rb-init.sh picks by device tree; santoni picks santoni (RAM, then from recovery). Written to santoni's recovery
+  2026-12-19 (read back OK); the 0.2.1 it replaced is build/robustboot-recovery/robustboot-0.2.1.img (identical)
 - [x] test-only safety nets removed (`grep -rn "deadman\|test-diag" core tools` empty, phone's test-logs deleted)
 
 Next (on the phone):
-- [ ] write 0.3.0 to recovery (read-back verified): asked for; boot keeps 0.2.1 for unlocking /data until the unlock
-  module
+- [ ] boot keeps 0.2.1 for unlocking /data until the unlock module (recovery has 0.3.1 since 2026-12-19)
 - [ ] Wi-Fi: scan finds 0-1 networks at -86 dBm where the phone is; 0.2.1 the same (place, not base): re-test where
   the saved network is in range, with auto-join
 - [ ] HID keyboard and mouse (needs a USB OTG adapter and someone at the phone); SD and USB drives over OTG
 - [ ] the boot menu's two start paths (restart into an item, kexec "Start it now") from the new base
 - [ ] splash timing (is the Mi logo kept until the splash?) and adb from Linux
-- [ ] ugg: tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
+- [ ] ugg: the family image (build/family/) instead of the ugg-only one; tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
 
 Next (development):
 - [ ] **wireless adb**: adbd (4.2) now listens on service.adb.tcp.port (patch 0100; `setprop ctl.restart adbd`

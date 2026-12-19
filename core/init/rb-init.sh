@@ -23,6 +23,23 @@ bd=$($B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot.bootdevice=//p')
                   $B ln -sf /dev/block/by-name /dev/block/platform/soc/$bd/by-name; }
 T() { echo "[$($B cut -d' ' -f1 /proc/uptime)] $*"; }
 T "mounts done"
+# Which phone this is: the image carries a profile per device (/rb/devices/<codename>/, tools/host/make-image.sh; one
+# for a device image, every member's for a family image). The one whose DEVICE_DT_COMPATIBLE the device tree lists is
+# copied over /rb (device.env, partitions.conf, model.txt, prop.default, wifi/) and its rootfs/ over /. No match:
+# the first profile, and rb-do refuses partition writes (its device tree check), so the UI still starts.
+dtc=$($B tr '\000' '\n' < /proc/device-tree/compatible 2>/dev/null)
+pick=""
+for d in /rb/devices/*; do
+    c=$($B sed -n 's/^DEVICE_DT_COMPATIBLE=//p' $d/device.env | $B tr -d '"')
+    [ -n "$c" ] && echo "$dtc" | $B grep -qx "$c" && { pick=$d; break; }
+done
+[ -n "$pick" ] || { for d in /rb/devices/*; do pick=$d; break; done
+                    T "no profile matches this phone ($(echo $dtc)): using ${pick##*/}, partition writes refused"; }
+for f in device.env partitions.conf model.txt prop.default; do $B cp $pick/$f /rb/$f; done
+[ -d $pick/wifi ] && $B cp $pick/wifi/* /rb/wifi/
+[ -d $pick/rootfs ] && $B cp -a $pick/rootfs/. /
+echo ${pick##*/} > /rb/device-id
+T "profile: ${pick##*/}"
 # Block device links: for what exists now (coldplug), then the kernel calls the helper for every change
 $B sed -n 's/^DISK=//p' /rb/device.env | $B sed 's#.*/##' > /rb/disk
 # Android kernels set CONFIG_STATIC_USERMODEHELPER with an empty path: the kernel starts no helper program, so

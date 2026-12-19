@@ -23,7 +23,7 @@ it never ships them.
 | kernel | `tools/kernel/run.sh <vendor/codename> sync`, then `build robustboot` (Docker; one kernel per family) |
 | rb-tools | `tools/rb-tools/build.sh` in its container (docs/RB-TOOLS.md) |
 | RobustUI + previews | `tools/ui/preview.sh <vendor/codename> <backup dir>` (PNGs of every screen) |
-| image | `tools/host/make-image.sh <vendor/codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>` |
+| image | `tools/host/make-image.sh <vendor/codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>`; a whole family: `<vendor/family>` and the preview directory instead of `<model.txt>` |
 
 ## Changes
 - A refactor must not change outputs: compare the kernel `.config` and the preview PNGs before and after.

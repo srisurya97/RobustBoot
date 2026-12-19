@@ -1,9 +1,11 @@
 #!/system/bin/sh
 # Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
 [ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
-# Started by RobustBoot's init (core/init/inittab) once the system start is done (rb-init.sh). Values in @...@ are
-# filled from the device profile (device.env).
+# Started by RobustBoot's init (core/init/inittab) once the system start is done (rb-init.sh). The display, touch and
+# SD card values come from the phone's profile (/rb/device.env: rb-init.sh picked it for this phone).
 export PATH=/system/bin:/rb/bin
+dv() { sed -n "s/^$1=//p" /rb/device.env | tr -d '"'; }
+FB=$(dv DISPLAY_DEVICE); FBF=$(dv DISPLAY_PIXEL_FORMAT); SD=$(dv STORAGE_SD); TOUCH=$(dv INPUT_TOUCH_NAME)
 UP=""; case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) UP=--power-up ;; esac
 ST=/tmp/rb-start.status; SL=/tmp/rb-start.log
 slog() { read -r up _ < /proc/uptime; echo "[$up] $*" >> $SL; }   # the splash shows the newest lines
@@ -20,7 +22,7 @@ if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" 
 fi
 echo "15 starting RobustBoot" > $ST
 slog "CPU: $(cat /sys/devices/system/cpu/online) online"   # (rb-init.sh: every core, ondemand)
-S="--fb @DISPLAY_DEVICE@ --fb-format @DISPLAY_PIXEL_FORMAT@"
+S="--fb $FB --fb-format $FBF"
 /system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
 SPLASH=$!
 # 3. /cache (boot items, settings) and the SD card (the MMC disk whose type is SD; its first partition)
@@ -28,7 +30,7 @@ B=/rb/bin
 if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
     mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
 fi
-if ! grep -q " @STORAGE_SD@ " /proc/mounts; then
+if ! grep -q " $SD " /proc/mounts; then
     echo "20 looking for the SD card" > $ST
     # the card slot is added late (rb-init.sh): give it up to 3 s to show a second MMC disk
     w=0; while [ $w -lt 15 ] && [ "$(ls -d /sys/block/mmcblk* 2>/dev/null | wc -l)" -lt 2 ]; do sleep 0.2; w=$((w + 1)); done
@@ -36,7 +38,7 @@ if ! grep -q " @STORAGE_SD@ " /proc/mounts; then
         [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
         n=$(basename $d); p=/dev/${n}p1; [ -e $p ] || p=/dev/$n   # devtmpfs nodes: there at once
         t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
-        case $t in vfat|exfat|ext4|f2fs) mkdir -p @STORAGE_SD@; mount -t $t $p @STORAGE_SD@ && slog "SD card: $p ($t) on @STORAGE_SD@" ;; esac
+        case $t in vfat|exfat|ext4|f2fs) mkdir -p $SD; mount -t $t $p $SD && slog "SD card: $p ($t) on $SD" ;; esac
     done
 fi
 # 3b. At power-up: recovery holds RobustBoot again. A launch from the boot menu leaves the started system's boot
@@ -68,7 +70,7 @@ while :; do
         kill $SPLASH; wait $SPLASH 2>/dev/null; SPLASH=""
     fi
     unset RB_START
-    /system/bin/rb-ui --model /tmp/rb-model.txt $S --touch-name "@INPUT_TOUCH_NAME@" $UP >> /tmp/rb-ui.log 2>&1
+    /system/bin/rb-ui --model /tmp/rb-model.txt $S --touch-name "$TOUCH" $UP >> /tmp/rb-ui.log 2>&1
     echo "rb-ui exited with $?" >> /tmp/rb-ui.log
     UP=""; n=$((n + 1)); [ $n -lt 5 ] && sleep 1 || sleep 10
 done
