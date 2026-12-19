@@ -75,7 +75,7 @@ Rules:
 
 ### M1b Newer components (user request 2026-12-13)
 - [ ] **TWRP core = latest official TeamWin twrp-12.1** (21 newer core commits than the installed 2024-05 build: metadata_csum wipe, f2fs repair fix, exFAT 1.3, symlink fix, full partition tools). In progress: `.github/workflows/build-twrp.yml`.
-- [ ] **Newest Mi-Thorium 4.19 kernel** for RobustBoot (`PIN_DATE=HEAD`, branch heads of Oct 2026) after the pinned baseline works. *Not* mainline 6.x: the display (MDSS), Pronto Wi-Fi and QSEECOM (needed for /data decryption) exist only in the vendor 4.19 tree.
+- [ ] **Newest Mi-Thorium 4.19 kernel** for RobustBoot (`PIN_DATE=HEAD`, branch heads of Oct 2026) after the pinned baseline works. (2026-12-19: mainline now has display, Pronto Wi-Fi and the charger for santoni in msm89x7-mainline; QSEECOM, needed for /data decryption, still only in 4.19: docs/MAINLINE.md.)
 - [ ] **rb-tools**: newer static userspace tools (e2fsprogs, f2fs-tools, util-linux/sgdisk, busybox, dropbear, wpa_supplicant), built separately.
   - ⚠ Format with **4.19-compatible features only**. New mkfs defaults (e.g. ext4 `orphan_file` in e2fsprogs ≥1.47, new f2fs features) make filesystems that the 4.19 kernel *can't mount*. Use new tools freely for fsck/repair and inspection; restrict their mkfs feature flags.
 
@@ -288,5 +288,7 @@ Next (development):
 - [x] CONTRIBUTING.md (2026-12-19). [ ] a device-profile key reference generated from `devices/_template/device.env`, before the
   repo goes public; check no identity data or blobs in git history
 - [ ] rb-do.sh (2065 lines): split by operation like ui.c, once the phone tests pass
-- [ ] mainline kernel for RobustBoot (santoni-mainline-plan), then a general santoni mainline port
+- [ ] mainline kernel for RobustBoot: analysis and 6-step plan in docs/MAINLINE.md (base msm89x7-mainline/linux
+  msm89x7/7.1.3; simplefb at the stock splash 0x83000000 first; no /data unlock on mainline). Needs a GitHub fork
+  of msm89x7-mainline/linux by the user. Then a general santoni mainline port
 - [ ] lk2nd as a generic "second bootloader" system type

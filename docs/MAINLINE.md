@@ -1,0 +1,78 @@
+# A mainline kernel for RobustBoot (analysis, 2026-12-19)
+
+Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
+what would it cost? Nothing here is built or tested yet; facts marked *phone* were read from santoni (0.3.1, 4.19).
+
+## Where mainline stands for this family
+| Source | What it has |
+|---|---|
+| Linux upstream (v7.4-rc7) | `msm8937.dtsi` and one board, `msm8937-xiaomi-land.dts` (Redmi 3S). No `msm8940.dtsi`, no santoni, no ugg. Land's display is only `simple-framebuffer` |
+| [msm89x7-mainline/linux](https://github.com/msm89x7-mainline/linux), branch `msm89x7/7.1.3` (pushed 2026-12-14; what postmarketOS's `linux-postmarketos-qcom-msm89x7` builds) | `msm8940.dtsi`, `msm8940-xiaomi-santoni.dts`, `msm8940-xiaomi-ugg.dts`; santoni panel drivers (hx8394f-boe, ili9881c-ebbg, ili9881c-ebbgdjn); PMI8950 charger (`qcom-smbchg`) and fuel gauge (`pmi8994_fg`); WLED; modem, audio, GPU, Venus |
+
+The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both phones.
+
+## What RobustBoot needs, on mainline (README "Hardware RobustBoot uses")
+| Need | 4.19 today | Mainline (fork 7.1.3) | Work for RobustBoot |
+|---|---|---|---|
+| Start from the stock bootloader | ✅ | santoni dts has `qcom,msm-id` (MSM8940) and `qcom,board-id <0x1000b 1>, <0x2000b 1>` = *phone*'s. *Phone*'s tree also has `qcom,pmic-id <0x10019 0x10011 0 0>`, the fork's not | add pmic-id if LK will not pick the tree; header v0 `Image.gz-dtb` as today. RAM test first |
+| Display | MDSS fbdev, continuous splash | DRM/MSM + panel driver, or `simple-framebuffer` | see "Display" below |
+| Touch | `fts_ts-mi8937` | `edt,edt-ft5406` (edt-ft5x06 driver) | new `INPUT_TOUCH_NAME` |
+| Keys | qpnp_pon, gpio_keys | pm8941-pwrkey/resin, gpio-keys | new `INPUT_KEYS_NAMES` |
+| USB adb | msm_hsusb, configfs FunctionFS | ChipIdea `ci_hdrc` + femto PHY, configfs FunctionFS | rb-adbd.sh takes the first UDC: likely nothing |
+| USB host (OTG, HID) | ✅ | ChipIdea host mode; role switch from the charger's USB-ID | to test |
+| eMMC, SD card | sdhci-msm (+ `add_host` for the SD slot) | sdhci-msm, both slots probe by themselves | the `add_host` write is skipped (no file) |
+| Partitions, super | ✅ | same block layer, dm-linear | nothing |
+| Wi-Fi | prima (WCNSS) + firmware | wcn36xx + remoteproc `qcom_wcnss`: `wcnss.mdt` from the modem partition, NV from the installed system, nl80211 | rb-wifi.sh: no `/dev/wcnss_wlan` / `wlan.ko` steps; firmware path to the mounted modem partition |
+| Battery % and charging | ✅ | smbchg + fg (fork only) | battery path names |
+| Brightness | LED class `lcd-backlight` | backlight class (`qcom-wled`) | `DISPLAY_BRIGHTNESS_PATH` |
+| kexec "Start it now" | 4.19 → 4.19 ✅ | mainline → Android 4.19: unknown | see "Starting systems" |
+| /data unlock (later) | QSEECOM, Keymaster | **no QSEECOM in mainline** | not possible on mainline |
+| pstore logs | ramoops ✅ | ramoops ✅ | the blind first test relies on it |
+
+## Display: the main choice
+*Phone*: the stock bootloader turns the panel on and says which one on the command line
+(`mdss_mdp.panel=1:dsi:0:qcom,mdss_dsi_ili9881c_ebbgDJN_720p_video:...`); its splash memory is `splash_region@83000000`.
+1. **simple-framebuffer** (first step): the kernel keeps drawing into the memory the bootloader's splash uses. No panel
+   driver, works for every panel and for ugg too. Costs: 24-bit `r8g8b8` (RobustUI needs that format), one buffer
+   (no page flip: LVGL direct mode already draws in place), no panel off (blanking = backlight 0). The fork's
+   framebuffer node uses lk2nd's address (0x90001000): RobustBoot's must point at 0x83000000, the stock one.
+2. **DRM panel driver** (later): the right driver needs the panel's compatible in the tree, which lk2nd normally
+   fills in. RobustBoot starts first (no lk2nd: docs/BOOT-FLOW.md), so a small kernel patch would map the stock
+   `mdss_mdp.panel=` name to the compatible before the DSI host probes. Gives page flips, panel off, true blanking.
+
+## Starting systems
+- **Restart path** (RobustBoot writes the chosen system's image and restarts): independent of RobustBoot's kernel.
+  Works as today.
+- **kexec "Start it now"** into an Android 4.19 kernel: the 4.19 kernel expects the hardware as the bootloader leaves
+  it (continuous splash on, Wi-Fi/modem processors off). Mainline will have changed both (DRM or simplefb clocks,
+  remoteproc started Pronto). Expect a black screen or a hang until tested; plan to stop the remoteprocs and leave
+  the display untouched before kexec, and fall back to the restart path.
+- Starting another mainline system (postmarketOS) by kexec should be the easy case.
+
+## /data unlock
+Mainline has no QSEECOM driver for MSM8937-era TrustZone apps, so the Keymaster path in docs/UNLOCK.md cannot run on
+a mainline RobustBoot. Options: keep 4.19 RobustBoot for unlocking (as 0.2.1 is kept now), or kexec into a 4.19
+RobustBoot only for an unlock. A mainline RobustBoot is a second build, not a replacement, until that is solved.
+
+## Size and the bootloader's limits
+A RobustBoot-only mainline config (no audio, camera, GPU, modem, Venus) should be no larger than today's 4.19
+(15.5 MiB `Image.gz-dtb` with 7 appended device trees). Ramdisk unchanged (24 MiB unpacked, ends 0x81b5f513 of
+`RAMDISK_END_MAX` 0x83400000). Note the splash region at 0x83000000: with simplefb the kernel must keep it reserved.
+
+## Plan (each step a `fastboot boot` RAM test; 4.19 0.3.1 stays in recovery)
+1. Kernel: fork [msm89x7-mainline/linux](https://github.com/msm89x7-mainline/linux) (the user forks on GitHub, as
+   with kernel_msm-4.19), branch `robustboot-mainline` from `msm89x7/7.1.3`; `families/xiaomi/mi8937/kernel-mainline/`
+   with a config fragment (devtmpfs, configfs/FunctionFS, dm, loop, ext4/f2fs/vfat/exfat/erofs, kexec, ramoops,
+   simplefb, HID) and the two dts patches (stock splash address, pmic-id). Build in the same Docker setup.
+2. Blind start: RAM boot with the 0.3.1 ramdisk. Success = adb over USB. Failure: restart into 4.19 recovery and read
+   /sys/fs/pstore. No serial console on santoni, so pstore is the only log.
+3. Profile: `KERNEL_FLAVOR=mainline` values for touch, keys, brightness, pixel format (a second profile set, or a
+   second family `xiaomi/mi8937-mainline`, chosen when building). RobustUI: `r8g8b8` and single buffer.
+4. Wi-Fi with wcn36xx, battery with smbchg/fg, USB host.
+5. kexec to Android 4.19 and to postmarketOS; then decide whether a mainline build ships, and for what.
+6. Later: DRM panel by the stock command line; upstreaming santoni's dts with the msm89x7 maintainers.
+
+Sources: [upstream qcom dts](https://github.com/torvalds/linux/tree/master/arch/arm64/boot/dts/qcom),
+[MSM8937 series v10](https://www.mail-archive.com/freedreno@lists.freedesktop.org/msg40665.html),
+[postmarketOS santoni](https://wiki.postmarketos.org/wiki/Xiaomi_RedMi4x_(xiaomi-santoni)),
+[pmaports msm89x7 MR](https://gitlab.com/postmarketOS/pmaports/-/merge_requests/5603).
