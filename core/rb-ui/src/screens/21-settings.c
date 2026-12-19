@@ -108,7 +108,8 @@ static lv_obj_t *build_settings(void) {
     lv_obj_set_size(ac, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(ac, 1);
     text(ac, "About RobustBoot", &lv_font_montserrat_28, C_TEXT);
-    text(ac, "Version " RB_VERSION, &lv_font_montserrat_20, C_MUTED);
+    char ver[48]; snprintf(ver, sizeof ver, "Version %s", rb_version());
+    text(ac, ver, &lv_font_montserrat_20, C_MUTED);
     text(ab, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
     on_tap(ab, SCR_ABOUT);
     mark_control(ab);

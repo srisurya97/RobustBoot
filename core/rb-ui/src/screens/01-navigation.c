@@ -8,6 +8,13 @@ enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_
 static int current = SCR_HOME;
 /* starting a system: from the power-up boot menu (or at power-up directly) it starts at once; from anywhere else
  * in RobustBoot it is asked first (a tap there was taken for a start by mistake) */
+/* RobustBoot's version: the image's own (ro.robustboot.version, written by make-image.sh from VERSION), so it is
+ * right even when rb-ui was built for an earlier version; RB_VERSION (rb-ui's build) in the preview */
+static const char *rb_version(void) {
+    static char v[32];
+    if (!v[0] && rb_prop_get("/rb/prop.default", "ro.robustboot.version", v, sizeof v)) snprintf(v, sizeof v, "%s", RB_VERSION);
+    return v;
+}
 static int boot_from = SCR_BOOTMENU;
 static bool boot_confirmed;
 

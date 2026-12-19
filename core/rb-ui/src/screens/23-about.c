@@ -150,7 +150,8 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_size(vb, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(vb, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(vb, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
-    btext(vb, "version " RB_VERSION, &rb_font_reg_28, B_LABEL, false);
+    char ver[48]; snprintf(ver, sizeof ver, "version %s", rb_version());
+    btext(vb, ver, &rb_font_reg_28, B_LABEL, false);
     btext(vb, "built by srisurya", &rb_font_reg_28, B_LABEL, false);
     /* the start log: what is being done, the newest lines (above the footer) */
     /* empty in the preview: its picture is TWRP's splash, shown before anything has been logged */
