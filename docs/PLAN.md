@@ -229,3 +229,51 @@ Rules:
 - [x] 2026-12-14 UI: Backup and Restore are one screen with a Backup | Restore switch (restore: identity opt-in,
   protected never written); "Wireless ADB" became "ADB"; "Partitions" became "Partitions & filesystem"
 - [ ] rb-decrypt (later)
+
+## Own base, no TWRP (2026-12-19, version 0.3.0-dev)
+Done, not yet tested on a phone (santoni RAM test next: `fastboot boot build/robustboot-recovery/robustboot-0.3.0-dev.img`):
+- [x] busybox init (`core/init/`), devtmpfs, partition links, uevent helper; `rb-props` (bionic property area for zip
+  installers' getprop), `rb-reboot` (restart with a reason); static adbd (Ubuntu + Buildroot patches, auth stub)
+  over a configfs FunctionFS gadget; `tools/host/make-image.sh` builds the image from scratch (ramdisk 24 MiB
+  unpacked, 0.2.1 was 86 MiB). TWRP trees, its workflow and make-recovery.sh removed
+- [x] kernel: DEVTMPFS, HIDRAW, Logitech/Apple/Microsoft HID; rb-ui: USB keyboard (Tab/arrows/Enter/Esc/typing) and
+  mouse (pointer, wheel scroll)
+- [x] families (`families/<vendor>/<family>/`, `RB_FAMILY`): one kernel and the shared files per family; Mi8937 family
+  with santoni (verified) and ugg (draft). Kernel `.config` identical before and after the move
+- [x] `DEVICE_DT_COMPATIBLE` + `DEVICE_STATUS=unverified`: partition writes refused on the wrong or an unconfirmed phone
+- [x] ugg: touch by a name list (FocalTech `fts_ts-mi8937`, Goodix `goodix-ts`) and a fallback to any direct-touch
+  device; no WLED backlight; test image and tester note in build/ugg-test/
+- [x] `tools/device/collect-facts.sh` (read-only, masks serials/IMEIs/MACs); docs/PORTING.md rewritten
+- [x] ui.c split into `screens/NN-*.c` (one compile unit; previews unchanged); About in the common screen style;
+  Edit (pencil) of a system: name and "Start by default" (one default, always exactly one)
+- [x] docs/BOOT-FLOW.md (what shows from power-up), docs/UNLOCK.md (which /data can be unlocked, and how)
+- [x] no kexec start after a /data unlock in the same boot (`/tmp/rb-keymaster-used`; start screen takes the restart path)
+
+Next (on the phone):
+- [ ] santoni RAM test of 0.3.0-dev: splash timing (is the Mi logo kept until the splash?), touch, keys, adb over the
+  new gadget (Mac and Linux), zip install reading props, Wi-Fi, SD/USB storage, Reboot menu (recovery, bootloader,
+  power off), HID keyboard and mouse, the boot menu and both start paths
+- [ ] confirm santoni's `/proc/device-tree/compatible` has `xiaomi,santoni` before flashing an image that checks it
+- [ ] then write 0.3.0 to recovery (read-back verified); keep 0.2.1 at hand for unlocking /data until the unlock module
+- [ ] ugg: tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
+
+Next (development):
+- [ ] **remove the test-only safety nets** once USB/adb on the new base works: `core/init/rb-test-diag.sh`, the
+  `RB_TEST_DEADMAN` block in `tools/host/make-image.sh`, the test-deadman line in `core/init/rb-init.sh`, and
+  /cache/robustboot/test-logs on the phone (`grep -rn "deadman\|test-diag" core tools` must be empty)
+- [ ] **unlock module** (docs/UNLOCK.md): vendor keymaster/gatekeeper stack from an installed LineageOS item at run
+  time; far-future patch level, upgraded keys in RAM only; metadata key + dm-default-key; DE keys; then PIN (CE) for
+  Android 15. Open: one Keymaster configure per power cycle? the patch level 0.2.1's TWRP reports? checkpoint=fs
+- [ ] Edit screen: preview with two systems (the not-default case); boot menu "set as default" by long press (maybe)
+- [ ] remaining TWRP mentions in docs (ARCHITECTURE, RECOVERY-IMAGE, TWRP-PARITY) and comments; recovery-shell facts
+  that changed (busybox sh now, no mksh)
+- [ ] fastbootd (dropped with TWRP): decide if wanted
+- [ ] GPL source for released images: fork Mi-Thorium/kernel_msm-4.19 under the project's GitHub account, commit our
+  patch there on a `robustboot` branch, point `KERNEL_GIT`/`KERNEL_REV` at it, and link it in release notes (kernel
+  and companions as built; BusyBox and the other rb-tools sources are pinned in tools/rb-tools/versions.lock)
+- [ ] a LICENSE for RobustBoot's own code (the user decides)
+- [x] CONTRIBUTING.md (2026-12-19). [ ] a device-profile key reference generated from `devices/_template/device.env`, before the
+  repo goes public; check no identity data or blobs in git history
+- [ ] rb-do.sh (2065 lines): split by operation like ui.c, once the phone tests pass
+- [ ] mainline kernel for RobustBoot (santoni-mainline-plan), then a general santoni mainline port
+- [ ] lk2nd as a generic "second bootloader" system type

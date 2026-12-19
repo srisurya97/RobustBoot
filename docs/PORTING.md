@@ -1,44 +1,93 @@
 # Adding a device to RobustBoot
 
-RobustBoot keeps **generic logic** and **device facts** apart:
+RobustBoot is its own recovery: its own kernel (built from the phone's kernel source), busybox init, its own adbd,
+a small property area for zip installers, and the RobustUI screens. It does not use TWRP or any Android recovery.
+That keeps a port small: a phone needs a **kernel that boots it** and a **profile of facts**, nothing else.
 
-| Generic: `core/`, `tools/`, `.github/` | Per device: `devices/<vendor>/<codename>/` |
-|---|---|
-| RBF backup/restore, write guard *logic*, pstore keeper, boot-image store | *which* partitions are protected or identity, linked sets |
-| rb-tools (built per CPU target, not per phone) | the phone's CPU target (`RB_TOOLS_ARCH`, `RB_TOOLS_MARCH`) |
-| kernel sync/build machinery, `core/kernel/robustboot-common.config` | kernel repo, commit, defconfig, fragments, `robustboot-device.config` |
-| the TWRP CI workflow | TWRP branch, lunch target, `twrp/setup-trees.sh`, wrapper product |
+## The rule
+Generic code never names a device. If a script or C file needs a fact about a phone, that fact becomes a profile
+key and the code reads it. `tools/check-devices.sh` enforces this (CI runs it on every push).
 
-**Rule:** generic code never names a device. If a script needs a fact about a phone, add a key to the profile
-and read it from there. `tools/check-devices.sh` enforces this, and CI runs it on every push.
+| Generic (`core/`, `tools/`) | Family (`families/<vendor>/<family>/`) | Device (`devices/<vendor>/<codename>/`) |
+|---|---|---|
+| init, adbd, props, rb-do operations, RobustUI, backup format, write guard logic | what every phone of one kernel tree shares: kernel recipe, boot header, Wi-Fi, display stack, storage | what only this phone has: identity, device tree name, touch and key names, bootloader quirks, backlight |
 
-## Files of a device
-| File | Purpose |
-|---|---|
-| `device.env` | the profile: plain `KEY=value` lines, no commands. Required keys: see `RB_REQUIRED_KEYS` in `tools/lib/device.sh` |
-| `partitions.conf` | `protected`, `identity`, `backup-first`, `skip`, `linked` (one set per line) |
-| `kernel/companions.list` | extra kernel source repos (`repo`) and links (`link`) |
-| `kernel/robustboot-device.config` | device-only kernel options, applied last |
-| `kernel/reference/` | configs taken from the phone, for `tools/kernel/run.sh <id> diff` |
-| `twrp/setup-trees.sh` | clones the device's TWRP trees into the TWRP source tree, with any path fixups |
-| `twrp/product/` | optional wrapper product copied to `TWRP_PRODUCT_PATH` |
-| `NOTES.md` | measured facts and quirks, with dates |
+## Families
+Many phones share one kernel tree with every member's device tree appended to the kernel; the bootloader picks the
+right one by board id. Such phones form a **family**: one `family.env`, one kernel, one build of the shared files.
+A member's `device.env` says `RB_FAMILY=<vendor>/<family>` and holds only its own facts. The loader
+(`tools/lib/device.sh`) reads the family first and the device over it: **the device wins**. Files are found the
+same way (`rb_file`): the device's own copy, else the family's. A phone with no family puts everything in its
+device folder.
+
+Example: `families/xiaomi/mi8937` (Mi-Thorium's unified msm8917/8937/8940 trees) with members `xiaomi/santoni`
+(Redmi 4X, verified) and `xiaomi/ugg` (Redmi Note 5A Prime, draft).
+
+Members of a unified family often report the same product name (the Mi8937 ROM says `Mi8937_4_19` on all of them),
+so a member must set `DEVICE_DT_COMPATIBLE`: the device tree's compatible string, read from
+`/proc/device-tree/compatible`, is what tells them apart. Tools and the phone refuse to write partitions when it
+does not match.
+
+## Files
+| File | In | Purpose |
+|---|---|---|
+| `family.env` | family | shared keys; `RB_FAMILY_ID` must equal the folder path |
+| `device.env` | device | the profile: plain `KEY=value` lines, no commands. Required keys: `RB_REQUIRED_KEYS` in `tools/lib/device.sh` |
+| `partitions.conf` | either | `protected`, `identity`, `backup-first`, `skip`, `linked` (one set per line), `keep` |
+| `kernel/companions.list` | either | extra kernel source repos (`repo`) and links (`link`) |
+| `kernel/robustboot-family.config` | family | kernel options for every member, after `core/kernel/robustboot-common.config` |
+| `kernel/robustboot-device.config` | device | options for one member, applied last |
+| `kernel/patches/*.patch` | either | applied to the RobustBoot kernel only (family's first) |
+| `kernel/reference/` | either | configs taken from a phone, for `tools/kernel/run.sh <id> diff` |
+| `rootfs/` | either | files added to the ramdisk at the same path (device's over family's), e.g. `system/etc/recovery.fstab` |
+| `wifi/` | either | Wi-Fi config files (`WCNSS_qcom_cfg.ini`...) copied to `/rb/wifi` |
+| `NOTES.md` | device | measured facts and quirks, with dates and sources |
+
+The image carries the merged profile as `/rb/device.env` (one line per key), so scripts on the phone never deal with
+families.
+
+## Keys
+Every key is documented where it is used in `devices/_template/device.env`. The ones a port nearly always sets:
+
+| Key | What | Where to read it |
+|---|---|---|
+| `DEVICE_MATCH` | product names any of which must match `ro.product.device` / `ro.build.product` | `getprop` |
+| `DEVICE_REQUIRED_PARTS` | GPT names that must exist | `ls /dev/block/by-name` |
+| `DEVICE_DT_COMPATIBLE` | a compatible string only this phone's device tree has | `/proc/device-tree/compatible` |
+| `DEVICE_STATUS` | `unverified` until a real phone confirmed the profile: partition writes are refused | you |
+| `DISK`, `SECTOR_SIZE`, `SUPER_METADATA_PART` | the main disk, its sector size, the partition with the dynamic-partition metadata | `/proc/partitions`, `/sys/block/*/queue` |
+| `BOOT_PAGESIZE`, `BOOT_*_ADDR`, `BOOT_CMDLINE` | boot image header and kernel command line for RobustBoot's own image | the stock boot image header, `/proc/cmdline` |
+| `RAMDISK_END_MAX` | the highest address the bootloader accepts for the ramdisk end (found by RAM tests) | tests |
+| `INPUT_TOUCH_NAME` | touchscreen input names, comma-separated (RobustUI also falls back to any direct-touch device) | `/proc/bus/input/devices` |
+| `INPUT_KEYS_NAMES` | input devices with the hardware keys | same |
+| `DISPLAY_*` | framebuffer, pixel format, brightness file, optional `DISPLAY_BACKLIGHT_LED` | `/sys/class/graphics/fb0`, `/sys/class/leds` |
+| `WIFI_*` | driver kind, interface, partitions with firmware and calibration | `/sys/class/net`, dmesg |
+| `KERNEL_*` | kernel repo, commit, defconfig, fragments (family, usually) | the ROM's kernel build |
 
 ## Steps
-1. **Collect facts from the real phone first**: `getprop`, `/proc/cmdline`, `zcat /proc/config.gz`,
-   `ls -l /dev/block/by-name`, `fastboot getvar all`, the boot image header. Never copy values from another device.
-2. `cp -R devices/_template devices/<vendor>/<codename>` and fill in `device.env`, `partitions.conf` and `NOTES.md`.
-   When unsure whether a partition is boot chain or TrustZone, mark it `protected`: that mistake is harmless.
-3. `tools/check-devices.sh` must say `ALL OK`.
-4. **Full backup** before anything else: `tools/host/rb-backup.sh <vendor>/<codename> <serial> <dir>`
-   (it first verifies the phone matches `DEVICE_MATCH` and `DEVICE_REQUIRED_PARTS`). Keep it off git.
-5. rb-tools: build for the device's CPU target (an existing tarball works if `RB_TOOLS_ARCH`/`RB_TOOLS_MARCH`
-   match), then `tools/rb-tools/test-on-device.sh <id> <serial> <tarball>`.
-6. Kernel (optional): `tools/kernel/run.sh <id> sync`, then `build rom`, then `diff rom`. The ROM profile must
-   reproduce the phone's config (zero differences) **before** `build robustboot` is trusted.
-7. TWRP: run the `build-twrp` workflow with `device=<vendor>/<codename>`. RAM-test with `fastboot boot`, never flash first.
+1. **Facts from the real phone**: `tools/device/collect-facts.sh > facts.txt` with the phone on adb (Android or any
+   recovery). It only reads, and masks serials, IMEIs and MAC addresses. Never copy a value from another phone
+   unless the family shares it.
+2. Is the phone part of an existing family (same kernel tree, its device tree inside that kernel)? Then
+   `cp -R devices/_template devices/<vendor>/<codename>`, set `RB_FAMILY`, and keep only what differs. Otherwise
+   also create `families/<vendor>/<family>/family.env`, or put everything in the device folder.
+3. Start with `DEVICE_STATUS=unverified`. When unsure whether a partition is boot chain or TrustZone, mark it
+   `protected`: that mistake is harmless.
+4. `tools/check-devices.sh` must say `ALL OK`.
+5. **Full backup** before anything else: `tools/host/rb-backup.sh <vendor>/<codename> <serial> <dir>` (it first
+   verifies the phone matches). Keep it off git: it holds the phone's identity data.
+6. Kernel: `tools/kernel/run.sh <id> sync`, `build rom`, `diff rom` (the ROM profile must reproduce the phone's
+   config), then `build robustboot`. One kernel per family, in `build/kernel-dist/<family>/robustboot/`.
+7. rb-tools for the CPU target (an existing bundle works when `RB_TOOLS_ARCH`/`RB_TOOLS_MARCH` match) and RobustUI
+   (`core/rb-ui/build.sh`).
+8. Image: `tools/host/make-image.sh <vendor>/<codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>`.
+9. **RAM test first**: `fastboot boot <out.img>`. Check screen, touch, keys, adb, Wi-Fi scan, Storage. Only then
+   flash it to recovery, and only then set `DEVICE_STATUS=verified`.
 
 ## Changing the framework
-- New generic behaviour goes in `core/` or `tools/`; if it needs a per-device fact, add a profile key with a safe
-  default, document it in `devices/_template/device.env`, and add it to every existing device.
-- A refactor must not change outputs: rebuild an existing device and compare (e.g. the kernel `.config`s must be identical).
+- New generic behaviour goes in `core/` or `tools/`. If it needs a per-device fact, add a key with a safe default,
+  document it in `devices/_template/device.env`, and set it in every family or device that needs another value.
+- A refactor must not change outputs: rebuild an existing device and compare (the kernel `.config`, the RobustUI
+  preview screens: `tools/ui/preview.sh`).
+- `core/rb-ui/src/ui.c` includes `screens/NN-*.c` in order (one compile unit, so screens share helpers): put a new
+  screen in its own file and add one `#include` line.

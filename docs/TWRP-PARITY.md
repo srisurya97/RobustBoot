@@ -1,4 +1,7 @@
-# TWRP feature parity
+# TWRP feature parity (history)
+
+> Written while RobustBoot ran on a TWRP base (up to 0.2.1). Since 0.3.0 there is no TWRP in RobustBoot; this list
+> stays as the checklist of what users of TWRP expect.
 
 Source of truth: the UI definition of our own TWRP build (twrp-12.1, CI build 2, `twres/portrait.xml` from the
 recovery.img ramdisk: 82 pages, every button and `tw_action`). Each TWRP feature is listed with where it lives in

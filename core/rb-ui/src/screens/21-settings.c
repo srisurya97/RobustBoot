@@ -1,0 +1,143 @@
+/* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
+/* ---------- Settings (TWRP: Settings, Screen, Vibration, Time zone, Language, backup options) ---------- */
+
+/* The panel's backlight: /sys/class/backlight/<first>/brightness, else the lcd-backlight LED */
+static char bl_path[128];
+static int bl_max = 255;
+static bool bl_find(void) {
+    if (bl_path[0]) return true;
+    if (!live) return false;
+    static const char *const LED = "/sys/class/leds/lcd-backlight";
+    char base[96] = "", mx[140], v[16];
+    DIR *d = opendir("/sys/class/backlight");
+    struct dirent *de;
+    while (d && (de = readdir(d))) if (de->d_name[0] != '.') { snprintf(base, sizeof base, "/sys/class/backlight/%s", de->d_name); break; }
+    if (d) closedir(d);
+    if (!base[0] && access(LED, F_OK) == 0) snprintf(base, sizeof base, "%s", LED);
+    if (!base[0]) return false;
+    snprintf(bl_path, sizeof bl_path, "%s/brightness", base);
+    snprintf(mx, sizeof mx, "%s/max_brightness", base);
+    if (rb_read_line(mx, v, sizeof v) == 0 && atoi(v) > 0) bl_max = atoi(v);
+    return true;
+}
+static void bl_set(int pct) {   /* 0 = off */
+    /* The LED that really lights the panel (device.env DISPLAY_BACKLIGHT_LED). It follows lcd-backlight through a
+     * trigger that the panel driver can break ("Panel has gone bad after setting LiveDisplay mode"): the broken link
+     * then copies a 0 over it after every lcd-backlight write, and the screen goes black. So the link is cut first,
+     * and this LED is set directly, on its own scale; lcd-backlight is left alone. */
+    const char *led = rb_get("backlight_led", NULL);
+    if (led && *led) {
+        char tp[160], mx[16];
+        static bool unlinked;
+        if (!unlinked) {
+            snprintf(tp, sizeof tp, "%s/trigger", led);
+            FILE *tf = fopen(tp, "w");
+            if (tf) { fputs("none", tf); fclose(tf); unlinked = true; }
+        }
+        snprintf(tp, sizeof tp, "%s/max_brightness", led);
+        int m = rb_read_line(tp, mx, sizeof mx) == 0 && atoi(mx) > 0 ? atoi(mx) : 255;
+        snprintf(tp, sizeof tp, "%s/brightness", led);
+        FILE *w = fopen(tp, "w");
+        if (w) { fprintf(w, "%d", pct <= 0 ? 0 : pct * m / 100 > 0 ? pct * m / 100 : 1); fclose(w); }
+        if (unlinked) return;
+    }
+    if (!bl_find()) return;
+    FILE *f = fopen(bl_path, "w");
+    if (f) { fprintf(f, "%d", pct <= 0 ? 0 : pct * bl_max / 100 > 0 ? pct * bl_max / 100 : 1); fclose(f); }
+}
+static void brightness_cb(lv_event_t *e) {
+    int v = lv_slider_get_value(lv_event_get_target(e));
+    bl_set(v);
+    if (lv_event_get_code(e) == LV_EVENT_RELEASED) rb_setting_set_int("brightness", v);
+}
+/* Screen off after a while without a touch: the backlight goes off and a touch anywhere only wakes it */
+static const char *const SO_V[5] = {"120", "300", "0", "30", "60"};
+static const char *const SO_L[5] = {"2 min", "5 min", "Never", "30 s", "1 min"};
+static const cycle_def SCREEN_OFF = {"screen_off", SO_V, SO_L, 5};
+static lv_obj_t *wake_layer;
+static void wake_cb(lv_event_t *e) {
+    (void)e;
+    if (wake_layer) { lv_obj_delete_async(wake_layer); wake_layer = NULL; }
+    bl_set(rb_setting_int("brightness", 70));
+}
+bool rb_ui_key_wake(void) {
+    if (!wake_layer) return false;
+    wake_cb(NULL);
+    lv_display_trigger_activity(NULL);   /* the swallowed key is activity too, or the screen goes off again */
+    return true;
+}
+static void screen_off_tick(lv_timer_t *t) {
+    (void)t;
+    int secs = atoi(cfg("screen_off", "120"));
+    if (wake_layer || secs <= 0 || current == SCR_BOOTMENU || current == SCR_BOOTING) return;
+    if (lv_display_get_inactive_time(NULL) < (uint32_t)secs * 1000) return;
+    wake_layer = lv_obj_create(lv_layer_top());   /* catches the waking touch so it presses nothing */
+    lv_obj_remove_style_all(wake_layer);
+    lv_obj_set_size(wake_layer, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_clickable(wake_layer, true);
+    lv_obj_add_event_cb(wake_layer, wake_cb, LV_EVENT_PRESSED, NULL);
+    bl_set(0);
+}
+static const char *const REVERT_KEYS[] = {"orientation", "brightness", "screen_off",
+                                           "install_wipe_cache", "install_reboot", "bootmenu_show", "bootmenu_wait",
+                                           "bootmenu_remember", "boot_kexec"};
+static const char *const REVERT_VALS[] = {"0", "70", "120", "0", "0", "multi", "5", "1", "0"};
+static void defaults_cb(lv_event_t *e) {
+    (void)e;
+    for (size_t i = 0; i < sizeof REVERT_KEYS / sizeof REVERT_KEYS[0]; i++) rb_setting_set_str(REVERT_KEYS[i], REVERT_VALS[i]);
+    bl_set(70);
+    rb_orient_apply();
+    lv_async_call(go_now, (void *)(intptr_t)SCR_SETTINGS);
+}
+
+static void lock_settings(lv_obj_t *s);
+static void orientation_cb(lv_event_t *e) {
+    rb_setting_set_int("orientation", (int)(intptr_t)lv_event_get_user_data(e));
+    rb_orient_apply();
+    lv_async_call(go_now, (void *)(intptr_t)current);
+}
+
+static lv_obj_t *build_settings(void) {
+    lv_obj_t *s = scroll_screen("Settings", SCR_HOME);
+    lv_obj_t *ab = row_box(s, C_CARD, 20, 16);
+    lv_obj_set_style_pad_all(ab, 20, 0);
+    lv_obj_t *lg = box(ab, C_ACCENT, 14);
+    lv_obj_set_size(lg, 60, 60);
+    lv_obj_center(text(lg, "RB", &lv_font_montserrat_24, 0xffffff));
+    lv_obj_t *ac = column(box(ab, C_CARD, 0), 2);
+    lv_obj_set_size(ac, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(ac, 1);
+    text(ac, "About RobustBoot", &lv_font_montserrat_28, C_TEXT);
+    text(ac, "Version " RB_VERSION, &lv_font_montserrat_20, C_MUTED);
+    text(ab, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+    on_tap(ab, SCR_ABOUT);
+    mark_control(ab);
+    lock_settings(s);
+    lv_obj_t *c = card(s);
+    section(c, "INSTALL");
+    setting_switch(c, "Wipe caches after an install", NULL, "install_wipe_cache", 0);
+    setting_switch(c, "Restart after an install", NULL, "install_reboot", 0);
+    section(c, "DISPLAY");
+    wrap_text(c, "Orientation", &lv_font_montserrat_24, C_TEXT);
+    lv_obj_t *orr = row(c, 10);
+    static const char *const ON[4] = {"0\xc2\xb0", "90\xc2\xb0", "180\xc2\xb0", "270\xc2\xb0"};
+    for (int i = 0; i < 4; i++) {
+        bool on = (rb_setting_int("orientation", 0) & 3) == i;
+        lv_obj_t *b = button(orr, ON[i], on ? C_ACCENT : C_CARD2, on ? 0xffffff : C_TEXT, 60);
+        lv_obj_set_flex_grow(b, 1);
+        lv_obj_add_event_cb(b, orientation_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+    lv_obj_t *br = row(c, 12);
+    text(br, LV_SYMBOL_IMAGE, &lv_font_montserrat_24, C_MUTED);
+    lv_obj_t *sl = lv_slider_create(br);
+    lv_obj_set_flex_grow(sl, 1);
+    lv_slider_set_range(sl, 5, 100);
+    lv_slider_set_value(sl, rb_setting_int("brightness", 70), LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+    lv_obj_add_event_cb(sl, brightness_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    lv_obj_add_event_cb(sl, brightness_cb, LV_EVENT_RELEASED, NULL);
+    cycle_row(c, "Screen off after", &SCREEN_OFF);
+    lv_obj_add_event_cb(button(s, LV_SYMBOL_REFRESH "  Restore defaults", C_CARD, C_TEXT, 76), defaults_cb,
+                        LV_EVENT_CLICKED, NULL);
+    return s;
+}

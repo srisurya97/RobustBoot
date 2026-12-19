@@ -10,7 +10,10 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 rb_load_device "${1:?vendor/codename}"
 CMD=${2:?sync|build|diff}; PROFILE=${3:-rom}
 RB_DIST=${RB_DIST:-$RB_ROOT/../build/kernel-dist}
-VOL=rb-kernel-src-$(echo "$RB_DEVICE_ID" | tr / -)
+# One kernel per family (all members' device trees in it): sources and results are keyed by the family when there is one
+KID=${RB_FAMILY:-$RB_DEVICE_ID}
+VOL=rb-kernel-src-$(echo "$KID" | tr / -)
+REF=$(rb_file "${KERNEL_REFERENCE_CONFIG:-none}"); REF=/rb${REF#$RB_ROOT}
 IMAGE=robustboot-kernel:1
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -t "$IMAGE" "$HERE"
 mkdir -p "$RB_DIST"
@@ -21,6 +24,6 @@ case $CMD in
   sync)  "${RUN[@]}" bash /rb/tools/kernel/sync.sh;;
   build) "${RUN[@]}" bash /rb/tools/kernel/build.sh;;
   diff)  rb_need KERNEL_REFERENCE_CONFIG
-         "${RUN[@]}" bash -c "cd /work/src/kernel && scripts/diffconfig /rb/devices/$RB_DEVICE_ID/$KERNEL_REFERENCE_CONFIG /work/out/$PROFILE/.config";;
+         "${RUN[@]}" bash -c "cd /work/src/kernel && scripts/diffconfig $REF /work/out/$PROFILE/.config";;
   *) rb_die "unknown command $CMD";;
 esac

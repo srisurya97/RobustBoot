@@ -11,7 +11,7 @@ mkdir -p "$OUTDIR"; rm -f "$OUTDIR"/*.png
 MODEL=$OUTDIR/model.txt
 cls(){ if rb_in_class protected "$1"; then echo protected; elif rb_in_class identity "$1"; then echo identity;
        elif rb_in_class skip "$1"; then echo skip; else echo normal; fi; }
-KVER=$(sed -n 's/^Linux version \([^ ]*\).*/\1/p' "$RB_ROOT/../build/kernel-dist/$RB_DEVICE_ID/robustboot/version.txt" 2>/dev/null || true)
+KVER=$(sed -n 's/^Linux version \([^ ]*\).*/\1/p' "$RB_ROOT/../build/kernel-dist/${RB_FAMILY:-$RB_DEVICE_ID}/robustboot/version.txt" 2>/dev/null || true)
 OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/meta/getprop.txt" 2>/dev/null | head -1)
 {
   echo "# rb-ui model for $RB_DEVICE_ID (preview: values marked demo are invented)"

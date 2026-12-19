@@ -1,0 +1,284 @@
+/* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
+/* ---------- One partition (TWRP: Mount, Repair / Resize / Change File System) ---------- */
+
+/* The partition sheet's actions: each is one rb-do.sh command on the chosen partition */
+static int pfmt_open;
+static void part_action_cb(lv_event_t *e) {
+    if (sel_part < 0 || sel_part >= M->nparts) return;
+    pfmt_open = 0;
+    op_run(SCR_PARTS, (const char *)lv_event_get_user_data(e), M->parts[sel_part].name, NULL);
+}
+static void part_action(lv_obj_t *r, const char *label, uint32_t color, const char *cmd) {
+    lv_obj_t *b = button(r, label, C_CARD, color, 68);
+    lv_obj_set_flex_grow(b, 1);
+    lv_obj_set_width(b, 1);
+    lv_obj_add_event_cb(b, part_action_cb, LV_EVENT_CLICKED, (void *)cmd);
+}
+static void part_format_cb(lv_event_t *e) {
+    if (sel_part < 0 || sel_part >= M->nparts) return;
+    pfmt_open = 0;
+    op_run(SCR_PARTS, "format", M->parts[sel_part].name, (const char *)lv_event_get_user_data(e), NULL);
+}
+static void part_backup_cb(lv_event_t *e) {
+    (void)e;
+    if (sel_part < 0 || sel_part >= M->nparts || backup_storage() < 0) return;
+    op_run(SCR_PARTS, "backup", new_backup_dir(M->parts[sel_part].name), M->parts[sel_part].name, NULL);
+}
+
+/* Why a partition cannot be deleted here (NULL: it can). The phone's own partitions on a disk that has critical ones
+ * (the internal eMMC) stay: the bootloader knows them by name. rb-do.sh part-delete checks the same again. */
+static bool made_by_rb(const char *name);
+static int part_users(const char *name, int *first);
+static rb_disks DK;
+static const char *part_delete_why(const char *name) {
+    rb_disks_load(&DK, live);
+    load_boots();
+    int first;
+    if (!strcmp(name, "cache")) return "it holds RobustBoot's systems list and settings";
+    if (part_users(name, &first)) return "a system uses it (delete the system instead)";
+    int k = -1;
+    for (int i = 0; i < DK.nparts; i++) if (!DK.part[i].gap && !strcmp(DK.part[i].name, name)) k = DK.part[i].disk;
+    if (k < 0) return "not found in the partition table";
+    if (!strcmp(name, "boot") || !strcmp(name, "recovery")) return "it holds RobustBoot";
+    /* The disk the phone starts from (it holds critical partitions): its table must keep no holes, since the boot
+     * stages stop reading it at the first empty entry. Only the last used entry may go (rb-do.sh checks it too). */
+    bool boot_disk = false;
+    int mine = -1, last = -1;
+    for (int i = 0; i < DK.nparts; i++) {
+        const rb_dpart *q = &DK.part[i];
+        if (q->disk != k || q->gap) continue;
+        boot_disk |= rb_hidden(q->name);
+        const char *d = q->dev + strlen(q->dev);
+        while (d > q->dev && d[-1] >= '0' && d[-1] <= '9') d--;
+        int n = atoi(d);
+        if (n > last) last = n;
+        if (!strcmp(q->name, name)) mine = n;
+    }
+    if (boot_disk && mine >= 0 && mine < last)
+        return "the phone starts from this disk, and a gap in its partition table stops it from starting. Only the "
+               "last partition in the table can be deleted here (format this one instead)";
+    if (rb_hidden(name)) return "it is critical";
+    char w[40];
+    snprintf(w, sizeof w, " %s ", name);
+    char kl[400];
+    snprintf(kl, sizeof kl, " %s ", rb_get("keep", ""));
+    if (strstr(kl, w)) return "it holds firmware the phone needs to run (it can be formatted or flashed)";
+    return NULL;
+}
+/* What deleting it breaks, shown before the Delete button is armed */
+static const char *part_delete_warn(const char *name) {
+    if (!strcmp(name, "system") || !strcmp(name, "cust"))
+        return "The phone's own Android lives here (super). Installing Android over the phone's own partitions "
+               "needs it: delete it only when every system has partitions of its own.";
+    if (!strcmp(name, "userdata"))
+        return "The phone's own Android keeps its apps and files here (/data). Everything in it is lost.";
+    return "Everything in it is lost; its space becomes free (green) for a new partition or a system.";
+}
+
+/* A new partition in free space: name, size, filesystem. rb-do.sh partition makes it (table saved first). */
+static int pn_gap = -1, pn_fs, pn_steps = -1;   /* pn_steps: the size in 64 MiB steps; -1 = all of the free space */
+static char pn_name[24];
+static lv_obj_t *pn_ta, *pn_err, *pn_lbl;
+#define PN_STEP (64ull << 20)
+static int pn_max(const rb_dpart *g) { return (int)(g->bytes / PN_STEP); }
+static bool pn_all(const rb_dpart *g) { return pn_steps < 0 || pn_steps >= pn_max(g); }
+static void pn_label(const rb_dpart *g) {
+    char a[32], b[32], t[96];
+    rb_human_size(pn_all(g) ? g->bytes : (uint64_t)pn_steps * PN_STEP, a, sizeof a);
+    rb_human_size(pn_all(g) ? 0 : g->bytes - (uint64_t)pn_steps * PN_STEP, b, sizeof b);
+    if (pn_all(g)) snprintf(t, sizeof t, "%s: all of the free space", a);
+    else snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s stays free", a, b);
+    if (pn_lbl) lv_label_set_text(pn_lbl, t);
+}
+static void pn_slide(lv_event_t *e) {
+    const rb_dpart *g = &DK.part[pn_gap];
+    int v = lv_slider_get_value(lv_event_get_target(e));
+    pn_steps = v >= pn_max(g) ? -1 : v;
+    pn_label(g);
+}
+static void pn_go(lv_event_t *e) {
+    (void)e;
+    if (pn_gap < 0 || pn_gap >= DK.nparts || !DK.part[pn_gap].gap) return;
+    const char *v = pn_ta ? lv_textarea_get_text(pn_ta) : pn_name;
+    snprintf(pn_name, sizeof pn_name, "%s", v);
+    bool ok = pn_name[0] != 0;
+    for (const char *c = pn_name; *c; c++) ok &= (*c >= 'a' && *c <= 'z') || (*c >= '0' && *c <= '9') || *c == '_';
+    for (int i = 0; i < DK.nparts && ok; i++) ok = DK.part[i].gap || strcmp(DK.part[i].name, pn_name);
+    if (!ok) {
+        if (pn_err) lv_label_set_text(pn_err, "Use a new name of small letters, digits or _.");
+        return;
+    }
+    static const char *const FS[4] = {"vfat", "exfat", "ext4", "f2fs"};
+    const rb_dpart *g = &DK.part[pn_gap];
+    FILE *f = fopen("/tmp/rb-part.txt", "w");
+    if (!f) return;
+    if (pn_all(g)) fprintf(f, "disk=%s\nnew=%s rest %s other\n", DK.disk[g->disk].dev, pn_name, FS[pn_fs]);
+    else fprintf(f, "disk=%s\nnew=%s %llu %s other\n", DK.disk[g->disk].dev, pn_name,
+                 (unsigned long long)pn_steps * PN_STEP, FS[pn_fs]);
+    fclose(f);
+    pn_ta = NULL;
+    op_run(SCR_PARTS, "partition", "/tmp/rb-part.txt", NULL);
+}
+static lv_obj_t *build_part_new(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "New partition", SCR_PARTS);
+    rb_disks_load(&DK, live);
+    pn_ta = pn_err = NULL;
+    if (pn_gap < 0 || pn_gap >= DK.nparts || !DK.part[pn_gap].gap) {
+        for (int i = 0; i < DK.nparts && pn_gap < 0; i++) if (DK.part[i].gap) pn_gap = i;   /* previews */
+        if (pn_gap < 0) { wrap_text(card(s), "No free space.", &lv_font_montserrat_24, C_MUTED); return s; }
+    }
+    static int last = -2;   /* another free space chosen: start from all of it again */
+    if (pn_gap != last) { pn_steps = -1; last = pn_gap; }
+    const rb_dpart *g = &DK.part[pn_gap];
+    char t[160], a[32];
+    lv_obj_t *c = card(s);
+    rb_human_size(g->bytes, a, sizeof a);
+    snprintf(t, sizeof t, "In %s of free space on the %s", a, DK.disk[g->disk].label);
+    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+    pn_lbl = text(c, "", &lv_font_montserrat_28, C_TEXT);
+    if (pn_max(g) >= 2) {   /* the size: 64 MiB steps, up to all of it */
+        lv_obj_t *sl = lv_slider_create(c);
+        lv_obj_set_width(sl, LV_PCT(94));
+        lv_obj_set_height(sl, 18);
+        lv_slider_set_range(sl, 1, pn_max(g));
+        lv_slider_set_value(sl, pn_all(g) ? pn_max(g) : pn_steps, LV_ANIM_OFF);
+        lv_obj_add_event_cb(sl, pn_slide, LV_EVENT_VALUE_CHANGED, NULL);
+    } else pn_steps = -1;
+    pn_label(g);
+    static const char *const FSL[4] = {"FAT32", "exFAT", "ext4", "f2fs"};
+    lv_obj_t *fr = row(c, 10);
+    for (int i = 0; i < 4; i++) {
+        lv_obj_t *b = button(fr, FSL[i], i == pn_fs ? C_ACCENT : C_CARD2, i == pn_fs ? 0xffffff : C_TEXT, 56);
+        lv_obj_set_flex_grow(b, 1);
+        on_pick(b, SCR_PART_NEW, &pn_fs, i);
+    }
+    wrap_text(c, pn_fs < 2 ? "Readable by phones and computers: for files and install packages."
+                           : "Linux filesystems: for a system's own partitions.", &lv_font_montserrat_16, C_MUTED);
+    if (!pn_name[0]) snprintf(pn_name, sizeof pn_name, "storage");
+    pn_ta = lv_textarea_create(c);
+    lv_obj_set_size(pn_ta, LV_PCT(100), 64);
+    lv_textarea_set_one_line(pn_ta, true);
+    lv_textarea_set_max_length(pn_ta, sizeof pn_name - 1);
+    lv_textarea_set_text(pn_ta, pn_name);
+    lv_obj_set_style_text_font(pn_ta, &lv_font_montserrat_24, 0);
+    pn_err = text(c, "Its name in the partition table", &lv_font_montserrat_16, C_MUTED);
+    lv_obj_t *ok = button(s, LV_SYMBOL_PLUS "  Make it", C_ACCENT, 0xffffff, 72);
+    lv_obj_add_event_cb(ok, pn_go, LV_EVENT_CLICKED, NULL);
+    keyboard(s, pn_ta);
+    return s;
+}
+
+static int rs_part = -1;   /* the partition being resized: an index in DK */
+static int rs_find(const char *name) {
+    for (int i = 0; i < DK.nparts; i++) if (!DK.part[i].gap && !strcmp(DK.part[i].name, name)) return i;
+    return -1;
+}
+static void rs_open_cb(lv_event_t *e) {
+    rb_disks_load(&DK, live);
+    rs_part = rs_find((const char *)lv_event_get_user_data(e));
+    if (rs_part >= 0) lv_async_call(go_now, (void *)(intptr_t)SCR_PART_RESIZE);
+}
+static int pdel_open;
+static void part_delete_go(void) {
+    pdel_open = 0;
+    op_run(SCR_PARTS, "part-delete", M->parts[sel_part].name, NULL);
+}
+static lv_obj_t *build_part_sheet(void) {
+    lv_obj_t *s = build_parts();
+    if (sel_part >= 0 && sel_part < M->nparts && rb_hidden(M->parts[sel_part].name)) sel_part = -1;
+    if (sel_part < 0 || sel_part >= M->nparts)
+        for (int i = 0; i < M->nparts && sel_part < 0; i++) if (!strcmp(M->parts[i].name, "cache")) sel_part = i;
+    if (sel_part < 0) return s;
+    static int last = -1;   /* another partition: Delete starts unarmed */
+    if (sel_part != last) { pdel_open = 0; last = sel_part; }
+    const rb_part *p = &M->parts[sel_part];
+    rb_part_info pi;
+    bool known = live && rb_part_probe(rb_get("byname", "/dev/block/by-name"), p->name, &pi) == 0;
+    if (!live) {   /* previews: what the phone reported for this partition, if the model has it */
+        memset(&pi, 0, sizeof pi);
+        char k[64];
+        snprintf(k, sizeof k, "fs_%s", p->name);
+        const char *v = rb_get(k, NULL);
+        if (v) { sscanf(v, "%63[^|]|%11[^|]|%127[^|]", pi.dev, pi.fs, pi.mnt); known = true; }
+    }
+    lv_obj_t *d = sheet_over(s, SCR_PARTS);
+    lv_obj_t *h = row(d, 14);
+    text(h, LV_SYMBOL_DRIVE, &lv_font_montserrat_36, C_ACCENT);
+    text(h, p->name, &lv_font_montserrat_36, C_TEXT);
+    uint32_t col;
+    const char *cn = class_name(p->cls, &col);
+    if (cn) chip(h, cn, col);
+    char t[256], sz[32];
+    rb_human_size(p->bytes, sz, sizeof sz);
+    if (known)
+        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", sz, pi.dev,
+                 pi.fs[0] ? pi.fs : "raw data", pi.mnt[0] ? pi.mnt : "not mounted");
+    else snprintf(t, sizeof t, "%s", sz);
+    wrap_text(d, t, &lv_font_montserrat_20, C_MUTED);
+
+    bool self = !strcmp(p->name, "boot") || !strcmp(p->name, "recovery");
+    if (self) {
+        wrap_text(d, !strcmp(p->name, "boot") ? LV_SYMBOL_EYE_CLOSE "  RobustBoot itself: never wiped, formatted or "
+                  "deleted. Update it from Systems." : LV_SYMBOL_EYE_CLOSE "  The launch slot: RobustBoot copies the "
+                  "system it starts here. Never wiped, formatted or deleted.", &lv_font_montserrat_20, C_AMBER);
+    } else if (p->cls == RB_PART_PROTECTED) {
+        wrap_text(d, "Never written (write guard).", &lv_font_montserrat_20, C_RED);
+    } else if (p->cls == RB_PART_IDENTITY) {
+        wrap_text(d, "This phone's identity: only in Backup " LV_SYMBOL_RIGHT " Advanced.", &lv_font_montserrat_20, C_AMBER);
+    } else {
+        bool fs = known && pi.fs[0];
+        if (fs) {
+            lv_obj_t *r1 = row(d, 12);
+            part_action(r1, pi.mnt[0] ? LV_SYMBOL_EJECT " Unmount" : LV_SYMBOL_DOWNLOAD " Mount", C_TEXT,
+                        pi.mnt[0] ? "unmount" : "mount");
+            part_action(r1, LV_SYMBOL_REFRESH " Repair", C_TEXT, "repair");
+            part_action(r1, LV_SYMBOL_SHUFFLE " Fill", C_TEXT, "grow");
+        }
+        lv_obj_t *r2 = row(d, 12);
+        lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " Format as", C_CARD, C_TEXT, 68);
+        lv_obj_set_flex_grow(fb, 1);
+        lv_obj_set_width(fb, 1);
+        on_pick(fb, SCR_PART_SHEET, &pfmt_open, !pfmt_open);
+        lv_obj_t *bb = button(r2, LV_SYMBOL_SAVE " Back up", C_CARD, C_TEXT, 68);
+        lv_obj_set_flex_grow(bb, 1);
+        lv_obj_set_width(bb, 1);
+        lv_obj_add_event_cb(bb, part_backup_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *fl = button(r2, LV_SYMBOL_DRIVE " Flash", C_CARD, C_TEXT, 68);
+        lv_obj_set_flex_grow(fl, 1);
+        lv_obj_set_width(fl, 1);
+        on_tap(fl, SCR_FILES);
+        if (pfmt_open) {   /* a quick format: only the filesystem's own structures are written */
+            lv_obj_t *r3 = row(d, 10);
+            static const char *const FS[4] = {"ext4", "f2fs", "vfat", "exfat"};
+            for (int k = 0; k < 4; k++) {
+                lv_obj_t *b = small_button(r3, FS[k], C_ACCENT);
+                lv_obj_set_flex_grow(b, 1);
+                lv_obj_add_event_cb(b, part_format_cb, LV_EVENT_CLICKED, (void *)FS[k]);
+            }
+        }
+        lv_obj_t *rz = button(d, LV_SYMBOL_SHUFFLE "  Resize", C_CARD, C_TEXT, 68);   /* smaller, or into free space */
+        lv_obj_add_event_cb(rz, rs_open_cb, LV_EVENT_CLICKED, (void *)p->name);
+        lv_obj_t *r4 = row(d, 12);
+        lv_obj_t *wb = button(r4, LV_SYMBOL_TRASH "  Wipe", C_CARD, C_RED, 68);
+        lv_obj_set_flex_grow(wb, 1);
+        lv_obj_set_width(wb, 1);
+        lv_obj_add_event_cb(wb, part_action_cb, LV_EVENT_CLICKED, (void *)"wipe-part");
+        const char *why = part_delete_why(p->name);
+        if (!why) {
+            lv_obj_t *db = button(r4, LV_SYMBOL_CLOSE "  Delete", C_CARD, C_RED, 68);
+            lv_obj_set_flex_grow(db, 1);
+            lv_obj_set_width(db, 1);
+            on_pick(db, SCR_PART_SHEET, &pdel_open, !pdel_open);
+            if (pdel_open) {   /* armed: what it breaks, then a slide */
+                wrap_text(d, part_delete_warn(p->name), &lv_font_montserrat_20, C_AMBER);
+                slide_do(slide_to(d, "Slide to delete it"), part_delete_go);
+            }
+        } else {
+            snprintf(t, sizeof t, "Not deletable: %s", why);
+            wrap_text(d, t, &lv_font_montserrat_16, C_MUTED);
+        }
+    }
+    on_tap(button(d, "Close", C_CARD, C_MUTED, 68), SCR_PARTS);
+    return s;
+}

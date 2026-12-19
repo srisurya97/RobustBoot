@@ -1,0 +1,18 @@
+# Kernel companion sources for the Mi8937 family (the layout of Mi-Thorium/kernel_manifest, branch mithorium-4.19).
+#   repo <path under $SRC> <git url> <branch> <link destination inside the kernel tree>
+#   link <link name under $SRC> <target, relative to $SRC>
+# Repos are checked out at their last commit before KERNEL_PIN_DATE (device.env), or at branch head with PIN_DATE=HEAD.
+
+# The manifest's <linkfile src="drivers" dest="drivers"/>: techpack repos contain relative symlinks such as
+# include/soc/internal.h -> ../../../../drivers/base/regmap/internal.h that resolve through $SRC/drivers.
+link drivers kernel/drivers
+
+repo dts/vendor-legacy        https://github.com/Mi-Thorium/kernel_devicetree_msm-4.19.git        dts/master                                      arch/arm64/boot/dts/vendor-legacy
+repo dts/xiaomi-msm8937       https://github.com/Mi-Thorium/kernel_devicetree_xiaomi-msm8937.git  dts/mi8937/4.19/master                          arch/arm64/boot/dts/xiaomi-msm8937
+repo dts/xiaomi-sdm439        https://github.com/Mi-Thorium/kernel_devicetree_xiaomi-sdm439.git   dts/mi439/4.19/master                           arch/arm64/boot/dts/xiaomi-sdm439
+repo module/xiaomi-msm8937    https://github.com/Mi-Thorium/kernel_techpack_xiaomi-msm8937.git    techpack/mi8937/4.19/master                     techpack/xiaomi-msm8937
+repo module/xiaomi-sdm439     https://github.com/Mi-Thorium/kernel_techpack_xiaomi-sdm439.git     techpack/mi439/4.19/master                      techpack/xiaomi-sdm439
+repo module/audio-legacy      https://github.com/Mi-Thorium/kernel_techpack_audio-legacy.git      audio/4.19/mithorium/master                     techpack/audio-legacy
+repo module/camera-legacy     https://github.com/Mi-Thorium/kernel_techpack_camera-legacy.git     camera/LA.UM.8.6.r1-05300-89xx.0/4.19/mithorium techpack/camera-legacy
+repo module/camera-legacy-m   https://github.com/Mi-Thorium/kernel_techpack_camera-legacy.git     camera/LA.UM.5.3-10610-89xx.0/4.19/mithorium    techpack/camera-legacy-m
+repo module/prima             https://github.com/Mi-Thorium/vendor_qcom_opensource_wlan_prima.git wlan/LA.UM.9.6.4/mithorium/master               drivers/staging/prima

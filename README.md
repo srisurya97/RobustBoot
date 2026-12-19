@@ -1,12 +1,14 @@
 # RobustBoot
 
-An enhanced, hard-to-brick recovery for Android phones, built on official TWRP. RobustBoot is
-**device-agnostic by design**: everything generic lives in `core/` and `tools/`, and each phone is one folder
-under `devices/<vendor>/<codename>/`.
+A hard-to-brick recovery and multi-boot manager for phones. RobustBoot is its own system (its own kernel build,
+busybox init, adbd and the RobustUI screens), not a TWRP theme, and it is **device-agnostic by design**:
+everything generic lives in `core/` and `tools/`, phones that share a kernel tree share a folder under
+`families/`, and each phone's own facts are one folder under `devices/<vendor>/<codename>/`.
 
 | Device | Status |
 |---|---|
-| Xiaomi Redmi 4X (`xiaomi/santoni`), Mi8937, kernel 4.19 | first device, in development |
+| Xiaomi Redmi 4X (`xiaomi/santoni`), family `xiaomi/mi8937`, kernel 4.19 | verified |
+| Xiaomi Redmi Note 5A Prime (`xiaomi/ugg`), family `xiaomi/mi8937` | draft, being tested (partition writes refused) |
 
 ## Planned features
 - A kernel rebuilt from the same source as the ROM, with recovery extras (e.g. Wi-Fi kept in)
@@ -17,24 +19,27 @@ under `devices/<vendor>/<codename>/`.
 - rb-tools: current upstream filesystem, archive and partition tools, static, tested on each device's kernel
 
 ## How it's developed
-Each image is first tested from RAM (`fastboot boot`), then run from the **boot** partition while the
-existing TWRP stays untouched in **recovery**. Once it's stable it's promoted to the recovery partition.
+Each image is first tested from RAM (`fastboot boot`) when it is risky, then written to the recovery partition
+with a read-back check.
 See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/PORTING.md).
 
 ## Layout
 | Path | What |
 |---|---|
-| `core/` | generic RobustBoot parts (e.g. `core/kernel/robustboot-common.config`) |
-| `devices/<vendor>/<codename>/` | one phone: `device.env` (profile), `partitions.conf` (policy), `kernel/`, `twrp/`, `NOTES.md` |
+| `core/` | generic parts: `init/` (busybox init), `scripts/` (rb-do operations, Wi-Fi, launch), `rb-ui/` (screens), C tools (`rb-lp`, `rb-props`, `rb-reboot`, `rb-f2fs`), `kernel/robustboot-common.config` |
+| `families/<vendor>/<family>/` | what phones of one kernel tree share: `family.env`, `kernel/`, `rootfs/`, `wifi/` |
+| `devices/<vendor>/<codename>/` | one phone: `device.env` (profile), `partitions.conf` (policy), `NOTES.md`, optional overrides |
 | `devices/_template/` | starting point for a new phone |
 | `tools/lib/device.sh` | the profile API every tool uses (load, validate, partition classes, phone verification) |
 | `tools/host/rb-backup.sh` | RBF backup over adb: `rb-backup.sh <vendor/codename> <serial> <dir>` |
-| `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device |
+| `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device (one kernel per family) |
+| `tools/host/make-image.sh` | builds a device's RobustBoot image |
+| `tools/device/collect-facts.sh` | read-only facts from a phone, for a new profile |
 | `tools/rb-tools/` | static upstream tools per CPU target, and the on-device test |
 | `tools/check-devices.sh` | framework checks (also run by CI on every push) |
-| `.github/workflows/` | `build-twrp` (input: device), `check` |
+| `.github/workflows/` | `check` |
 | `docs/` | plan, porting guide, backup format, rb-tools rules |
 
 ## Credits
-TeamWin (TWRP), Mi-Thorium / 0xCAFEBABE (Mi8937 device, kernel and TWRP trees), LineageOS.
-TWRP is licensed under Apache-2.0 / GPL-3.0, and the kernel under GPL-2.0.
+Mi-Thorium / 0xCAFEBABE (Mi8937 kernel and device trees), LineageOS, BusyBox, LVGL, the Android adbd (Ubuntu and
+Buildroot patches), TeamWin (TWRP, which RobustBoot was first built on). The kernel and BusyBox are GPL-2.0.

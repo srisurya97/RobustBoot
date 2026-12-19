@@ -1,0 +1,47 @@
+/*
+ * rb-reboot [reason]: restart the phone, telling the bootloader why (as Android's "reboot recovery" does).
+ *   rb-reboot                 a plain restart
+ *   rb-reboot recovery        into the recovery partition (bootloader, edl, ... likewise: the reason is passed as is)
+ *   rb-reboot poweroff        switch off
+ * Processes are asked to end, file systems are synced and remounted read-only first.
+ */
+#include <linux/reboot.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/mount.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static void ro_all(void) {   /* every mounted block file system read-only, deepest first */
+    char lines[64][256];
+    int n = 0;
+    FILE *f = fopen("/proc/mounts", "r");
+    if (!f) return;
+    while (n < 64 && fgets(lines[n], sizeof lines[n], f)) {
+        if (!strncmp(lines[n], "/dev/", 5)) n++;
+    }
+    fclose(f);
+    for (int i = n - 1; i >= 0; i--) {
+        char dev[128], mnt[128];
+        if (sscanf(lines[i], "%127s %127s", dev, mnt) == 2)
+            mount(dev, mnt, NULL, MS_REMOUNT | MS_RDONLY, NULL);
+    }
+}
+
+int main(int argc, char **argv) {
+    const char *r = argc > 1 ? argv[1] : "";
+    sync();
+    kill(-1, SIGTERM);   /* everything but init and us */
+    usleep(500000);
+    sync();
+    ro_all();
+    sync();
+    if (!strcmp(r, "poweroff") || !strcmp(r, "shutdown"))
+        return (int)syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_POWER_OFF, NULL);
+    if (*r)
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, r);
+    syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, NULL);
+    perror("reboot");
+    return 1;
+}

@@ -1,0 +1,72 @@
+#!/system/bin/sh
+# Under busybox's shell: Android's sh (mksh) counts in 32 bits here, so any size over 2 GiB came out wrong
+[ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
+# Started by RobustBoot's init (core/init/inittab) once the system start is done (rb-init.sh). Values in @...@ are
+# filled from the device profile (device.env).
+export PATH=/system/bin:/rb/bin
+UP=""; case " $(cat /proc/cmdline) " in *" rb.slot=boot "*) UP=--power-up ;; esac
+ST=/tmp/rb-start.status; SL=/tmp/rb-start.log
+slog() { read -r up _ < /proc/uptime; echo "[$up] $*" >> $SL; }   # the splash shows the newest lines
+export RB_START=1
+read -r up _ < /proc/uptime; echo "[$up] kernel and RobustBoot's init done" > $SL
+echo "5 starting" > $ST
+# Another recovery, or an installer, may have left "boot-recovery" in the bootloader message (misc): every restart
+# (power off and on too) would then start recovery again. Only the command and recovery fields (bytes 0-31, 64-831).
+MISC=/dev/block/by-name/misc
+if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" = "boot-recovery" ]; then
+    /rb/bin/busybox dd if=/dev/zero of=$MISC bs=32 count=1 conv=notrunc,fsync 2>/dev/null
+    /rb/bin/busybox dd if=/dev/zero of=$MISC bs=64 seek=1 count=12 conv=notrunc,fsync 2>/dev/null
+    slog "bootloader message cleared: the next restart starts boot, not recovery"
+fi
+echo "15 starting RobustBoot" > $ST
+slog "CPU: $(cat /sys/devices/system/cpu/online) online"   # (rb-init.sh: every core, ondemand)
+S="--fb @DISPLAY_DEVICE@ --fb-format @DISPLAY_PIXEL_FORMAT@"
+/system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
+SPLASH=$!
+# 3. /cache (boot items, settings) and the SD card (the MMC disk whose type is SD; its first partition)
+B=/rb/bin
+if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
+    mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
+fi
+if ! grep -q " @STORAGE_SD@ " /proc/mounts; then
+    echo "20 looking for the SD card" > $ST
+    for d in /sys/block/mmcblk*; do
+        [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
+        n=$(basename $d); p=/dev/block/${n}p1; [ -e $p ] || p=/dev/block/$n
+        t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
+        case $t in vfat|exfat|ext4|f2fs) mkdir -p @STORAGE_SD@; mount -t $t $p @STORAGE_SD@ && slog "SD card: $p ($t) on @STORAGE_SD@" ;; esac
+    done
+fi
+# 3b. At power-up: recovery holds RobustBoot again. A launch from the boot menu leaves the started system's boot
+#     image there (it starts from recovery); a system that fails and restarts would then come back to itself, never
+#     to RobustBoot. So it is put back from boot (rb-do.sh rb-install-recovery: read back and compared), before the
+#     menu, which may write recovery itself.
+if [ -n "$UP" ] && [ -e /dev/block/by-name/recovery ] && [ -f /rb/own-cmdline.txt ]; then
+    R=$(readlink -f /dev/block/by-name/recovery)
+    rc=$({ $B/busybox dd if=$R bs=1 skip=64 count=512; $B/busybox dd if=$R bs=1 skip=608 count=1024; } 2>/dev/null | tr -d '\000')
+    case " $rc " in *" rdinit=/rb1/start "*)   # the launch image is still there: that system never reached its /init
+        echo "$(cat /cache/robustboot/last-launch 2>/dev/null)" > /tmp/rb-launch-failed
+        slog "the last system started ($(cat /tmp/rb-launch-failed)) did not get as far as its start: no countdown" ;;
+    esac
+    if [ "$rc" != "$(cat /rb/own-cmdline.txt)" ]; then
+        echo "30 putting RobustBoot back into recovery" > $ST
+        slog "recovery holds another system's boot image (a launch): RobustBoot is put back there"
+        if sh /system/bin/rb-do.sh rb-install-recovery >/dev/null 2>&1; then slog "recovery holds RobustBoot again"
+        else slog "could not put RobustBoot back into recovery: $(tail -1 /tmp/rb-op.status)"; fi
+    fi
+fi
+# 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
+#    If rb-ui ever exits (a crash), it is started again: at once the first times, then every 10 s (adb stays up
+#    meanwhile, for a look at /tmp/rb-ui.log).
+n=0
+while :; do
+    sh /system/bin/rb-model.sh > /tmp/rb-model.txt 2>/tmp/rb-model.err || cp /rb/model.txt /tmp/rb-model.txt
+    if [ -n "$SPLASH" ]; then
+        slog "ready"; echo "100 ready" > $ST; sleep 0.4   # the bar reaches the end before the home screen
+        kill $SPLASH; wait $SPLASH 2>/dev/null; SPLASH=""
+    fi
+    unset RB_START
+    /system/bin/rb-ui --model /tmp/rb-model.txt $S --touch-name "@INPUT_TOUCH_NAME@" $UP >> /tmp/rb-ui.log 2>&1
+    echo "rb-ui exited with $?" >> /tmp/rb-ui.log
+    UP=""; n=$((n + 1)); [ $n -lt 5 ] && sleep 1 || sleep 10
+done

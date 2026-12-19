@@ -11,7 +11,7 @@ rb_load_device "${DEVICE:?DEVICE=vendor/codename}"
 rb_need KERNEL_GIT KERNEL_REV
 SRC=${SRC:-/work/src}
 PIN_DATE=${PIN_DATE:-${KERNEL_PIN_DATE:-HEAD}}
-LIST=$DEVICE_DIR/kernel/companions.list
+LIST=$(rb_file kernel/companions.list)
 
 mkdir -p "$SRC"; cd "$SRC"
 

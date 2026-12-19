@@ -41,7 +41,7 @@ boot image, because they depend on no libraries on the device.
 4. TWRP compatibility: TWRP's own invocations (format, wipe, repair, resize, backup/restore archive) run against our binaries; they are swapped in only if they pass.
 5. The results file goes in the release notes. A tool that fails is not shipped.
 
-## TWRP's command lines (twrp-12.1, `partition.cpp` / `partitionmanager.cpp`)
+## TWRP's command lines (twrp-12.1, `partition.cpp` / `partitionmanager.cpp`; history: the TWRP base up to 0.2.1)
 These exact invocations are tested against rb-tools (test section 5) before TWRP's names are linked to them.
 
 | TWRP action | Command | Note |

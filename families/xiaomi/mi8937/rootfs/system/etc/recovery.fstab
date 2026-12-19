@@ -1,0 +1,18 @@
+# RobustBoot: the recovery fstab of the TWRP base (twrp 3.7.1_12), with the phone's own Android's encryption.
+# The base's own file described an older LineageOS (encryptable=footer, ext4 vendor), so /data never unlocked.
+# /metadata and /data: as LineageOS 22's vendor fstab.qcom has them (file-based encryption v2, inline crypto,
+# metadata encryption with its key on the oem partition), without first_stage_mount/latemount. vendor and odm are
+# EROFS there (ext4 kept as the alternative). With keymaster_ver=3.0 (rb-device.rc) TWRP unlocks /data at start
+# when Android has no screen lock. Tested 2026-12-16: /data mounted, all users decrypted.
+/dev/block/bootdevice/by-name/config    /frp			emmc	    defaults							defaults
+/dev/block/bootdevice/by-name/misc      /misc			emmc	    defaults							defaults
+system /system ext4 rw,barrier=1,discard wait,logical
+system_ext /system_ext ext4 rw,barrier=1,discard wait,logical
+product /product ext4 rw,barrier=1,discard wait,logical
+/dev/block/by-name/oem		/metadata		ext4	nosuid,nodev,noatime,discard,data=journal,commit=1		wait,check,formattable,check,metadata_csum
+/dev/block/by-name/userdata	/data			f2fs	nosuid,nodev,noatime,discard,resgid=1065,inlinecrypt,reserve_root=32768,fsync_mode=nobarrier		wait,check,quota,formattable,fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,metadata_encryption=aes-256-xts,keydirectory=/metadata/vold/metadata_encryption,reservedsize=128M,checkpoint=fs
+/dev/block/by-name/userdata	/data			ext4	nosuid,nodev,noatime,discard,resgid=1065,inlinecrypt,noauto_da_alloc					wait,check,quota,formattable,fileencryption=aes-256-xts:aes-256-cts:v2+inlinecrypt_optimized,metadata_encryption=aes-256-xts,keydirectory=/metadata/vold/metadata_encryption,reservedsize=128M,checkpoint=fs
+vendor /vendor erofs ro wait,logical
+vendor /vendor ext4 ro wait,logical
+odm /odm erofs ro wait,logical
+odm /odm ext4 ro wait,logical

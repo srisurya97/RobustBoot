@@ -1,0 +1,49 @@
+#!/rb/bin/busybox sh
+# RobustBoot's system start (busybox init, sysinit): everything the TWRP base used to set up, as small as possible.
+B=/rb/bin/busybox
+export PATH=/rb/bin:/system/bin
+$B mount -t proc proc /proc
+$B mount -t sysfs sysfs /sys
+$B mount -t devtmpfs devtmpfs /dev
+$B mkdir -p /dev/pts /dev/block/by-name /dev/block/mapper /dev/block/bootdevice /dev/graphics /dev/usb-ffs/adb
+$B mount -t devpts devpts /dev/pts
+$B mount -t tmpfs -o mode=0755 tmpfs /tmp
+$B mount -t tmpfs -o mode=0755 tmpfs /mnt
+$B mount -t configfs configfs /config 2>/dev/null
+$B mount -t pstore pstore /sys/fs/pstore 2>/dev/null
+$B mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+echo "[$($B cut -d' ' -f1 /proc/uptime)] RobustBoot init" > /tmp/rb-init.log
+exec >> /tmp/rb-init.log 2>&1
+# Android paths the scripts, the device's fstab and zip installers use
+$B ln -sf /dev/fb0 /dev/graphics/fb0
+$B ln -sf ../by-name /dev/block/bootdevice/by-name
+bd=$($B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot.bootdevice=//p')
+[ -n "$bd" ] && { $B mkdir -p /dev/block/platform/$bd /dev/block/platform/soc/$bd
+                  $B ln -sf /dev/block/by-name /dev/block/platform/$bd/by-name
+                  $B ln -sf /dev/block/by-name /dev/block/platform/soc/$bd/by-name; }
+T() { echo "[$($B cut -d' ' -f1 /proc/uptime)] $*"; }
+T "mounts done"
+# Block device links: for what exists now (coldplug), then the kernel calls the helper for every change
+$B sed -n 's/^DISK=//p' /rb/device.env | $B sed 's#.*/##' > /rb/disk
+for u in /sys/class/block/*/uevent; do
+    ( . "$u" 2>/dev/null; ACTION=add SUBSYSTEM=block DEVNAME=$DEVNAME PARTNAME=$PARTNAME $B sh /rb/init/rb-hotplug.sh )
+done
+echo /rb/init/rb-hotplug.sh > /proc/sys/kernel/hotplug
+T "coldplug done: $($B ls /dev/block/by-name | $B wc -l) partition links"
+# Properties (rb-props: bionic's area, for zip installers): the image's own, then the bootloader's androidboot.*
+{ $B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot\.\([^=]*\)=\(.*\)/ro.boot.\1=\2/p'
+  s=$($B tr ' ' '\n' < /proc/cmdline | $B sed -n 's/^androidboot.serialno=//p'); [ -n "$s" ] && echo "ro.serialno=$s"
+  echo "ro.bootmode=recovery"
+} > /tmp/rb-props.boot
+/rb/bin/rb-props init /rb/prop.default /tmp/rb-props.boot && echo "properties: $(/rb/bin/rb-props list | $B wc -l)"
+T "properties done"
+# The logical partitions inside super (as Android's first stage maps them): /dev/block/mapper/<name>, read-only
+sm=$($B sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env)
+[ -n "$sm" ] && [ -e /dev/block/by-name/$sm ] && /rb/bin/rb-lp map /dev/block/by-name/$sm
+T "super mapped"
+# Every CPU core online (the bootloader leaves some off), a governor that rises at once
+for c in /sys/devices/system/cpu/cpu[0-9]*; do echo 1 2>/dev/null > $c/online; done
+for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo ondemand 2>/dev/null > $g; done
+# Test builds only (make-image.sh RB_TEST_DEADMAN): restart unless someone on adb said keep
+[ -f /rb/test-deadman ] && $B sh /rb/init/rb-test-diag.sh </dev/null >/dev/null 2>&1 &
+echo "[$($B cut -d' ' -f1 /proc/uptime)] init done"

@@ -9,6 +9,9 @@
   bootimg.py ramdisk-add <boot.img> <out.img> <path-in-ramdisk>=<file>[:<octal mode>] ...
                                           same image with files added to (or replaced in) the ramdisk,
                                           owned by root; the ramdisk keeps its compression (gzip or lzma)
+  bootimg.py create <out.img> <kernel> <ramdisk dir> <page> <kernel addr> <ramdisk addr> <tags addr>
+                                          a new image: the kernel and a gzip newc ramdisk made from the folder
+                                          (owners root, modes and symlinks kept); BOOTIMG_CMDLINE and BOOTIMG_NAME
   BOOTIMG_CMDLINE=<command line> (511 characters at most): replaces the header's command line
   BOOTIMG_NAME=<label> (swap-kernel, ramdisk-add): put <label> (16 bytes at most) in the header's name field
 
@@ -98,12 +101,14 @@ def cpio_read(data):
 
 def cpio_write(entries):
     b, ino = bytearray(), 300000
-    for name, mode, body, f in entries + [["TRAILER!!!", 0, b"", None]]:
+    for e in entries + [["TRAILER!!!", 0, b"", None]]:
+        name, mode, body, f = e[:4]
+        rmaj, rmin = e[4] if len(e) > 4 else (f[9], f[10]) if f else (0, 0)   # device nodes: their numbers
         ino += 1
         nm = name.encode() + b"\0"
         nlink = 2 if (mode & 0o170000) == 0o040000 else 1
         mtime = f[5] if f else 0
-        fields = [ino, mode, 0, 0, nlink, mtime, len(body), 0, 0, 0, 0, len(nm), 0]
+        fields = [ino, mode, 0, 0, nlink, mtime, len(body), 0, 0, rmaj, rmin, len(nm), 0]
         b += b"070701" + b"".join(b"%08x" % v for v in fields) + nm
         b += b"\0" * ((4 - len(b) % 4) % 4)
         b += body
@@ -143,10 +148,41 @@ def ramdisk_add(h, specs):
     return pack_ramdisk(kind, cpio_write(ents))
 
 
+def cpio_from_dir(root):
+    """a folder -> newc entries: directories first (sorted), every file owned by root, symlinks kept as links"""
+    ents = []
+    for dp, dns, fns in os.walk(root):
+        dns.sort()
+        rel = os.path.relpath(dp, root)
+        for n in sorted(dns) + sorted(fns):
+            p = os.path.join(dp, n)
+            name = n if rel == "." else f"{rel}/{n}"
+            st = os.lstat(p)
+            if os.path.islink(p):
+                ents.append([name, 0o120777, os.readlink(p).encode(), None])
+            elif os.path.isdir(p):
+                ents.append([name, 0o040000 | (st.st_mode & 0o7777), b"", None])
+            else:
+                ents.append([name, 0o100000 | (st.st_mode & 0o7777), open(p, "rb").read(), None])
+    return ents
+
+
 def main():
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     cmd, src = sys.argv[1], sys.argv[2]
+    if cmd == "create":
+        out, kernel, rdir, ps, ka, ra, ta = sys.argv[2:9]
+        h = dict(ka=int(ka, 0), ra=int(ra, 0), sa=0, ta=int(ta, 0), ps=int(ps), osv=0, name=b"\0" * 16,
+                 cmd=b"\0" * 512, extra=b"\0" * 1024)
+        ents = cpio_from_dir(rdir)
+        # the kernel opens /dev/console before it runs /init: the node must be in the ramdisk itself (a folder on
+        # the computer cannot hold it without root)
+        ents += [["dev/console", 0o020600, b"", None, (5, 1)], ["dev/null", 0o020666, b"", None, (1, 3)]]
+        rd = pack_ramdisk("gzip", cpio_write(ents))
+        open(out, "wb").write(build(h, open(kernel, "rb").read(), rd, b""))
+        print("wrote", out)
+        return
     h = parse(open(src, "rb").read())
     if cmd == "info":
         print(f"page {h['ps']}  kernel {h['ks']} @0x{h['ka']:x}  ramdisk {h['rs']} @0x{h['ra']:x}  "

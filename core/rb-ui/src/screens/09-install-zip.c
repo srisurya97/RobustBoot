@@ -1,0 +1,175 @@
+/* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
+/* ---------- Install a zip (TWRP: flash_confirm, zip queue, options) ---------- */
+
+/* Installing: into a boot item that exists (an update), or into a new boot item made in the boot item editor */
+static int inst_target = 0;     /* index into BOOTS */
+static bool role_part(const char *bootid, const char *role, char *out, size_t len);
+static uint64_t zip_need(char *how, int hl, uint64_t *sysp);
+static void multiboot_gate(lv_obj_t *s);
+static uint32_t item_color(int b);
+static void disk_map(lv_obj_t *parent, int k, bool pick);
+static int plan_scr = SCR_BI_DISK;   /* the screen the plan is edited on: the hand editor, or Install's Room */
+static void legend(lv_obj_t *parent);
+static void legend_with(lv_obj_t *parent, bool planner);
+#define C_LOCKED 0x2f3542
+static char bi_name[40] = "My system";   /* the new system's name in the boot menu */
+/* Install's choice: >= 0 a system in BOOTS (update or replace), INTO_PHONE the phone's own partitions, INTO_NEW a new
+ * system on partitions of its own, INTO_UNSET worked out from the zip (same kind first) */
+#define INTO_NEW (-1)
+#define INTO_PHONE (-2)
+#define INTO_UNSET (-9)
+static int inst_into = INTO_UNSET;
+/* TWRP's zip queue: more zips run after the chosen one, into the same partitions (rb-do.sh RB_EXTRA) */
+#define QMAX 4
+static char QZ[QMAX][600];
+static int nq;
+static bool add_queue_mode;   /* the zip picker adds to the queue */
+static void queue_env(char *out, size_t len) {   /* RB_EXTRA='a|b' (paths with ' or | are never queued) */
+    out[0] = 0;
+    if (!nq) return;
+    size_t n = snprintf(out, len, "RB_EXTRA='");
+    for (int i = 0; i < nq && n < len; i++) n += snprintf(out + n, len - n, "%s%s", i ? "|" : "", QZ[i]);
+    if (n < len) snprintf(out + n, len - n, "' ");
+}
+static void finish_info(const char *id, const char *name) {   /* after op_start: what Start it now starts */
+    op_was_install = true;
+    snprintf(op_new_id, sizeof op_new_id, "%s", id);
+    snprintf(op_new_name, sizeof op_new_name, "%s", name);
+}
+static bool inst_phone;   /* Install into the phone's own partitions (Where step) */
+static int add_back = SCR_BOOT;  /* where "Add a system" returns to (Boot, or Install's "New system") */
+static int add_force = -2;      /* the room the plan uses: -2 the suggestion's, -1 free space only, >= 0 shrink that */
+
+static void choice_row(lv_obj_t *parent, bool on, const char *title, const char *sub, int *dst, int val, int target) {
+    lv_obj_t *r = row_box(parent, C_CARD2, 16, 14);
+    lv_obj_set_style_pad_all(r, 16, 0);
+    lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
+    lv_obj_set_style_border_color(r, lv_color_hex(C_ACCENT), 0);
+    text(r, on ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
+    lv_obj_t *c = column(box(r, C_CARD2, 0), 2);
+    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(c, 1);
+    lv_obj_set_width(c, 1);
+    text(c, title, &lv_font_montserrat_24, C_TEXT);
+    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    on_pick(r, target, dst, val);
+}
+
+static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *target);
+/* An install's options: set from Settings each time a zip is chosen, changeable for this one install */
+static bool inst_keep_boot = true, inst_wipe, inst_reboot;
+/* what a package installs: an index into the system-type catalogue (os-types.conf); ZK_OTHER: none of them */
+#define ZK_OTHER (-1)
+static int ZK_ANDROID = -9, ZK_HYBRIS = -9, ZK_UT = -9;
+static void zk_init(void) {
+    ZK_ANDROID = rb_ostype_id("android");
+    ZK_HYBRIS = rb_ostype_id("hybris");
+    ZK_UT = rb_ostype_id("ubuntu-touch");
+}
+static const char *zk_name(int zk) {
+    const rb_ostype *T;
+    return zk >= 0 && zk < rb_ostypes(&T) ? T[zk].name : "something RobustBoot does not know";
+}
+/* the item already holds this kind of system (its kind= is the catalogue id) */
+static bool zk_same(int zk, const char *kind) {
+    const rb_ostype *T;
+    return zk >= 0 && zk < rb_ostypes(&T) && !strcmp(T[zk].id, kind);
+}
+typedef struct {
+    int zk;                       /* what the zip installs */
+    bool replace, ok, bootpart;   /* another kind than the target; it fits; the target is the one in boot */
+    bool repart;                  /* its partitions lack one the zip needs: removed and made again in their space */
+    char sys[40], data[40], meta[40], why[300], warn[300], disk[20], datafs[16];
+    char dels[6][40];
+    int ndels;
+    char mfrom[16][32], mto[16][40];   /* the overlay: the zip's partition names onto the target's (@skip: unticked) */
+    int nmap;
+    int nunm;                     /* the zip's partitions the target has none for (unmatched) */
+    char unm[8][32];
+    bool own;                     /* the target has partitions of its own (it can be remade, TWRP-style) */
+    uint64_t need_sys, room_sys, need_data, room_data, need_meta, room_meta, need_tot, room_tot;
+    uint64_t new_sys, new_meta;   /* repartition: the sizes made (data gets the rest) */
+    const char *cmd;              /* install | install-item | install-zip */
+} inst_plan;
+static bool inst_fmt_data;        /* format the target's data partition first (TWRP: wipe before installing) */
+static bool inst_fmt_set;         /* inst_fmt_data decided for this target: from then on it is the user's switch */
+static bool inst_adb;             /* Ubuntu Touch: developer mode (ADB) on from the first start */
+static bool inst_remake;          /* remake the target's own partitions for this zip (all of them erased, TWRP-style) */
+static inst_plan IP;
+static void zip_skipped(char *out, size_t len);
+static void inst_plan_make(inst_plan *P, int target);
+static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char *zip);
+static void install_go(void) {
+    static char cmd[3500];
+    char qe[2500];
+    queue_env(qe, sizeof qe);
+    if (sel_entry < 0 || sel_entry >= nent) return;
+    char path[600];
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    load_boots();
+    if (inst_target < 0 || inst_target >= nboots) return;
+    const boot_entry *b = &BOOTS[inst_target];
+    inst_plan_make(&IP, inst_target);   /* checked again: what is on screen is what runs */
+    if (!IP.ok) return;
+    if (!strcmp(IP.cmd, "install")) {   /* the phone's own partitions: the zip's own installer, as TWRP runs it */
+        char skip[300], fmt[80] = "";
+        zip_skipped(skip, sizeof skip);
+        if (inst_fmt_data && IP.data[0])
+            snprintf(fmt, sizeof fmt, "%s:%s", IP.data, IP.datafs[0] ? IP.datafs : IP.zk == ZK_ANDROID ? "f2fs-android" : "ext4");
+        snprintf(cmd, sizeof cmd, "%sRB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d RB_REBOOT=%d "
+                 "sh /system/bin/rb-do.sh install", qe, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
+        sh_arg(cmd, sizeof cmd, path);
+        op_start(SCR_HOME, cmd);
+        finish_info(b->id, b->name);
+        return;
+    }
+    /* its own partitions: updated (data kept), replaced (formatted), or repartitioned for the zip */
+    if (!inst_plan_write(&IP, b, path)) return;
+    /* formatting its data first is in the plan (use= ... f2fs-android), from the fit card's switch */
+    snprintf(cmd, sizeof cmd, "%sRB_WIPE_CACHE=%d RB_REBOOT=%d RB_REPLACE=1 sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt",
+             qe, inst_wipe, inst_reboot, IP.cmd);
+    op_start(SCR_HOME, cmd);
+    finish_info(b->id, b->name);
+}
+
+
+static bool zip_chosen_now(void);
+static void fit_card(lv_obj_t *s);
+static int plan_num(void);
+static lv_obj_t *build_add(void);
+static lv_obj_t *build_add_disk(void);
+static void add_from_chosen(void);
+static void install_phone_go(void) {
+    static char cmd[3500];
+    char qe[2500];
+    queue_env(qe, sizeof qe);
+    if (sel_entry < 0 || sel_entry >= nent) return;
+    char path[600], skip[300], nm[48];
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    zip_skipped(skip, sizeof skip);
+    int j = 0;   /* the name for the shell: letters, digits, space . _ - only */
+    for (const char *c = bi_name; *c && j < (int)sizeof nm - 1; c++)
+        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr(" ._-", *c))
+            nm[j++] = *c;
+    nm[j] = 0;
+    snprintf(cmd, sizeof cmd, "%sRB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=1 RB_ITEM_NAME='%s' RB_WIPE_CACHE=%d "
+             "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, skip, inst_fmt_data ? "userdata:f2fs-android" : "",
+             nm[0] ? nm : "Android", inst_wipe, inst_reboot);
+    sh_arg(cmd, sizeof cmd, path);
+    op_start(SCR_HOME, cmd);
+    char id[24];   /* as rb-do.sh makes it: lower case, other characters one -, 20 at most */
+    int k = 0;
+    for (const char *c = nm[0] ? nm : "Android"; *c && k < 20; c++) {
+        char ch = (char)tolower((unsigned char)*c);
+        if (isalnum((unsigned char)ch)) id[k++] = ch;
+        else if (k && id[k - 1] != '-') id[k++] = '-';
+    }
+    while (k && id[k - 1] == '-') k--;
+    id[k] = 0;
+    finish_info(id, nm[0] ? nm : "Android");
+}
+static lv_obj_t *build_install_one(void);
+static lv_obj_t *build_install(void) {
+    if (!zip_chosen_now()) return build_add();   /* no package yet: pick one */
+    return build_install_one();
+}

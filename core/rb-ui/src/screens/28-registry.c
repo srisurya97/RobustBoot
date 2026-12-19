@@ -1,0 +1,338 @@
+/* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
+/* ---------- registry ---------- */
+
+typedef struct { const char *name; lv_obj_t *(*build)(void); } screen_def;
+static char op_seen[64];
+/* Write speed while installing: the disk the action named ("watch mmcblk1") and its sectors written, from
+ * /sys/block/<disk>/stat (7th field), sampled each second */
+static uint64_t disk_written(const char *d) {
+    char p[64], l[256];
+    snprintf(p, sizeof p, "/sys/block/%s/stat", d);
+    if (rb_read_line(p, l, sizeof l)) return 0;
+    unsigned long long v[7] = {0};
+    sscanf(l, "%llu %llu %llu %llu %llu %llu %llu", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+    return (uint64_t)v[6] * 512;
+}
+static void op_poll_cb(lv_timer_t *t) {
+    if (current != SCR_OP) { lv_timer_delete(t); op_timer = NULL; return; }
+    char now[64];   /* redrawn when the status or the log grew, it ended, or (while writing) each second */
+    long sec = (long)time(NULL);
+    if (op_disk[0] && sec != op_tlast) {
+        uint64_t w = disk_written(op_disk);
+        if (op_tlast) op_bps = (w - op_wlast) / (uint64_t)(sec - op_tlast);
+        op_wlast = w;
+        op_tlast = sec;
+    }
+    snprintf(now, sizeof now, "%ld|%ld|%d|%ld", file_size("/tmp/rb-op.status"), file_size("/tmp/rb-op.log"),
+             access("/tmp/rb-op.exit", F_OK) == 0, op_disk[0] ? sec : 0);
+    if (strcmp(now, op_seen)) { snprintf(op_seen, sizeof op_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_OP); }
+}
+static bool op_show_log = true;
+static void op_log_cb(lv_event_t *e) {
+    (void)e;
+    op_show_log = !op_show_log;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+}
+static void op_wipe_caches_cb(lv_event_t *e) {   /* /cache (RobustBoot's own kept) and the ART cache */
+    (void)e;
+    op_start(op_back, "sh /system/bin/rb-do.sh wipe cache && sh /system/bin/rb-do.sh wipe dalvik");
+}
+static lv_obj_t *build_op(void) {
+    lv_obj_t *s = scroll_screen("Working", -1);
+    char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
+    static char oks[24][200];
+    int nok = 0, pct = -1;
+    FILE *f = live ? fopen("/tmp/rb-op.status", "r") : NULL;
+    while (f && fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\n")] = 0;
+        if (!strncmp(line, "title ", 6)) snprintf(title, sizeof title, "%s", line + 6);
+        else if (!strncmp(line, "step ", 5)) snprintf(step, sizeof step, "%s", line + 5);
+        else if (!strncmp(line, "ok ", 3) && nok < 24) snprintf(oks[nok++], sizeof oks[0], "%s", line + 3);
+        else if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
+        else if (!strncmp(line, "done ", 5)) snprintf(done, sizeof done, "%s", line + 5);
+        else if (!strncmp(line, "progress ", 9)) pct = atoi(line + 9);
+        else if (!strncmp(line, "watch ", 6)) snprintf(disk, sizeof disk, "%.23s", line + 6);
+    }
+    if (f) fclose(f);
+    if (!op_t0) op_t0 = time(NULL);
+    if (strcmp(disk, op_disk)) {   /* a new disk to watch: counting starts now */
+        snprintf(op_disk, sizeof op_disk, "%s", disk);
+        op_w0 = op_wlast = disk[0] ? disk_written(disk) : 0;
+        op_tlast = (long)time(NULL);
+        op_bps = 0;
+    }
+    bool ended = !live || access("/tmp/rb-op.exit", F_OK) == 0;
+    if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
+    if (ended && !op_reloaded) { op_reloaded = true; model_reload(); }
+
+    lv_obj_t *c = card(s);
+    text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
+    int first = nok > 10 ? nok - 10 : 0;   /* the newest ten */
+    for (int i = first; i < nok; i++) {
+        lv_obj_t *r = row(c, 12);
+        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        text(r, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
+        lv_obj_t *t = wrap_text(r, oks[i], &lv_font_montserrat_20, C_TEXT);
+        lv_obj_set_flex_grow(t, 1);
+        lv_obj_set_width(t, 1);
+    }
+    if (!live && !strcmp(rb_get("demo_op_progress", ""), "1")) { pct = 42; snprintf(op_disk, sizeof op_disk, "mmcblk1"); }
+    if (!ended && (pct >= 0 || op_disk[0])) {   /* how far, how fast, how long */
+        lv_obj_t *pb = lv_bar_create(c);
+        lv_obj_set_size(pb, LV_PCT(100), 14);
+        lv_obj_set_style_bg_color(pb, lv_color_hex(C_CARD2), 0);
+        lv_obj_set_style_bg_color(pb, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+        lv_bar_set_value(pb, pct >= 0 ? pct : 0, LV_ANIM_OFF);
+        if (pct < 0) lv_obj_set_style_bg_opa(pb, LV_OPA_TRANSP, LV_PART_INDICATOR);
+        char a[32], b[32], m[160];
+        long el = (long)(time(NULL) - op_t0);
+        int n = 0;
+        m[0] = 0;
+        if (pct >= 0) n += snprintf(m + n, sizeof m - n, "%d%%  " LV_SYMBOL_BULLET "  ", pct);
+        if (op_disk[0]) {
+            uint64_t tot = live ? op_wlast - op_w0 : 310ull << 20, bps = live ? op_bps : 2800ull << 10;
+            rb_human_size(bps, a, sizeof a);
+            rb_human_size(tot, b, sizeof b);
+            n += snprintf(m + n, sizeof m - n, "%s/s  " LV_SYMBOL_BULLET "  %s written  " LV_SYMBOL_BULLET "  ", a, b);
+        }
+        snprintf(m + n, sizeof m - n, "%ld:%02ld", el / 60, el % 60);
+        text(c, m, &lv_font_montserrat_20, C_MUTED);
+    }
+    if (!ended) {
+        lv_obj_t *r = row(c, 12);
+        lv_obj_t *sp = lv_spinner_create(r);
+        lv_obj_set_size(sp, 36, 36);
+        lv_obj_set_style_arc_width(sp, 5, LV_PART_INDICATOR);
+        lv_obj_set_style_arc_width(sp, 5, LV_PART_MAIN);
+        lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+        lv_obj_t *t = wrap_text(r, step[0] ? step : "Starting", &lv_font_montserrat_24, C_ACCENT);
+        lv_obj_set_flex_grow(t, 1);
+        lv_obj_set_width(t, 1);
+        if (!op_timer) op_timer = lv_timer_create(op_poll_cb, 500, NULL);
+    } else if (why[0]) {
+        lv_obj_t *t = wrap_text(c, why, &lv_font_montserrat_24, C_RED);
+        lv_obj_set_width(t, LV_PCT(100));
+        if (step[0]) {
+            char at[240];
+            snprintf(at, sizeof at, "During: %s", step);
+            wrap_text(c, at, &lv_font_montserrat_20, C_MUTED);
+        }
+    } else {
+        lv_obj_t *t = wrap_text(c, done[0] ? done : "Finished", &lv_font_montserrat_24, C_GREEN);
+        lv_obj_set_width(t, LV_PCT(100));
+    }
+    if (op_show_log) {
+        if (live) log_card(s, "/tmp/rb-op.log", op_log_from, ended ? 40 : 14, op_log_cb);
+        else {
+            lv_obj_t *lg = card(s);
+            text(lg, LV_SYMBOL_LIST "  Log", &lv_font_montserrat_24, C_TEXT);
+            static char demo[1200];
+            size_t k = 0;   /* the model keeps one line per key: \n stands for a line break */
+            for (const char *q = rb_get("demo_oplog", "(the live log of the operation)"); *q && k < sizeof demo - 1; q++)
+                demo[k++] = q[0] == '\\' && q[1] == 'n' ? (q++, '\n') : *q;
+            demo[k] = 0;
+            wrap_text(lg, demo, &lv_font_montserrat_16, C_MUTED);
+        }
+    }
+    if (!op_show_log || ended) {
+        lv_obj_t *r = row(s, 12);
+        if (!op_show_log) {
+            lv_obj_t *lb = button(r, LV_SYMBOL_LIST "  Show the log", C_CARD, C_TEXT, 76);
+            lv_obj_set_flex_grow(lb, 1);
+            lv_obj_add_event_cb(lb, op_log_cb, LV_EVENT_CLICKED, NULL);
+        }
+    }
+    if (ended && op_was_install && !why[0]) {   /* TWRP's end of an install: wipe the caches, or start it */
+        lv_obj_t *r = row(s, 12);
+        lv_obj_t *wb = button(r, LV_SYMBOL_TRASH "  Wipe cache/dalvik", C_CARD, C_TEXT, 76);
+        lv_obj_set_flex_grow(wb, 1);
+        lv_obj_add_event_cb(wb, op_wipe_caches_cb, LV_EVENT_CLICKED, NULL);
+        load_boots();
+        int k = -1;
+        for (int i = 0; i < nboots; i++)
+            if (!strcmp(BOOTS[i].id, op_new_id) || (k < 0 && !strcmp(BOOTS[i].name, op_new_name))) k = i;
+        if (k >= 0 && boot_image_of(&BOOTS[k])) {
+            lv_obj_t *go = button(r, LV_SYMBOL_PLAY "  Start it now", C_CARD, C_GREEN, 76);
+            lv_obj_set_flex_grow(go, 1);
+            on_pick(go, SCR_BOOTING, &sel_boot, k);
+        }
+    }
+    if (ended) {
+        lv_obj_t *r = row(s, 12);
+        lv_obj_t *d = button(r, "Done", why[0] ? C_CARD : C_ACCENT, why[0] ? C_TEXT : 0xffffff, 76);
+        lv_obj_set_flex_grow(d, 1);
+        on_tap(d, op_back);
+    }
+    return s;
+}
+
+/* ---- delete a boot item: the item, and (switch) its own partitions emptied, the ones RobustBoot made removed ---- */
+static bool del_free = true;
+static bool made_by_rb(const char *name) {   /* /cache/robustboot/made: one name a line (rb-do.sh part_apply) */
+    if (!live) return false;
+    FILE *f = fopen("/cache/robustboot/made", "r");
+    char l[64];
+    bool y = false;
+    while (f && !y && fgets(l, sizeof l, f)) { l[strcspn(l, "\n")] = 0; y = !strcmp(l, name); }
+    if (f) fclose(f);
+    return y;
+}
+static void bi_delete_go(void) {
+    if (sel_boot < 0 || sel_boot >= nboots) return;
+    op_run(SCR_BOOT, "delete-item", BOOTS[sel_boot].id, del_free ? "free" : NULL, NULL);
+}
+static lv_obj_t *build_bi_delete(void) {
+    lv_obj_t *s = scroll_screen("Delete a system", SCR_BOOT);
+    load_boots();
+    rb_disks_load(&DK, live);
+    if (sel_boot < 0 || sel_boot >= nboots) { wrap_text(s, "No system chosen.", &lv_font_montserrat_20, C_MUTED); return s; }
+    const boot_entry *b = &BOOTS[sel_boot];
+    char t[300], a[24];
+    lv_obj_t *c = card(s);
+    text(c, b->name, &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", b->kind, b->where);
+    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+    if (!rb_in_boot() && !item_own_parts(b->id)) {
+        wrap_text(c, "It is in the boot partition: the phone starts it. Install RobustBoot to the boot partition "
+                     "first (Boot), then it can be deleted.", &lv_font_montserrat_20, C_RED);
+        return s;
+    }
+    lv_obj_t *pc = card(s);
+    text(pc, "Its partitions", &lv_font_montserrat_24, C_TEXT);
+    flag_switch(pc, "Free its partitions", "Off: only its entry in the boot menu goes; its partitions stay as they are.", &del_free);
+    for (int i = 0; i < DK.nparts; i++) {
+        const rb_dpart *p = &DK.part[i];
+        const char *role = p->gap ? NULL : uses_role(b->id, p->name);
+        if (!role) continue;
+        int first, users = part_users(p->name, &first);
+        rb_human_size(p->bytes, a, sizeof a);
+        const char *what; uint32_t col = C_MUTED;
+        if (!strcmp(role, "fw") || rb_hidden(p->name)) what = "kept: firmware, the phone's";
+        else if (!strcmp(p->name, "cache")) what = "kept: RobustBoot's systems list and settings are there";
+        else if (users > 1) what = "kept: another system uses it";
+        else if (!del_free) what = "kept as it is";
+        else if (made_by_rb(p->name)) { what = "emptied and removed: unallocated space"; col = C_AMBER; }
+        else { what = "emptied (the phone's own partition: it stays)"; col = C_AMBER; }
+        snprintf(t, sizeof t, "%s  %s  " LV_SYMBOL_RIGHT "  %s", p->name, a, what);
+        wrap_text(pc, t, &lv_font_montserrat_20, col);
+    }
+    wrap_text(s, "Firmware, shared partitions and this phone's identity are never touched. The table is saved first.",
+              &lv_font_montserrat_20, C_GREEN);
+    slide_do(slide_to(s, "Slide to delete"), bi_delete_go);
+    return s;
+}
+
+static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
+    {"home", build_home},
+    {"backup", build_backup},
+    {"restore", build_restore},
+    {"snapshot", build_snapshot},
+    {"advanced-backup", build_adv_backup},
+    {"advanced-restore", build_adv_restore},
+    {"restore-confirm", build_restore_confirm},
+    {"advanced-confirm", build_adv_confirm},
+    {"storage", build_storage},
+    {"partitions", build_parts},
+    {"files", build_files},
+    {"file-actions", build_file},
+    {"flash", build_flash},
+    {"format", build_format},
+    {"adb", build_adb},
+    {"reboot", build_reboot},
+    {"wipe", build_wipe},
+    {"wipe-confirm", build_wipe_confirm},
+    {"install", build_install},
+    {"sideload", build_sideload},
+    {"unlock", build_unlock},
+    {"partition", build_part_sheet},
+    {"boot", build_boot},
+    {"logs", build_logs},
+    {"terminal", build_terminal},
+    {"settings", build_settings},
+    {"install-from", build_install_from},
+    {"modules", build_modules},
+    {"boot-menu", build_bootmenu},
+    {"booting", build_booting},
+    {"install-robustboot", build_rb_install},
+    {"uninstall-robustboot", build_rb_uninstall},
+    {"add-system", build_add},
+    {"boot-item-name", build_bi_name},
+    {"boot-item-partition", build_bi_disk},
+    {"lock", build_lock},
+    {"install-check", build_inst_review},
+    {"boot-item-role", build_bi_slot},
+    {"operation", build_op},
+    {"about", build_about},
+    {"wifi", build_wifi},
+    {"wifi-password", build_wifi_pass},
+    {"update-robustboot", build_rb_update},
+    {"delete-boot-item", build_bi_delete},
+    {"add-system-disk", build_add_disk},
+    {"add-system-room", build_add_room},
+    {"add-system-confirm", build_install},
+    {"new-partition", build_part_new},
+    {"rename", build_rename},
+    {"resize-partition", build_part_resize},
+    {"system-name", build_item_name},
+    {"splash", build_splash},
+};
+/* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
+_Static_assert(sizeof SCREENS / sizeof SCREENS[0] == SCR_SPLASH + 1, "SCREENS[] does not match the screen enum");
+
+/* On the phone: look at adb twice a second and redraw the screen if something changed (a computer connected
+ * or left, wireless switched, cable plugged). Only screens that show adb state are redrawn. */
+static void adb_tick(lv_timer_t *t) {
+    (void)t;
+    if (!live) return;
+    rb_adb_state now;
+    if (rb_adb_read(&now) || rb_adb_same(&now, &ADB)) return;
+    ADB = now;
+    if (current == SCR_ADB || current == SCR_HOME) lv_async_call(go_now, (void *)(intptr_t)current);
+}
+
+void rb_ui_set_size(int w, int h) { W = w; H = h; }
+/* the display turned: lay the current screen out again for its new width */
+void rb_ui_resize(int w, int h) {
+    rb_ui_set_size(w, h);
+    lv_async_call(go_now, (void *)(intptr_t)current);
+}
+
+void rb_ui_init(rb_model *m, bool on_phone) {
+    M = m;
+    live = on_phone;
+    load_snapshots();
+    lock_demo = !live;
+    if (live) {
+        lock_on = rb_setting_int("lock", 0);
+        lock_secs = rb_setting_int("lock_timeout", 60);
+        snprintf(lock_pin, sizeof lock_pin, "%s", rb_setting_str("lock_hash", NULL) ? "set" : "");
+    } else {
+        lock_on = rb_get_int("lock", 0);
+        lock_secs = rb_get_int("lock_timeout", 60);
+        snprintf(lock_pin, sizeof lock_pin, "%s", rb_get("lock_pin_demo", ""));
+    }
+    if (live && lock_on && lock_pin[0]) locked = true;   /* locked from power-up */
+    if (live) {
+        rb_adb_ensure_usb();
+        rb_adb_read(&ADB);
+        lv_timer_create(adb_tick, 500, NULL);
+        lv_timer_create(lock_tick, 1000, NULL);
+        lv_timer_create(screen_off_tick, 1000, NULL);
+        bl_set(rb_setting_int("brightness", 70) > 0 ? rb_setting_int("brightness", 70) : 70);   /* always: also lights a backlight LED the panel driver left at 0 */
+    } else {
+        rb_adb_from_model(&ADB);
+    }
+}
+int rb_ui_count(void) { return (int)(sizeof SCREENS / sizeof SCREENS[0]); }
+const char *rb_ui_name(int i) { return SCREENS[i].name; }
+/* At power-up (from the boot partition): Volume Down = RobustBoot's home; the menu when it is set to show, when
+ * there is more than one system or Volume Up is held; otherwise the default system starts at once */
+int rb_ui_power_up(bool vol_down, bool vol_up) {
+    if (vol_down) return current = SCR_HOME;
+    load_boots();
+    const char *w = cfg("bootmenu_show", "always");
+    char lf[80];
+    bool menu = vol_up || launch_failed(lf, sizeof lf) || !strcmp(w, "always") || (!strcmp(w, "multi") && nboots > 1) || default_boot() < 0;
+    if (!menu) { sel_boot = default_boot(); return current = SCR_BOOTING; }
+    return current = SCR_BOOTMENU;
+}

@@ -11,12 +11,17 @@
 #include "ui.h"
 #include "orient.h"
 #include "settings.h"
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 #include <linux/input.h>
 #include <sys/ioctl.h>
 
@@ -58,8 +63,9 @@ static void snap_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
     lv_display_flush_ready(d);
 }
 
-/* The /dev/input/eventN whose device name is `name` (event numbers can change between boots) */
-static const char *find_input(const char *name) {
+/* The /dev/input/eventN whose device name is one of `names` (comma-separated: one phone model can ship with
+ * different touch panels; event numbers can change between boots) */
+static const char *find_input(const char *names) {
     static char path[40];
     for (int i = 0; i < 32; i++) {
         snprintf(path, sizeof path, "/dev/input/event%d", i);
@@ -68,9 +74,34 @@ static const char *find_input(const char *name) {
         char n[128] = "";
         ioctl(fd, EVIOCGNAME(sizeof n), n);
         close(fd);
-        if (!strcmp(n, name)) return path;
+        size_t l = strlen(n);
+        for (const char *p = names; l && *p; ) {
+            const char *e = strchr(p, ',');
+            size_t k = e ? (size_t)(e - p) : strlen(p);
+            if (k == l && !strncmp(p, n, l)) return path;
+            p += k + (e != NULL);
+        }
     }
-    fprintf(stderr, "rb-ui: no input device named %s\n", name);
+    /* None of the names: the first touchscreen there is (a direct multitouch device). A model can ship with a touch
+     * panel the profile does not list yet; the log says which one was taken, for the profile. */
+    for (int i = 0; i < 32; i++) {
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        int fd = open(path, O_RDONLY);
+        if (fd < 0) continue;
+        unsigned char abs[ABS_MAX / 8 + 1] = {0}, prop[INPUT_PROP_MAX / 8 + 1] = {0};
+        char n[128] = "";
+        ioctl(fd, EVIOCGBIT(EV_ABS, sizeof abs), abs);
+        ioctl(fd, EVIOCGPROP(sizeof prop), prop);
+        ioctl(fd, EVIOCGNAME(sizeof n), n);
+        close(fd);
+        if ((abs[ABS_MT_POSITION_X / 8] & (1 << (ABS_MT_POSITION_X % 8))) &&
+            (prop[INPUT_PROP_DIRECT / 8] & (1 << (INPUT_PROP_DIRECT % 8)))) {
+            fprintf(stderr, "rb-ui: no input device named %s; using the touchscreen \"%s\" (%s): add it to "
+                    "INPUT_TOUCH_NAME in device.env\n", names, n, path);
+            return path;
+        }
+    }
+    fprintf(stderr, "rb-ui: no input device named %s, and no touchscreen found\n", names);
     return NULL;
 }
 
@@ -114,8 +145,153 @@ static void keys_open(const char *touch) {
 #undef HAS
     }
 }
+/* ---------- USB keyboards and mice (HID, on OTG): found when plugged in (scanned every second) ---------- */
+static char touch_path[40];
+static int hfd[8], htype[8], nhfd;   /* 1 = keyboard, 2 = mouse */
+static char hpath[8][24];
+static bool hid_shift, hid_caps;
+static int m_x = 360, m_y = 640, m_dx, m_dy, m_wheel;
+static bool m_left, m_seen;
+static lv_obj_t *m_cursor;
+static void kq_push(uint32_t k) {   /* a press and its release */
+    if (kq_n < 31) { kq[kq_n].key = k; kq[kq_n].down = true; kq[kq_n + 1].key = k; kq[kq_n + 1].down = false; kq_n += 2; }
+}
+static bool open_already(const char *path) {
+    if (!strcmp(path, touch_path)) return true;
+    for (int i = 0; i < nhfd; i++) if (!strcmp(hpath[i], path)) return true;
+    return false;
+}
+static void hid_scan(lv_timer_t *t) {
+    (void)t;
+    char path[24];
+    for (int i = 0; i < 32 && nhfd < 8; i++) {
+        snprintf(path, sizeof path, "/dev/input/event%d", i);
+        if (open_already(path)) continue;
+        int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) continue;
+        unsigned char k[KEY_MAX / 8 + 1] = {0}, r[REL_MAX / 8 + 1] = {0};
+        ioctl(fd, EVIOCGBIT(EV_KEY, sizeof k), k);
+        ioctl(fd, EVIOCGBIT(EV_REL, sizeof r), r);
+#define B(a, c) ((a)[(c) / 8] & (1 << ((c) % 8)))
+        int type = B(r, REL_X) && B(r, REL_Y) && B(k, BTN_LEFT) ? 2 : B(k, KEY_A) && B(k, KEY_SPACE) ? 1 : 0;
+#undef B
+        if (!type) { close(fd); continue; }   /* (the phone's own keys were opened at start, by keys_open) */
+        char n[80] = "";
+        ioctl(fd, EVIOCGNAME(sizeof n), n);
+        fprintf(stderr, "rb-ui: USB %s: %s (%s)\n", type == 2 ? "mouse" : "keyboard", n, path);
+        hfd[nhfd] = fd; htype[nhfd] = type; snprintf(hpath[nhfd], sizeof hpath[nhfd], "%s", path); nhfd++;
+    }
+}
+static void hid_drop(int i) {   /* unplugged */
+    fprintf(stderr, "rb-ui: USB device %s gone\n", hpath[i]);
+    close(hfd[i]);
+    nhfd--;
+    hfd[i] = hfd[nhfd]; htype[i] = htype[nhfd]; memcpy(hpath[i], hpath[nhfd], sizeof hpath[i]);
+    bool mouse = false;
+    for (int k = 0; k < nhfd; k++) mouse |= htype[k] == 2;
+    if (!mouse && m_cursor) lv_obj_set_hidden(m_cursor, true);
+}
+/* US layout: the character of a key, unshifted and shifted (0 = not a character) */
+static char key_char(int c, bool shift) {
+    static const char *row1 = "1234567890-=", *row1s = "!@#$%^&*()_+";
+    static const char *qw = "qwertyuiop[]", *qws = "QWERTYUIOP{}";
+    static const char *as = "asdfghjkl;'`", *ass = "ASDFGHJKL:\"~";
+    static const char *zx = "\\zxcvbnm,./", *zxs = "|ZXCVBNM<>?";
+    if (c >= KEY_1 && c <= KEY_EQUAL) return (shift ? row1s : row1)[c - KEY_1];
+    if (c >= KEY_Q && c <= KEY_RIGHTBRACE) return (shift ? qws : qw)[c - KEY_Q];
+    if (c >= KEY_A && c <= KEY_GRAVE) return (shift ? ass : as)[c - KEY_A];
+    if (c >= KEY_BACKSLASH && c <= KEY_SLASH) return (shift ? zxs : zx)[c - KEY_BACKSLASH];
+    if (c == KEY_SPACE) return ' ';
+    return 0;
+}
+static void hid_key(int code, int value) {   /* a keyboard's key: value 1 press, 2 repeat, 0 release */
+    if (code == KEY_LEFTSHIFT || code == KEY_RIGHTSHIFT) { hid_shift = value != 0; return; }
+    if (code == KEY_CAPSLOCK && value == 1) { hid_caps = !hid_caps; return; }
+    if (!value) return;
+    if (value == 1 && rb_ui_key_wake()) return;   /* the waking press does nothing else */
+    rb_ui_key_activity();
+    char ch = key_char(code, hid_shift);
+    if (ch >= 'a' && ch <= 'z' && hid_caps) ch -= 32;
+    else if (ch >= 'A' && ch <= 'Z' && hid_caps) ch += 32;
+    if (ch) { rb_ui_type((uint8_t)ch); return; }
+    switch (code) {
+    case KEY_BACKSPACE: if (!rb_ui_type(8)) rb_ui_back(); return;
+    case KEY_DELETE: rb_ui_type(127); return;
+    case KEY_ESC: rb_ui_back(); return;
+    case KEY_ENTER: case KEY_KPENTER: if (rb_ui_type(10)) return; break;
+    }
+    uint32_t k = code == KEY_TAB ? (hid_shift ? LV_KEY_PREV : LV_KEY_NEXT) : code == KEY_DOWN ? LV_KEY_NEXT :
+                 code == KEY_UP ? LV_KEY_PREV : code == KEY_LEFT ? LV_KEY_LEFT : code == KEY_RIGHT ? LV_KEY_RIGHT :
+                 code == KEY_ENTER || code == KEY_KPENTER ? LV_KEY_ENTER : code == KEY_HOME ? LV_KEY_HOME :
+                 code == KEY_END ? LV_KEY_END : 0;
+    if (!k) return;
+    if (k != LV_KEY_LEFT && k != LV_KEY_RIGHT && rb_ui_key_first()) return;   /* first: only show the focus */
+    kq_push(k);
+}
+static void hid_read(void) {
+    struct input_event ev;
+    for (int i = 0; i < nhfd; i++) {
+        ssize_t r;
+        while ((r = read(hfd[i], &ev, sizeof ev)) == (ssize_t)sizeof ev) {
+            if (htype[i] == 1 && ev.type == EV_KEY) hid_key(ev.code, ev.value);
+            else if (htype[i] == 2) {
+                if (ev.type == EV_REL && ev.code == REL_X) m_dx += ev.value;
+                else if (ev.type == EV_REL && ev.code == REL_Y) m_dy += ev.value;
+                else if (ev.type == EV_REL && ev.code == REL_WHEEL) m_wheel += ev.value;
+                else if (ev.type == EV_KEY && ev.code == BTN_LEFT) m_left = ev.value != 0;
+                else continue;
+                m_seen = true;
+            }
+        }
+        if (r < 0 && errno == ENODEV) { hid_drop(i); i--; }
+    }
+}
+static void mouse_read(lv_indev_t *in, lv_indev_data_t *d) {
+    hid_read();
+    if (m_seen) {
+        m_seen = false;
+        if (rb_ui_key_wake()) { m_dx = m_dy = m_wheel = 0; m_left = false; }   /* the screen was off: only woken */
+        rb_ui_key_activity();
+        lv_display_t *disp = lv_indev_get_display(in);
+        int w = lv_display_get_horizontal_resolution(disp), h = lv_display_get_vertical_resolution(disp);
+        m_x += m_dx; m_y += m_dy; m_dx = m_dy = 0;
+        m_x = m_x < 0 ? 0 : m_x >= w ? w - 1 : m_x;
+        m_y = m_y < 0 ? 0 : m_y >= h ? h - 1 : m_y;
+        if (m_cursor) lv_obj_set_hidden(m_cursor, false);
+        if (m_wheel) {   /* the wheel scrolls what is under the pointer */
+            lv_point_t p = {m_x, m_y};
+            lv_obj_t *o = lv_indev_search_obj(lv_screen_active(), &p);
+            while (o && !(lv_obj_is_scrollable(o) && lv_obj_get_scroll_bottom(o) + lv_obj_get_scroll_top(o) > 0))
+                o = lv_obj_get_parent(o);
+            if (o) lv_obj_scroll_by_bounded(o, 0, m_wheel * 90, LV_ANIM_ON);
+            m_wheel = 0;
+        }
+    }
+    d->point.x = m_x; d->point.y = m_y;
+    d->state = m_left ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+static void hid_start(const char *touch) {
+    snprintf(touch_path, sizeof touch_path, "%s", touch ? touch : "");
+    hid_scan(NULL);
+    lv_timer_create(hid_scan, 1000, NULL);
+    lv_indev_t *mi = lv_indev_create();   /* the mouse pointer (whatever mice are plugged in, together) */
+    lv_indev_set_type(mi, LV_INDEV_TYPE_POINTER);
+    lv_indev_set_read_cb(mi, mouse_read);
+    m_cursor = lv_obj_create(lv_layer_sys());
+    lv_obj_remove_style_all(m_cursor);
+    lv_obj_set_size(m_cursor, 22, 22);
+    lv_obj_set_style_radius(m_cursor, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(m_cursor, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(m_cursor, LV_OPA_80, 0);
+    lv_obj_set_style_border_color(m_cursor, lv_color_black(), 0);
+    lv_obj_set_style_border_width(m_cursor, 3, 0);
+    lv_obj_set_hidden(m_cursor, true);   /* shown when a mouse moves */
+    lv_indev_set_cursor(mi, m_cursor);
+}
+
 static void keys_read(lv_indev_t *in, lv_indev_data_t *d) {
     (void)in;
+    hid_read();   /* USB keyboards queue their keys too */
     struct input_event ev;
     for (int i = 0; i < nkfd; i++)
         while (read(kfd[i], &ev, sizeof ev) == (ssize_t)sizeof ev) {
@@ -247,7 +423,8 @@ int main(int argc, char **argv) {
     int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : 0;
     lv_screen_load(rb_ui_build(first));
     keys_open(touch);
-    if (nkfd) {
+    hid_start(touch);
+    {   /* (the keypad also carries USB keyboards, so it exists even without the phone's keys) */
         lv_indev_t *kin = lv_indev_create();
         lv_indev_set_type(kin, LV_INDEV_TYPE_KEYPAD);
         lv_indev_set_read_cb(kin, keys_read);

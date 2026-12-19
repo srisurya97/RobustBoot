@@ -1,0 +1,543 @@
+/* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
+/* ---------- Partitions & filesystem: storage, files, flash, format ---------- */
+
+static int open_stor = -1, sel_stor = -1, cwd_stor = -1;   /* browse request; format target; where cwd is */
+static char cwd[512];
+static rb_entry ENT[RB_MAX_ENTRIES];
+static int nent, open_entry = -1, sel_entry = -1, fmt_choice = -1, flash_part = -1, sel_part = -1, layout_choice = 0;
+
+static const char *storage_symbol(const char *kind) {
+    return !strcmp(kind, "sd") ? LV_SYMBOL_SD_CARD : !strcmp(kind, "usb") || !strcmp(kind, "pc") ? LV_SYMBOL_USB
+                                                                                                : LV_SYMBOL_DRIVE;
+}
+
+/* Internal storage lives in userdata (mounted at /data): with that partition deleted there is nothing to unlock */
+static bool no_data_part(const rb_storage *st) {
+    if (strcmp(st->kind, "internal")) return false;
+    if (!live) {
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "userdata")) return false;
+        return true;
+    }
+    char p[160];
+    snprintf(p, sizeof p, "%s/userdata", rb_get("byname", "/dev/block/by-name"));
+    return access(p, F_OK) != 0;
+}
+static const char *storage_reason(const rb_storage *st) {
+    if (no_data_part(st)) return "There is no userdata partition: internal storage is part of it. Make one from free "
+                                 "space in Partitions, or install a system that makes its own.";
+    if (!strcmp(st->kind, "internal")) return "/data is not mounted: Unlock shows why, and mounts it when it can.";
+    if (!strcmp(st->kind, "sd")) return "No card, or it could not be mounted.";
+    return "Nothing plugged in.";
+}
+
+static void storage_tabs(lv_obj_t *s, int active) {
+    switch2(s, LV_SYMBOL_DRIVE "  Storage", LV_SYMBOL_LIST "  Partitions", active, SCR_STORAGE, SCR_PARTS);
+}
+
+static void op_run(int back, ...);
+static void mount_storage_cb(lv_event_t *e) {   /* the SD card or USB drive: found and mounted again */
+    op_run(SCR_STORAGE, "mount-storage", lv_event_get_user_data(e) ? "sd" : "usb", NULL);
+}
+static lv_obj_t *build_storage(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Partitions & filesystem", SCR_HOME);
+    storage_tabs(s, 0);
+    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+    char t[160], fr[32], tot[32];
+    for (int k = 0; k < nstor; k++) {
+        const rb_storage *st = &STOR[k];
+        if (!strcmp(st->kind, "pc")) continue;   /* the folder a computer sends zips to (Install > From a computer) */
+        lv_obj_t *c = card(s);
+        lv_obj_t *r = row(c, 14);
+        text(r, storage_symbol(st->kind), &lv_font_montserrat_36, st->mounted ? C_ACCENT : C_MUTED);
+        lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+        lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(col, 1);
+        text(col, st->name, &lv_font_montserrat_28, C_TEXT);
+        snprintf(t, sizeof t, "%s", st->path);
+        text(col, t, &lv_font_montserrat_20, C_MUTED);
+        bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
+        chip(r, st->mounted ? LV_SYMBOL_OK " Mounted" : gone ? "No partition" : locked ? "Locked" : "Not there",
+             st->mounted ? C_GREEN : locked ? C_AMBER : C_MUTED);
+        if (st->mounted) {
+            rb_human_size(st->avail, fr, sizeof fr);
+            rb_human_size(st->total, tot, sizeof tot);
+            int used = st->total ? (int)(100 - st->avail * 100 / st->total) : 0;
+            bar(c, used, used > 90 ? C_RED : C_ACCENT, 14);
+            snprintf(t, sizeof t, "%s free of %s  " LV_SYMBOL_BULLET "  %s", fr, tot, st->fs);
+            text(c, t, &lv_font_montserrat_20, C_MUTED);
+        } else {
+            wrap_text(c, storage_reason(st), &lv_font_montserrat_20, C_MUTED);
+            if (gone) on_tap(button(c, LV_SYMBOL_LIST "  Partitions", C_CARD2, C_TEXT, 64), SCR_PARTS);
+            if (!strcmp(st->kind, "sd") || !strcmp(st->kind, "usb")) {
+                lv_obj_t *mb = button(c, LV_SYMBOL_REFRESH "  Mount", C_CARD2, C_ACCENT, 64);
+                lv_obj_add_event_cb(mb, mount_storage_cb, LV_EVENT_CLICKED, (void *)(intptr_t)(st->kind[0] == 's'));
+            }
+        }
+        if (st->mounted || locked) {
+            lv_obj_t *br = row(c, 12);
+            if (st->mounted) {
+                lv_obj_t *b = button(br, LV_SYMBOL_DIRECTORY "  Browse", C_ACCENT, 0xffffff, 68);
+                lv_obj_set_flex_grow(b, 1);
+                on_pick(b, SCR_FILES, &open_stor, k);
+            }
+            if (locked) {
+                lv_obj_t *u = button(br, LV_SYMBOL_EYE_OPEN "  Unlock", C_ACCENT, 0xffffff, 68);
+                lv_obj_set_flex_grow(u, 1);
+                on_tap(u, SCR_UNLOCK);
+            }
+            lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
+            lv_obj_set_flex_grow(f, 1);
+            on_pick(f, SCR_FORMAT, &sel_stor, k);
+        }
+    }
+    return s;
+}
+
+static const char *class_name(rb_part_class c, uint32_t *color) {
+    switch (c) {
+    case RB_PART_PROTECTED: *color = C_RED;   return "do not touch";
+    case RB_PART_IDENTITY:  *color = C_AMBER; return "critical";
+    case RB_PART_SKIP:      *color = C_MUTED; return "not backed up";
+    default:                *color = C_MUTED; return NULL;
+    }
+}
+
+static lv_obj_t *build_parts(void);
+
+/* Where the file browser is; changes requested by the last tap are applied first */
+static const rb_storage *files_enter(void) {
+    if (open_stor >= 0 && open_stor < nstor) {
+        sel_entry = -1;
+        cwd_stor = open_stor;
+        snprintf(cwd, sizeof cwd, "%s", STOR[cwd_stor].path);
+    }
+    open_stor = -1;
+    if (cwd_stor < 0 || !cwd[0]) {
+        nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+        for (int k = 0; k < nstor && cwd_stor < 0; k++)
+            if (STOR[k].mounted) { cwd_stor = k; snprintf(cwd, sizeof cwd, "%s", STOR[k].path); }
+    }
+    if (cwd_stor < 0) return NULL;
+    const rb_storage *st = &STOR[cwd_stor];
+    if (open_entry == -2 && strcmp(cwd, st->path)) {
+        char *sl = strrchr(cwd, '/');
+        if (sl) *sl = 0;
+    } else if (open_entry >= 0 && open_entry < nent && ENT[open_entry].dir) {
+        size_t n = strlen(cwd);
+        snprintf(cwd + n, sizeof cwd - n, "/%s", ENT[open_entry].name);
+    }
+    if (open_entry != -1) sel_entry = -1;   /* a new folder: nothing chosen in it yet */
+    open_entry = -1;
+    nent = rb_dir_list(cwd, ENT, RB_MAX_ENTRIES);
+    return st;
+}
+
+static void entry_style(const rb_entry *e, const char **sym, uint32_t *color) {
+    const char *k = rb_file_kind(e->name);
+    if (e->dir) { *sym = LV_SYMBOL_DIRECTORY; *color = C_ACCENT; }
+    else if (!strcmp(k, "zip")) { *sym = LV_SYMBOL_DOWNLOAD; *color = C_GREEN; }
+    else if (!strcmp(k, "img")) { *sym = LV_SYMBOL_DRIVE; *color = C_AMBER; }
+    else { *sym = LV_SYMBOL_FILE; *color = C_MUTED; }
+}
+
+/* A new folder here: "New folder", or "New folder 2" ... when that name is taken */
+static void new_folder_cb(lv_event_t *e) {
+    (void)e;
+    if (!live || !cwd[0]) return;
+    char p[600];
+    struct stat st;
+    for (int n = 1; n < 100; n++) {
+        if (n == 1) snprintf(p, sizeof p, "%s/New folder", cwd);
+        else snprintf(p, sizeof p, "%s/New folder %d", cwd, n);
+        if (stat(p, &st)) { if (mkdir(p, 0775)) fprintf(stderr, "rb-ui: mkdir %s failed\n", p); break; }
+    }
+    lv_async_call(go_now, (void *)(intptr_t)SCR_FILES);
+}
+
+/* Copy / Move: the file or folder is kept here while the user goes to where it goes, then pasted there */
+static char clip[700];
+static bool clip_move;
+static void clip_cancel_cb(lv_event_t *e) {
+    (void)e;
+    clip[0] = 0;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_FILES);
+}
+static void clip_paste_cb(lv_event_t *e) {
+    (void)e;
+    static char src[700], dst[700];
+    if (!clip[0] || !cwd[0]) return;
+    snprintf(src, sizeof src, "%s", clip);
+    snprintf(dst, sizeof dst, "%s", cwd);
+    bool mv = clip_move;
+    clip[0] = 0;
+    op_run(SCR_FILES, mv ? "move-file" : "copy-file", src, dst, NULL);
+}
+static void clip_set(bool move) {
+    if (sel_entry < 0 || sel_entry >= nent) return;
+    snprintf(clip, sizeof clip, "%s/%s", cwd, ENT[sel_entry].name);
+    clip_move = move;
+    sel_entry = -1;
+}
+static void clip_copy_cb(lv_event_t *e) { (void)e; clip_set(false); lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
+static void clip_move_cb(lv_event_t *e) { (void)e; clip_set(true); lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
+
+static lv_obj_t *build_files(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Files", SCR_STORAGE);
+    const rb_storage *st = files_enter();
+    if (!st) { wrap_text(s, "No storage is mounted.", &lv_font_montserrat_24, C_MUTED); return s; }
+    if (clip[0]) {   /* a copy or move under way: paste it in whichever folder is open */
+        lv_obj_t *cc = card(s);
+        const char *b = strrchr(clip, '/');
+        char ct[800];
+        snprintf(ct, sizeof ct, "%s %s", clip_move ? "Moving" : "Copying", b ? b + 1 : clip);
+        lv_obj_t *cl = text(cc, ct, &lv_font_montserrat_24, C_TEXT);
+        lv_obj_set_width(cl, LV_PCT(100));
+        lv_label_set_long_mode(cl, LV_LABEL_LONG_DOT);
+        wrap_text(cc, "Open the folder it goes to (any storage), then paste it there.", &lv_font_montserrat_16, C_MUTED);
+        lv_obj_t *cr = row(cc, 12);
+        lv_obj_t *pb = button(cr, LV_SYMBOL_PASTE "  Paste here", C_ACCENT, 0xffffff, 64);
+        lv_obj_set_flex_grow(pb, 1);
+        lv_obj_add_event_cb(pb, clip_paste_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *xb = button(cr, LV_SYMBOL_CLOSE "  Cancel", C_CARD2, C_TEXT, 64);
+        lv_obj_set_flex_grow(xb, 1);
+        lv_obj_add_event_cb(xb, clip_cancel_cb, LV_EVENT_CLICKED, NULL);
+    }
+
+    lv_obj_t *pb = row_box(s, C_CARD, 16, 12);
+    lv_obj_set_style_pad_all(pb, 16, 0);
+    text(pb, storage_symbol(st->kind), &lv_font_montserrat_28, C_ACCENT);
+    char t[600];
+    const char *rel = cwd + strlen(st->path);
+    snprintf(t, sizeof t, "%s%s", st->name, rel[0] ? rel : "");
+    lv_obj_t *pl = text(pb, t, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_set_flex_grow(pl, 1);
+    lv_label_set_long_mode(pl, LV_LABEL_LONG_DOT);
+    lv_obj_add_event_cb(small_button(pb, LV_SYMBOL_PLUS " Folder", C_TEXT), new_folder_cb, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *c = grow_card(s);
+    lv_obj_t *list = scroll_list(c);
+    if (rel[0]) {
+        lv_obj_t *up = row(list, 16);
+        lv_obj_set_style_pad_ver(up, 12, 0);
+        text(up, LV_SYMBOL_UP, &lv_font_montserrat_24, C_MUTED);
+        text(up, "Up", &lv_font_montserrat_24, C_MUTED);
+        on_pick(up, SCR_FILES, &open_entry, -2);
+    }
+    if (nent < 0) wrap_text(list, "This folder cannot be opened.", &lv_font_montserrat_24, C_MUTED);
+    int nd = 0, nf = 0;
+    for (int i = 0; i < nent; i++) {
+        const rb_entry *e = &ENT[i];
+        const char *sym;
+        uint32_t color;
+        entry_style(e, &sym, &color);
+        lv_obj_t *r = row(list, 16);
+        lv_obj_set_style_pad_ver(r, 12, 0);
+        lv_obj_t *ic = text(r, sym, &lv_font_montserrat_24, color);
+        lv_obj_set_width(ic, 30);
+        lv_obj_t *nm = text(r, e->name, &lv_font_montserrat_24, C_TEXT);
+        lv_obj_set_flex_grow(nm, 1);
+        lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
+        char sz[32];
+        if (e->dir) snprintf(sz, sizeof sz, LV_SYMBOL_RIGHT);
+        else rb_human_size(e->size, sz, sizeof sz);
+        text(r, sz, &lv_font_montserrat_20, C_MUTED);
+        if (e->dir) {
+            nd++;
+            on_pick(r, SCR_FILES, &open_entry, i);
+            on_pick(small_button(r, LV_SYMBOL_LIST, C_MUTED), SCR_FILE, &sel_entry, i);   /* copy, move, rename... */
+        }
+        else { nf++; on_pick(r, SCR_FILE, &sel_entry, i); }
+    }
+    snprintf(t, sizeof t, "%d folder%s  " LV_SYMBOL_BULLET "  %d file%s%s", nd, nd == 1 ? "" : "s", nf, nf == 1 ? "" : "s",
+             nent >= RB_MAX_ENTRIES ? "  (first 200 shown)" : "");
+    lv_obj_t *f = text(s, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(f, LV_PCT(100));
+    lv_obj_set_style_text_align(f, LV_TEXT_ALIGN_CENTER, 0);
+    return s;
+}
+
+/* The file to act on; previews pick the first .zip (or .img) so the screen has something to show */
+static const rb_entry *chosen(const char *prefer) {
+    if (sel_entry >= 0 && sel_entry < nent && !ENT[sel_entry].dir) return &ENT[sel_entry];
+    for (int i = 0; i < nent; i++)
+        if (!ENT[i].dir && !strcmp(rb_file_kind(ENT[i].name), prefer)) { sel_entry = i; return &ENT[i]; }
+    return NULL;
+}
+
+/* Delete the chosen file or folder: the first tap arms the button, the second deletes */
+static int file_del_armed = -1;
+static void file_delete_cb(lv_event_t *e) {
+    (void)e;
+    static char path[700];
+    if (sel_entry < 0 || sel_entry >= nent) return;
+    if (file_del_armed != sel_entry) { file_del_armed = sel_entry; lv_async_call(go_now, (void *)(intptr_t)SCR_FILE); return; }
+    file_del_armed = -1;
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    sel_entry = -1;
+    op_run(SCR_FILES, "delete-file", path, NULL);
+}
+
+/* Actions for one file, as a sheet over the file list */
+static lv_obj_t *build_file(void) {
+    lv_obj_t *s = build_files();
+    const rb_entry *e = sel_entry >= 0 && sel_entry < nent ? &ENT[sel_entry] : chosen("zip");
+    if (!e) return s;
+    const char *k = e->dir ? "" : rb_file_kind(e->name);
+    flash_part = -1;   /* a new file: the flash target is guessed again from its name */
+
+    lv_obj_t *dim = box(s, 0x000000, 0);
+    lv_obj_set_ignore_layout(dim, true);
+    lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
+    lv_obj_set_size(dim, W, H);
+    lv_obj_set_pos(dim, -PAD, -12);
+    on_tap(dim, SCR_FILES);   /* tapping outside the sheet closes it */
+
+    lv_obj_t *d = column(box(dim, C_CARD2, 26), 14);
+    lv_obj_set_size(d, W, LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(d, 28, 0);
+    lv_obj_set_style_pad_bottom(d, 40, 0);
+    lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, 26);
+    lv_obj_set_clickable(d, true);   /* taps on the sheet itself do not close it */
+
+    const char *sym;
+    uint32_t color;
+    entry_style(e, &sym, &color);
+    lv_obj_t *h = row(d, 14);
+    text(h, sym, &lv_font_montserrat_36, color);
+    lv_obj_t *nm = wrap_text(h, e->name, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_set_flex_grow(nm, 1);
+    lv_obj_set_width(nm, 1);
+    char sz[32], t[200];
+    rb_human_size(e->size, sz, sizeof sz);
+    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", sz,
+             !strcmp(k, "zip") ? "installer package" : !strcmp(k, "img") ? "partition image" : "file");
+    text(d, e->dir ? "folder" : t, &lv_font_montserrat_20, C_MUTED);
+
+    if (!strcmp(k, "zip")) {
+        on_tap(button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
+    } else if (!strcmp(k, "img")) {
+        on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
+    }
+    lv_obj_t *fr = row(d, 12);   /* copy / move (to any folder, any storage) / rename */
+    lv_obj_t *cb = button(fr, LV_SYMBOL_COPY " Copy", C_CARD, C_TEXT, 68);
+    lv_obj_set_flex_grow(cb, 1);
+    lv_obj_set_width(cb, 1);
+    lv_obj_add_event_cb(cb, clip_copy_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *mb = button(fr, LV_SYMBOL_CUT " Move", C_CARD, C_TEXT, 68);
+    lv_obj_set_flex_grow(mb, 1);
+    lv_obj_set_width(mb, 1);
+    lv_obj_add_event_cb(mb, clip_move_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *rb = button(fr, LV_SYMBOL_EDIT " Rename", C_CARD, C_TEXT, 68);
+    lv_obj_set_flex_grow(rb, 1);
+    lv_obj_set_width(rb, 1);
+    on_tap(rb, SCR_RENAME);
+    lv_obj_t *r = row(d, 12);
+    lv_obj_t *tb = button(r, LV_SYMBOL_KEYBOARD " Terminal here", C_CARD, C_TEXT, 68);
+    lv_obj_set_flex_grow(tb, 1);
+    lv_obj_set_width(tb, 1);
+    on_tap(tb, SCR_TERMINAL);
+    bool armed = file_del_armed == sel_entry;
+    lv_obj_t *db = button(r, armed ? LV_SYMBOL_TRASH " Tap again" : LV_SYMBOL_TRASH " Delete", armed ? C_RED : C_CARD,
+                          armed ? 0xffffff : C_RED, 68);
+    lv_obj_set_flex_grow(db, 1);
+    lv_obj_set_width(db, 1);
+    lv_obj_add_event_cb(db, file_delete_cb, LV_EVENT_CLICKED, NULL);
+    on_tap(button(d, "Cancel", C_CARD, C_MUTED, 72), SCR_FILES);
+    return s;
+}
+
+/* Rename the chosen file or folder */
+static lv_obj_t *ren_ta;
+static char ren_path[700];
+static void ren_ok(lv_event_t *e) {
+    (void)e;
+    static char nn[256];
+    const char *v = ren_ta ? lv_textarea_get_text(ren_ta) : "";
+    if (!v || !v[0] || strchr(v, '/')) return;
+    snprintf(nn, sizeof nn, "%s", v);
+    ren_ta = NULL;
+    op_run(SCR_FILES, "rename-file", ren_path, nn, NULL);
+}
+static lv_obj_t *build_rename(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Rename", SCR_FILES);
+    const rb_entry *e = sel_entry >= 0 && sel_entry < nent ? &ENT[sel_entry] : chosen("zip");
+    if (!e) { wrap_text(card(s), "Nothing chosen.", &lv_font_montserrat_24, C_MUTED); return s; }
+    snprintf(ren_path, sizeof ren_path, "%s/%s", cwd, e->name);
+    lv_obj_t *c = card(s);
+    text(c, e->dir ? "New name of the folder" : "New name of the file", &lv_font_montserrat_24, C_TEXT);
+    ren_ta = lv_textarea_create(c);
+    lv_obj_set_size(ren_ta, LV_PCT(100), 70);
+    lv_textarea_set_one_line(ren_ta, true);
+    lv_textarea_set_max_length(ren_ta, 250);
+    lv_textarea_set_text(ren_ta, e->name);
+    lv_obj_set_style_text_font(ren_ta, &lv_font_montserrat_24, 0);
+    wrap_text(c, "Any name without /.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *ok = button(s, LV_SYMBOL_OK "  Rename", C_ACCENT, 0xffffff, 76);
+    lv_obj_add_event_cb(ok, ren_ok, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ren_ta, ren_ok, LV_EVENT_READY, NULL);
+    keyboard(s, ren_ta);
+    return s;
+}
+
+/* The partition an image is probably meant for: its name starts the file name (boot-hybris.img -> boot) */
+static int guess_partition(const char *file) {
+    char low[128];
+    size_t n = 0;
+    for (; file[n] && n < sizeof low - 1; n++) low[n] = (char)((file[n] >= 'A' && file[n] <= 'Z') ? file[n] + 32 : file[n]);
+    low[n] = 0;
+    if (strstr(low, "twrp") || strstr(low, "recovery")) {
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "recovery")) return i;
+    }
+    int best = -1;
+    size_t bl = 0;
+    for (int i = 0; i < M->nparts; i++) {
+        size_t l = strlen(M->parts[i].name);
+        char nx = low[l];
+        if (M->parts[i].cls == RB_PART_NORMAL && !rb_hidden(M->parts[i].name) && l > bl &&
+            !strncmp(low, M->parts[i].name, l) &&
+            (nx == '.' || nx == '-' || nx == '_')) { best = i; bl = l; }
+    }
+    return best;
+}
+
+static int flash_target = -1;
+static void flash_cb(lv_event_t *e) {
+    (void)e;
+    static char path[400];
+    if (sel_entry < 0 || sel_entry >= nent || flash_target < 0) return;
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    op_run(SCR_FILES, "flash", path, M->parts[flash_target].name, NULL);
+}
+
+static lv_obj_t *build_flash(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Flash image", SCR_FILES);
+    files_enter();
+    const rb_entry *e = chosen("img");
+    if (!e) { wrap_text(s, "Choose an .img file in Files first.", &lv_font_montserrat_24, C_MUTED); return s; }
+    char sz[32], t[200];
+    rb_human_size(e->size, sz, sizeof sz);
+
+    lv_obj_t *h = card(s);
+    lv_obj_t *hr = row(h, 14);
+    text(hr, LV_SYMBOL_DRIVE, &lv_font_montserrat_36, C_AMBER);
+    lv_obj_t *nm = wrap_text(hr, e->name, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_set_flex_grow(nm, 1);
+    lv_obj_set_width(nm, 1);
+    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  from %s", sz, cwd_stor >= 0 ? STOR[cwd_stor].name : "-");
+    text(h, t, &lv_font_montserrat_20, C_MUTED);
+
+    int target = flash_part >= 0 ? flash_part : guess_partition(e->name);
+    lv_obj_t *c = grow_card(s);
+    text(c, "Write it to", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, "Ordinary partitions only; ones too small for the image are greyed out. Critical and do-not-touch "
+                 "partitions: Backup & Restore " LV_SYMBOL_RIGHT " Advanced.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *list = scroll_list(c);
+    for (int i = 0; i < M->nparts; i++) {
+        const rb_part *p = &M->parts[i];
+        if (p->cls != RB_PART_NORMAL || rb_hidden(p->name)) continue;
+        bool fits = p->bytes >= e->size;
+        lv_obj_t *r = row_box(list, i == target ? C_CARD2 : C_CARD, 14, 12);
+        lv_obj_set_style_pad_all(r, 12, 0);
+        text(r, i == target ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
+        text(r, p->name, &lv_font_montserrat_24, fits ? C_TEXT : C_MUTED);
+        spacer(r);
+        rb_human_size(p->bytes, sz, sizeof sz);
+        if (!fits) snprintf(t, sizeof t, "too small (%s)", sz);
+        else snprintf(t, sizeof t, "%s", sz);
+        text(r, t, &lv_font_montserrat_20, C_MUTED);
+        if (fits) on_pick(r, SCR_FLASH, &flash_part, i);
+    }
+    snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  Flash to %s", target >= 0 ? M->parts[target].name : "...");
+    lv_obj_t *fb = button(s, t, target >= 0 ? C_ACCENT : C_CARD2, target >= 0 ? 0xffffff : C_MUTED, 96);
+    if (target >= 0) {
+        flash_target = target;
+        lv_obj_add_event_cb(fb, flash_cb, LV_EVENT_CLICKED, NULL);
+    }
+    lv_obj_t *n = text(s, "Read back and compared after writing", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(n, LV_PCT(100));
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    return s;
+}
+
+static bool fmt_internal;
+static char fmt_dev[64], fmt_fs[16];
+static void format_go(void) {
+    if (fmt_internal) op_run(SCR_STORAGE, "wipe", "data", NULL);   /* /data: the factory reset (keys included) */
+    else if (fmt_dev[0]) op_run(SCR_STORAGE, "format", fmt_dev, fmt_fs, NULL);
+}
+
+static lv_obj_t *build_format(void) {
+    lv_obj_t *s = screen_base();
+    status_bar(s, "Format", SCR_STORAGE);
+    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+    if (sel_stor < 0 || sel_stor >= nstor)
+        for (int k = 0; k < nstor && sel_stor < 0; k++) if (!strcmp(STOR[k].kind, "sd")) sel_stor = k;
+    if (sel_stor < 0) return s;
+    const rb_storage *st = &STOR[sel_stor];
+    bool internal = !strcmp(st->kind, "internal");
+    char t[200], tot[32];
+
+    lv_obj_t *h = card(s);
+    lv_obj_t *hr = row(h, 14);
+    text(hr, storage_symbol(st->kind), &lv_font_montserrat_36, C_ACCENT);
+    lv_obj_t *col = column(box(hr, C_CARD, 0), 2);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    text(col, st->name, &lv_font_montserrat_28, C_TEXT);
+    rb_human_size(st->total, tot, sizeof tot);
+    if (st->mounted) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", st->dev, st->fs, tot);
+    else snprintf(t, sizeof t, "%s", internal ? "userdata partition (locked)" : "not mounted");
+    text(col, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *w = row(h, 12);
+    text(w, LV_SYMBOL_WARNING, &lv_font_montserrat_24, C_RED);
+    lv_obj_t *wt = wrap_text(w, internal ? "Erases apps, photos and settings. Backups elsewhere are kept."
+                                         : "Erases every file on this card.", &lv_font_montserrat_20, C_RED);
+    lv_obj_set_flex_grow(wt, 1);
+    lv_obj_set_width(wt, 1);
+
+    static const char *sd_fs[4][2] = {{"exFAT", "Phones and computers; files over 4 GiB"},
+                                      {"FAT32", "Works everywhere; files up to 4 GiB"},
+                                      {"ext4", "Linux only"},
+                                      {"f2fs", "Linux only, made for flash memory"}};
+    static const char *int_fs[2][2] = {{"f2fs", "What Android uses"}, {"ext4", "What Linux systems use"}};
+    int nopt = internal ? 2 : 4;
+    if (fmt_choice < 0 || fmt_choice >= nopt) fmt_choice = 0;
+    lv_obj_t *c = card(s);
+    text(c, "New filesystem", &lv_font_montserrat_28, C_TEXT);
+    for (int k = 0; k < nopt; k++) {
+        const char *const *o = internal ? int_fs[k] : sd_fs[k];
+        bool on = k == fmt_choice;
+        lv_obj_t *r = row_box(c, on ? C_CARD2 : C_CARD, 14, 14);
+        lv_obj_set_style_pad_all(r, 14, 0);
+        text(r, on ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
+        lv_obj_t *oc = column(box(r, on ? C_CARD2 : C_CARD, 0), 0);
+        lv_obj_set_size(oc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_grow(oc, 1);
+        text(oc, o[0], &lv_font_montserrat_24, C_TEXT);
+        text(oc, o[1], &lv_font_montserrat_20, C_MUTED);
+        on_pick(r, SCR_FORMAT, &fmt_choice, k);
+    }
+    if (!internal) {
+        lv_obj_t *lr = row(c, 10);
+        text(lr, "Layout", &lv_font_montserrat_24, C_TEXT);
+        spacer(lr);
+        const char *ln[2] = {"One partition", "+ ext4 for Linux"};
+        for (int k = 0; k < 2; k++) {
+            lv_obj_t *b = small_button(lr, ln[k], k == layout_choice ? C_ACCENT : C_MUTED);
+            if (k == layout_choice) lv_obj_set_style_bg_color(b, lv_color_hex(0x1e3a8a), 0);
+            on_pick(b, SCR_FORMAT, &layout_choice, k);
+        }
+    }
+    spacer(s);
+    snprintf(t, sizeof t, "Slide to format %s", internal ? "internal storage" : st->name);
+    fmt_internal = internal;
+    snprintf(fmt_dev, sizeof fmt_dev, "%s", st->dev);
+    snprintf(fmt_fs, sizeof fmt_fs, "%s", internal ? (fmt_choice == 0 ? "f2fs-android" : "ext4")
+                                                   : (const char *[]){"exfat", "vfat", "ext4", "f2fs"}[fmt_choice]);
+    slide_do(slide_to(s, t), format_go);
+    return s;
+}

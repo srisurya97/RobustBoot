@@ -1,0 +1,9 @@
+# RobustBoot's init (busybox init as PID 1). No Android init, no TWRP.
+#   sysinit  rb-init.sh: file systems, device nodes and links, properties, super mapped (runs to the end first)
+#   respawn  rb-adbd.sh: the USB gadget and adbd (started again whenever adbd ends)
+#   once     rb-ui-start.sh: the splash, then rb-ui (restarts rb-ui itself)
+::sysinit:/rb/bin/busybox sh /rb/init/rb-init.sh
+::respawn:/rb/bin/busybox sh /rb/init/rb-adbd.sh
+::once:/rb/bin/busybox sh /system/bin/rb-ui-start.sh
+::ctrlaltdel:/rb/bin/rb-reboot
+::shutdown:/rb/bin/busybox sync

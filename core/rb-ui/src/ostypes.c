@@ -1,4 +1,4 @@
-/* The system-type catalogue: one line per kind, fields separated by | (see core/recovery/os-types.conf) */
+/* The system-type catalogue: one line per kind, fields separated by | (see core/scripts/os-types.conf) */
 #include "ostypes.h"
 #include <fnmatch.h>
 #include <stdio.h>
@@ -22,7 +22,7 @@ int rb_ostypes(const rb_ostype **out) {
         nt = 0;
         /* the recovery's copy; previews run with the source tree at /rb */
         FILE *f = fopen("/rb/os-types.conf", "r");
-        if (!f) f = fopen("/rb/core/recovery/os-types.conf", "r");
+        if (!f) f = fopen("/rb/core/scripts/os-types.conf", "r");
         char l[400];
         while (f && nt < 16 && fgets(l, sizeof l, f)) {
             if (l[0] == '#' || l[0] == '\n') continue;

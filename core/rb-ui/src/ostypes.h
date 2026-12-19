@@ -1,4 +1,4 @@
-/* The kinds of system RobustBoot installs into a boot item (core/recovery/os-types.conf, /rb/os-types.conf) */
+/* The kinds of system RobustBoot installs into a boot item (core/scripts/os-types.conf, /rb/os-types.conf) */
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

@@ -187,6 +187,19 @@ CFG
   put wpa_supplicant wpa_cli
   cd .. && licenses wpasupplicant; }
 
+# adbd for plain Linux (patches/adbd/README.md): Ubuntu's android-tools + its patches + Buildroot's, auth stubbed
+r_adbd(){ fetch adbddeb; local deb=$PWD
+  fetch adbd
+  mkdir -p debian && cp -r "$deb/." debian/   # the Debian tarball's debian/ (unpacked one level down by fetch)
+  for p in $(cat debian/patches/series); do patch -s -p1 < "debian/patches/$p"; done
+  for p in /rbtools/patches/adbd/0*.patch; do patch -s -p1 < "$p"; done
+  cp /rbtools/patches/adbd/auth-stub.c core/adbd/adb_auth_client.c
+  mkdir -p b && cd b
+  make -j"$JOBS" -f ../debian/makefiles/adbd.mk SRCDIR=.. CC="$SCC" CFLAGS="$CFLAGS" LDFLAGS="$LDFLAGS" \
+       LIBS="-lpthread -lz -lcrypt"
+  put adbd
+  cd .. && mkdir -p "$OUT/licenses/adbd" && cp debian/copyright "$OUT/licenses/adbd/"; }
+
 r_busybox(){ fetch busybox
   make defconfig >/dev/null
   sed -i -e 's/^# CONFIG_STATIC is not set/CONFIG_STATIC=y/' \
@@ -225,7 +238,7 @@ write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
 EOF
 }
 
-ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools gnupg1 libnl wpasupplicant busybox"
+ALL="zstd xz lz4 bzip2 utillinux e2fsprogs f2fstools erofsutils dosfstools exfatprogs gptfdisk libarchive iptables kexectools gnupg1 libnl wpasupplicant adbd busybox"
 : > "$DIST/sha256-seen.txt"
 for r in ${ONLY:-$ALL}; do
   log "$r $(ver "$r")"

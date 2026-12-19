@@ -5,7 +5,7 @@
 #   PROFILE=rom        the ROM's own recipe (KERNEL_FRAGS_ROM): proves the toolchain reproduces the phone's kernel
 #   PROFILE=robustboot KERNEL_FRAGS_ROBUSTBOOT + core/kernel/robustboot-common.config + the device's robustboot-device.config
 #
-# Output: $DIST/<vendor>/<codename>/<profile>/{<KERNEL_TARGET>,.config,build.log,version.txt}
+# Output: $DIST/<family or vendor/codename>/<profile>/{<KERNEL_TARGET>,.config,build.log,version.txt}
 set -euo pipefail
 . "$(dirname "$0")/../lib/device.sh"
 rb_load_device "${DEVICE:?DEVICE=vendor/codename}"
@@ -13,7 +13,7 @@ rb_need KERNEL_DEFCONFIG KERNEL_TARGET KERNEL_TOOLCHAIN
 PROFILE=${PROFILE:-rom}
 SRC=${SRC:-/work/src}
 OUT=${OUT:-/work/out/$PROFILE}
-DIST=${DIST:-/dist}/$RB_DEVICE_ID/$PROFILE
+DIST=${DIST:-/dist}/${RB_FAMILY:-$RB_DEVICE_ID}/$PROFILE   # one kernel per family
 JOBS=${JOBS:-$(nproc)}
 
 case $PROFILE in
@@ -26,8 +26,8 @@ cd "$SRC/kernel"
 # Device patches (devices/<id>/kernel/patches/*.patch), RobustBoot profile only: the rom profile must stay a
 # byte-exact rebuild of the phone's kernel. Applied to the shared source tree and taken out again on exit.
 PATCHES=()
-if [ "$PROFILE" = robustboot ] && [ -d "$DEVICE_DIR/kernel/patches" ]; then
-  for p in "$DEVICE_DIR"/kernel/patches/*.patch; do [ -f "$p" ] && PATCHES+=("$p"); done
+if [ "$PROFILE" = robustboot ]; then   # the family's patches, then the device's own
+  for p in ${FAMILY_DIR:+"$FAMILY_DIR"/kernel/patches/*.patch} "$DEVICE_DIR"/kernel/patches/*.patch; do [ -f "$p" ] && PATCHES+=("$p"); done
 fi
 unpatch(){ local i; for ((i=${#PATCHES[@]}-1; i>=0; i--)); do git apply -R "${PATCHES[$i]}" 2>/dev/null || true; done; }
 trap unpatch EXIT
@@ -45,6 +45,7 @@ done
 if [ "$PROFILE" = robustboot ]; then
   # Fragments apply in order and the last one wins: generic RobustBoot needs, then the device's final word
   paths+=("$RB_ROOT/core/kernel/robustboot-common.config")
+  [ -n "${FAMILY_DIR:-}" ] && [ -f "$FAMILY_DIR/kernel/robustboot-family.config" ] && paths+=("$FAMILY_DIR/kernel/robustboot-family.config")
   [ -f "$DEVICE_DIR/kernel/robustboot-device.config" ] && paths+=("$DEVICE_DIR/kernel/robustboot-device.config")
 fi
 scripts/kconfig/merge_config.sh -m -O "$OUT" "$OUT/.config" "${paths[@]}" >/dev/null

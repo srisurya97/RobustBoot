@@ -458,7 +458,11 @@ static int cmd_map(const char *dev, const char *prefix, int rw) {
         }
         char node[64], link[192];
         snprintf(node, sizeof node, "/dev/block/dm-%u", minor(io->dev));
-        for (int w = 0; w < 50 && access(node, F_OK); w++) usleep(100000);   /* ueventd makes the node */
+        char dnode[64];   /* devtmpfs makes /dev/dm-N at once; /dev/block/dm-N is ueventd's (Android) or a link */
+        snprintf(dnode, sizeof dnode, "/dev/dm-%u", minor(io->dev));
+        for (int w = 0; w < 50 && access(node, F_OK) && access(dnode, F_OK); w++) usleep(100000);
+        if (access(node, F_OK) && !access(dnode, F_OK) && symlink(dnode, node) && errno != EEXIST)
+            fprintf(stderr, "rb-lp: link %s: %s\n", node, strerror(errno));
         snprintf(link, sizeof link, "/dev/block/mapper/%s", name);
         if (!access("/dev/block/mapper", F_OK)) { unlink(link); if (symlink(node, link)) fprintf(stderr, "rb-lp: link %s: %s\n", link, strerror(errno)); }
         printf("map %s %s\n", name, node);
