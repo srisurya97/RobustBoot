@@ -36,8 +36,11 @@ wpa_running() { [ -S $CTRL/$IF ] && cli ping 2>/dev/null | grep -q PONG; }
 
 # ---- the chip ----
 mount_ro() {   # partition dir: read-only, only to copy firmware files out (persist holds identity: never written)
+    # ext4 with noload: the write guard keeps persist read-only in the kernel, and a journal that needs replaying
+    # would otherwise stop even a read-only mount (no calibration then: the radio still works, but badly)
     mkdir -p $2
-    grep -q " $2 " /proc/mounts || mount -o ro $BYNAME/$1 $2 2>>$LOG || mount -t vfat -o ro $BYNAME/$1 $2 2>>$LOG
+    grep -q " $2 " /proc/mounts || mount -t ext4 -o ro,noload $BYNAME/$1 $2 2>>$LOG || mount -o ro $BYNAME/$1 $2 2>>$LOG ||
+        mount -t vfat -o ro $BYNAME/$1 $2 2>>$LOG
 }
 start_pronto() {
     mkdir -p $FW/fw/wlan/prima $FW/fw/image
@@ -106,8 +109,12 @@ op_off() {
 
 op_scan() {
     wpa_running || return
+    # results when the scan ends (wpa_supplicant's CTRL-EVENT-SCAN-RESULTS in its log), at most 10 s: a fixed 3 s
+    # wait read a scan still in progress (passive channels take longer), so networks were missing
+    ends() { _c=$(grep -c "CTRL-EVENT-SCAN-RESULTS" $WLOG 2>/dev/null); echo ${_c:-0}; }
+    n0=$(ends)
     cli scan >/dev/null
-    sleep 3
+    i=0; while [ "$(ends)" -le "$n0" ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
     # bssid freq signal flags ssid -> signal|locked|ssid, one per name (the strongest), strongest first
     cli scan_results | tail -n +2 | awk -F'\t' '$5 != "" { l = ($4 ~ /WPA|WEP|RSN/) ? 1 : 0
         if (!($5 in best) || $3 > best[$5]) { best[$5] = $3; lock[$5] = l } }

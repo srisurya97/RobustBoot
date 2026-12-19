@@ -1627,6 +1627,14 @@ op_mount() {
     # where the fstab mounts this partition (userdata is /data there), else /mnt/rb/<name>
     mp=$(awk -v n="/$1" -v b="/by-name/$1" '$2==n || $1 ~ b"$" {print $2; exit}' /etc/fstab /etc/recovery.fstab 2>/dev/null)
     mp=${mp:-/mnt/rb/$1}
+    # a partition the write guard keeps read-only in the kernel (protected, identity, unknown: rb-part-class.sh) is
+    # mounted read-only; ext4 also with noload, so its journal is not replayed (that would be a write, refused)
+    if [ "$($BB blockdev --getro $d 2>/dev/null)" = 1 ]; then
+        o=ro; [ "$f" = ext4 ] && o=ro,noload
+        mkdir -p $mp; run mount -t $f -o $o $d $mp || fail "mount failed (see the log)"
+        say "done mounted read-only at $mp (the write guard keeps $1 read-only)"
+        return
+    fi
     mkdir -p $mp; run mount -t $f $d $mp || fail "mount failed (see the log)"
     say "done mounted at $mp"
 }

@@ -271,8 +271,10 @@ Done; tested on santoni from RAM (`fastboot boot build/robustboot-recovery/robus
 
 Next (on the phone):
 - [ ] boot keeps 0.2.1 for unlocking /data until the unlock module (recovery has 0.3.1 since 2026-12-19)
-- [ ] Wi-Fi: scan finds 0-1 networks at -86 dBm where the phone is; 0.2.1 the same (place, not base): re-test where
-  the saved network is in range, with auto-join
+- [ ] Wi-Fi: scan finds 0-1 networks at -86 dBm in 0.2.1 and 0.3.x alike: santoni's Wi-Fi antenna is faulty (user,
+  2026-12-19; hardware fix later). Calibration is fine (persist has WCNSS_qcom_wlan_nv.bin). 0.3.3: persist mounted
+  ro,noload (the write guard keeps it read-only; a journal replay would stop the mount and the calibration), scan
+  waits for wpa_supplicant's results (was a fixed 3 s). Re-test after the antenna fix, with auto-join
 - [ ] HID keyboard and mouse (needs a USB OTG adapter and someone at the phone); SD and USB drives over OTG
 - [~] the boot menu's two start paths from the new base: 2026-12-19, 0.3.2 as the boot copy from RAM: the power-up
   menu shows (both systems, default, countdown); kexec loads EvoX (LOAD_ONLY), the restart path copies it to a RAM
