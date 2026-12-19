@@ -57,13 +57,14 @@ static lv_obj_t *build_about(void) {
     lv_obj_set_size(ac, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(ac, 1);
     text(ac, "RobustBoot", &lv_font_montserrat_36, C_TEXT);
-    text(ac, "Version " RB_VERSION, &lv_font_montserrat_24, C_MUTED);
+    char hv[48]; snprintf(hv, sizeof hv, "Version %s", rb_version());
+    text(ac, hv, &lv_font_montserrat_24, C_MUTED);
 
     lv_obj_t *c = card(s);
     section(c, "THIS BUILD");
-    about_row(c, "Version", RB_VERSION);
+    about_row(c, "Version", rb_version());
     about_row(c, "Built by", "srisurya");
-    about_row(c, "Build", RB_BUILD);
+    about_row(c, "Build", rb_build());
     char t[64];
     snprintf(t, sizeof t, "%d.%d.%d", LVGL_VERSION_MAJOR, LVGL_VERSION_MINOR, LVGL_VERSION_PATCH);
     about_row(c, "LVGL", t);

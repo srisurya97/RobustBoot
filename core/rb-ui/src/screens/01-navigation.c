@@ -15,6 +15,12 @@ static const char *rb_version(void) {
     if (!v[0] && rb_prop_get("/rb/prop.default", "ro.robustboot.version", v, sizeof v)) snprintf(v, sizeof v, "%s", RB_VERSION);
     return v;
 }
+/* the image's build (ro.robustboot.build: commit and day, written by make-image.sh); RB_BUILD in the preview */
+static const char *rb_build(void) {
+    static char b[48];
+    if (!b[0] && rb_prop_get("/rb/prop.default", "ro.robustboot.build", b, sizeof b)) snprintf(b, sizeof b, "%s", RB_BUILD);
+    return b;
+}
 static int boot_from = SCR_BOOTMENU;
 static bool boot_confirmed;
 

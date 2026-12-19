@@ -122,6 +122,8 @@ for m in $MEMBERS; do (   # a subshell each: no value of one device carries over
       echo "ro.product.vendor.device=$DEVICE_CODENAME"; echo "ro.product.system.device=$DEVICE_CODENAME"
       echo "ro.build.type=userdebug"; echo "ro.debuggable=1"; echo "ro.secure=0"; echo "ro.adb.secure=0"
       echo "ro.robustboot.version=$(cat VERSION)"
+      # the build shown in About: the commit ("+" when files had changes) and the day the image was made
+      echo "ro.robustboot.build=$(git rev-parse --short HEAD 2>/dev/null || echo local)$(git diff --quiet HEAD 2>/dev/null || echo +), $(date +%F)"
       [ -n "${SUPER_METADATA_PART:-}" ] && echo "ro.boot.dynamic_partitions=true"
       true
     } > "$P/prop.default"

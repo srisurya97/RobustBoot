@@ -297,6 +297,9 @@ Next (development):
 - [x] ugg verified (2026-12-19, the owner's decision): the tester's partition list matches the profile (27 protected,
   7 identity, 17 other, none unknown or missing), so every operation is allowed as on santoni. Still to measure on a
   ugg under RobustBoot: fastboot boot, RAMDISK_END_MAX, display, touch, keys
+- [x] 0.3.8: About showed the version and build rb-ui was compiled with (0.3.4 in the 0.3.7 image). Every screen
+  now reads the image's own: ro.robustboot.version and ro.robustboot.build in /rb/prop.default (make-image.sh).
+  Checked on santoni from recovery
 - [ ] Status bar clock: written once at start (rb-model.sh time=) and never refreshed; and wrong anyway, the RTC
   reads 1970 (Qualcomm's RTC is read-only; Android keeps the offset in /data). Fix: refresh it every minute, and
   set the time over the network (busybox ntpd) once Wi-Fi joins
