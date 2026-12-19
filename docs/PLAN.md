@@ -268,7 +268,13 @@ Next (on the phone):
 - [ ] Wi-Fi: scan finds 0-1 networks at -86 dBm where the phone is; 0.2.1 the same (place, not base): re-test where
   the saved network is in range, with auto-join
 - [ ] HID keyboard and mouse (needs a USB OTG adapter and someone at the phone); SD and USB drives over OTG
-- [ ] the boot menu's two start paths (restart into an item, kexec "Start it now") from the new base
+- [~] the boot menu's two start paths from the new base: 2026-12-19, 0.3.2 as the boot copy from RAM: the power-up
+  menu shows (both systems, default, countdown); kexec loads EvoX (LOAD_ONLY), the restart path copies it to a RAM
+  slot and clears misc (LOAD_ONLY). Not yet: the final jump / restart, and the system putting RobustBoot back
+- [ ] tools/host/tap.sh needs `sendevent`, which the new base lacks (TWRP's toolbox had it): add one to rb-tools, or
+  write input_event structs to /dev/input/eventN
+- [ ] misc held "bootonce-bootloader" (written by Android's init on `reboot bootloader`; santoni's LK ignores it):
+  rb-launch.sh clears it at every start; maybe clear it in rb-ui-start.sh too
 - [ ] splash timing (is the Mi logo kept until the splash?) and adb from Linux
 - [ ] ugg: the family image (build/family/) instead of the ugg-only one; tester's results (input names, device tree, facts); then RAMDISK_END_MAX, FASTBOOT_BOOT_WORKS, keys, verified
 
