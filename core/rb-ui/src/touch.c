@@ -2,7 +2,7 @@
  *
  * LVGL's driver (lv_evdev.c, 9.6) reads every queued event on each poll and reports only the last state. A quick
  * tap (finger down and up between two polls: a poll every ~33 ms, longer while a screen is being built or redrawn)
- * then arrives as "released" only, and the tap is lost: on santoni, taps often needed two or three tries
+ * then arrives as "released" only, and the tap is lost: on a phone, taps often needed two or three tries
  * (2026-12-19). This reader stops at the touch report (SYN_REPORT) where the finger goes down or up and asks LVGL
  * to read again at once (continue_reading), so every press and every release reaches LVGL in order.
  *
