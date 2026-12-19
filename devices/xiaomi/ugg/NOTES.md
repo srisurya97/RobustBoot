@@ -16,3 +16,19 @@ From sources:
 
 To confirm with a tester: the partition list and sizes, `fastboot boot` working, RAMDISK_END_MAX, the touch
 name on their unit, the key devices, the framebuffer geometry, Wi-Fi, /data unlock.
+
+## Measured on a tester's phone (2026-12-19, regular TWRP)
+- Device tree under TWRP's own kernel: `qcom,msm8940-mtp qcom,msm8940 qcom,mtp`, model "Qualcomm Technologies,
+  Inc. MSM8940-PMI8937 MTP". No `xiaomi,ugg` there: that comes from RobustBoot's kernel, whose 7th appended tree
+  has the same model and `xiaomi,ugg` (checked 2026-12-19), so the profile pick works once LK picks that tree.
+- eMMC 29.1 GiB; GPT 48 of 48 entries used (no free entry: never add one). The names match santoni's except: no
+  lksecapp/lksecappbak, and logdump (64 MiB, kept). RobustBoot's classifier on this list: 27 protected,
+  7 identity, 17 other, 0 unknown (after logdump went to keep).
+- Sizes: boot 64 MiB, recovery 64 MiB, cust 3.1 GiB, system 4.5 GiB (lp metadata: vendor, product, odm,
+  system_ext as dm devices), cache 256 MiB, persist 32 MiB, oem 256 MiB, userdata 20.2 GiB. This differs from the
+  sources (system 3 GiB + cust 512 MiB): the tester's layout is larger; nothing in the profile depends on the sizes.
+- Input: qpnp_pon, goodix-ts (this unit's touch: Goodix), dt2w_pwrkey, uinput-gf (fingerprint), soc:gpio_keys,
+  pwm-ir (IR blaster).
+- Panel: `qcom,mdss_dsi_hx_otm1901a_720p_video` (one of the three in the sources).
+- Still to measure, with a RAM-only RobustBoot: fastboot boot, RAMDISK_END_MAX, the display and touch under
+  RobustBoot's kernel, Wi-Fi, keys.
