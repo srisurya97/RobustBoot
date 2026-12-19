@@ -11,6 +11,7 @@
 #include "ui.h"
 #include "orient.h"
 #include "settings.h"
+#include "touch.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -38,24 +39,6 @@ static void debug_touch(lv_timer_t *t) {
     lv_indev_get_point(in, &p);
     if (st || was) fprintf(stderr, "rb-ui: touch %s at %d,%d\n", st ? "PRESSED" : "released", (int)p.x, (int)p.y);
     was = st;
-}
-
-/* LVGL calibrates touch from ABS_X/ABS_Y. Phone touchscreens often report only the multitouch axes
- * (ABS_MT_POSITION_X/Y): then the ABS_X range is 0..0 and every tap lands in the wrong place.
- * Use the multitouch range whenever the single-touch one is empty. */
-static void fix_touch_range(lv_indev_t *in, const char *dev) {
-    int fd = open(dev, O_RDONLY);
-    if (fd < 0) return;
-    struct input_absinfo x = {0}, y = {0};
-    ioctl(fd, EVIOCGABS(ABS_X), &x);
-    ioctl(fd, EVIOCGABS(ABS_Y), &y);
-    if (x.maximum <= x.minimum) ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &x);
-    if (y.maximum <= y.minimum) ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &y);
-    close(fd);
-    if (x.maximum > x.minimum && y.maximum > y.minimum) {
-        lv_evdev_set_calibration(in, x.minimum, y.minimum, x.maximum, y.maximum);
-        fprintf(stderr, "rb-ui: touch %s range x %d..%d y %d..%d\n", dev, x.minimum, x.maximum, y.minimum, y.maximum);
-    }
 }
 
 static void snap_flush(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
@@ -414,8 +397,7 @@ int main(int argc, char **argv) {
         for (;;) usleep(lv_timer_handler() * 1000);
     }
     if (touch) {
-        lv_indev_t *in = lv_evdev_create(LV_INDEV_TYPE_POINTER, touch);
-        if (in) fix_touch_range(in, touch);
+        lv_indev_t *in = rb_touch_create(touch);   /* touch.c: quick taps are not lost */
         if (in && getenv("RB_UI_DEBUG")) lv_timer_create(debug_touch, 50, in);
     }
     rb_orient_apply();
