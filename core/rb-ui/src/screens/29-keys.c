@@ -77,5 +77,6 @@ lv_obj_t *rb_ui_build(int i) {
     lv_obj_t *scr = SCREENS[i].build();
     if (pinned_bar) lv_obj_move_foreground(pinned_bar);
     pinned_bar = NULL;
+    add_nav_bar(scr, i);
     return scr;
 }

@@ -62,12 +62,18 @@ static lv_obj_t *build_logs(void) {
     text(kr, log_pstore_i ? "Last boot's console" : "Kernel log", &lv_font_montserrat_28, C_TEXT);
     spacer(kr);
     if (live && !log_pstore_i) chip(kr, LV_SYMBOL_REFRESH " live", C_GREEN);
+    /* A fixed-height pane that scrolls on its own: an LV_SIZE_CONTENT box grew one enormous label the page could
+     * not scroll through usefully. Now the last ~80 lines sit inside, and dragging the pane scrolls them (and
+     * chains to the page at the ends). */
     lv_obj_t *code = box(k, C_BG, 12);
-    lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_size(code, LV_PCT(100), 560);
     lv_obj_set_style_pad_all(code, 14, 0);
-    static char klog[2400];
-    int got = !live ? 0 : log_pstore_i ? (ps ? tail_file(ps, klog, sizeof klog, 22) : -1)
-                                       : rb_kernel_log_tail(klog, sizeof klog, 22);
+    lv_obj_set_scrollable(code, true);
+    lv_obj_set_scroll_dir(code, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(code, LV_SCROLLBAR_MODE_AUTO);
+    static char klog[8192];
+    int got = !live ? 0 : log_pstore_i ? (ps ? tail_file(ps, klog, sizeof klog, 80) : -1)
+                                       : rb_kernel_log_tail(klog, sizeof klog, 80);
     if (got <= 0)
         snprintf(klog, sizeof klog, "%s", live ? "(it cannot be read)" : rb_get("demo_klog", "(on the phone: the newest kernel messages)"));
     lv_obj_t *kl = wrap_text(code, klog, &lv_font_montserrat_20, C_TEXT);

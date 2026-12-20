@@ -96,6 +96,67 @@ static lv_obj_t *scroll_screen(const char *title, int back) {
     return s;
 }
 
+/* ---------- bottom navigation bar (Back + Home), on content screens ---------- */
+#define NAVBAR_H 88
+/* run after the current event (go_now deletes the screen the button lives on; see the note by go_now) */
+static void nav_back_do(void *u) {
+    (void)u;
+    if (nav_hp > 0) { nav_back_move = true; go_now((void *)(intptr_t)nav_hist[--nav_hp]); }
+    else go_now((void *)(intptr_t)(screen_back >= 0 ? screen_back : SCR_HOME));
+}
+static void nav_home_do(void *u) { (void)u; nav_hp = 0; nav_back_move = true; go_now((void *)(intptr_t)SCR_HOME); }
+static void nav_back_cb(lv_event_t *e) { (void)e; lv_async_call(nav_back_do, NULL); }
+static void nav_home_cb(lv_event_t *e) { (void)e; lv_async_call(nav_home_do, NULL); }
+
+static bool scr_has_navbar(lv_obj_t *s, int scr) {
+    switch (scr) {   /* full-screen / self-contained flows have no room (or no need) for it */
+    case SCR_SPLASH: case SCR_BOOTING: case SCR_OP: case SCR_TERMINAL:
+    case SCR_HOME: case SCR_LOCK: case SCR_BOOTMENU:   /* top-level / full-screen: their own roots, no Back/Home */
+    case SCR_WIPE_CONFIRM: case SCR_PART_SHEET:   /* a dimmed sheet rises over these; a floating bar would sit on it */
+        return false;
+    default: break;
+    }
+    /* a screen whose bottom is a full on-screen keyboard: skip, the keyboard owns that space */
+    for (uint32_t i = 0; i < lv_obj_get_child_count(s); i++)
+        if (lv_obj_check_type(lv_obj_get_child(s, i), &lv_keyboard_class)) return false;
+    return true;
+}
+
+static lv_obj_t *nav_button(lv_obj_t *bar, const char *sym, const char *label, lv_event_cb_t cb) {
+    lv_obj_t *b = box(bar, C_CARD2, 16);
+    lv_obj_set_size(b, 300, 64);
+    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(b, 12, 0);
+    text(b, sym, &lv_font_montserrat_28, C_TEXT);
+    text(b, label, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_set_clickable(b, true);
+    lv_obj_set_ext_click_area(b, 10);
+    lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
+    return b;
+}
+
+/* A floating bar pinned to the screen's bottom edge. Reserves bottom padding first so it never covers content
+ * (a column is pushed up; a scroll screen gains scroll room). Positioned relative to the content origin, so it
+ * lands at the same screen place whatever the (possibly large) top padding a scroll screen set. */
+static void add_nav_bar(lv_obj_t *s, int scr) {
+    if (!scr_has_navbar(s, scr)) return;
+    lv_obj_set_style_pad_bottom(s, lv_obj_get_style_pad_bottom(s, 0) + NAVBAR_H + 14, 0);
+
+    lv_obj_t *bar = box(s, C_CARD, 0);
+    lv_obj_set_floating(bar, true);
+    lv_obj_set_size(bar, W, NAVBAR_H);
+    lv_obj_set_pos(bar, -PAD, H - NAVBAR_H - lv_obj_get_style_pad_top(s, 0));
+    lv_obj_set_style_border_width(bar, 1, 0);
+    lv_obj_set_style_border_color(bar, lv_color_hex(C_LINE), 0);
+    lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    nav_button(bar, LV_SYMBOL_LEFT, "Back", nav_back_cb);
+    nav_button(bar, LV_SYMBOL_HOME, "Home", nav_home_cb);
+    lv_obj_move_foreground(bar);
+}
+
 static lv_obj_t *action_row(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
                             const char *btn, uint32_t btn_color, int target) {
     lv_obj_t *r = row(parent, 14);

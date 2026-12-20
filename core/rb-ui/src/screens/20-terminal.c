@@ -163,7 +163,10 @@ static void term_kb_cb(lv_event_t *e) {   /* the on-screen keyboard: its key's t
         lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
 }
 
-static void term_keys_gone(lv_event_t *e) { term_keys = NULL; }
+/* Only forget term_keys if the object being deleted is the current one. go_now() builds the new screen (which
+ * sets term_keys to the NEW button-matrix) BEFORE deleting the old screen, so an unconditional NULL here would
+ * clobber the new pointer on every same-screen rebuild (e.g. the keyboard hide/unhide). */
+static void term_keys_gone(lv_event_t *e) { if (lv_event_get_target(e) == term_keys) term_keys = NULL; }
 static const char *const TERM_KEYS[] = {"Esc", "Tab", "Ctrl", LV_SYMBOL_LEFT, LV_SYMBOL_UP, LV_SYMBOL_DOWN,
                                         LV_SYMBOL_RIGHT, LV_SYMBOL_KEYBOARD, ""};
 static void term_keys_cb(lv_event_t *e) {
@@ -208,7 +211,11 @@ static void term_touch_cb(lv_event_t *e) {
         return;
     }
     if (code == LV_EVENT_SIZE_CHANGED) term_fit(lv_event_get_target(e));
-    if (code == LV_EVENT_DELETE) term_obj = NULL;
+    /* Same rule as term_keys_gone: the new screen is built (setting term_obj to the new output object) before the
+     * old one is deleted, so only forget term_obj when the object going away is still the current one. Otherwise a
+     * same-screen rebuild (keyboard hide/unhide) left term_obj NULL → term_redraw() and the USB-key path bailed,
+     * so the shell kept the keys but the screen never updated: "terminal not taking input". */
+    if (code == LV_EVENT_DELETE && lv_event_get_target(e) == term_obj) term_obj = NULL;
 }
 
 /* USB keyboards (main.c): every key goes to the shell while the Terminal is open */

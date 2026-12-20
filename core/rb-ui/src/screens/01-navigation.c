@@ -29,12 +29,23 @@ static bool boot_confirmed;
  * switch is scheduled to run right after the event has finished. */
 static void keys_fill(lv_obj_t *scr);
 static int screen_back = -1;   /* the screen's back target (its status bar's back button): Esc on a keyboard */
+/* Back-navigation history for the bottom nav bar: the screens we came through, so Back returns to where we
+ * actually were, not one hard-coded target. Forward moves push; Back/Home pop and set nav_back_move so they
+ * don't re-push. */
+static int nav_hist[48];
+static int nav_hp;
+static bool nav_back_move;
 static void go_now(void *p) {
+    int target = (int)(intptr_t)p;
     screen_back = -1;   /* set again by the new screen's status bar, if it has a back button */
     lv_obj_t *old = lv_screen_active();
     int prev = current;
     int32_t y = old ? lv_obj_get_scroll_y(old) : 0;
-    current = (int)(intptr_t)p;
+    if (!nav_back_move && target != prev && prev != SCR_SPLASH && prev != SCR_BOOTING
+        && nav_hp < (int)(sizeof nav_hist / sizeof nav_hist[0]))
+        nav_hist[nav_hp++] = prev;
+    nav_back_move = false;
+    current = target;
     if (current == SCR_BOOTING && prev != SCR_BOOTING) { boot_from = prev; boot_confirmed = false; }
     lv_obj_t *s = rb_ui_build(current);
     lv_screen_load(s);
