@@ -187,9 +187,13 @@ EOF
     km_svc u:r:hwservicemanager:s0      /system/bin/hwservicemanager                         hwsm
     km_svc u:r:servicemanager:s0        /system/bin/servicemanager                           sm
     km_svc u:r:hal_keymaster_default:s0 /vendor/bin/hw/android.hardware.keymaster@3.0-service km3
-    # the installed /data's metadata key is in oem (/metadata); mount it read-only for rb-km (never written)
+    # the installed /data's metadata key: on the partition its fstab mounts at /metadata (oem on this family); mounted
+    # read-only for rb-km (never written)
     mkdir -p /tmp/md $K/tmp/md
-    grep -q " /tmp/md " /proc/mounts || mount -t ext4 -o ro,noload /dev/block/by-name/oem /tmp/md 2>/dev/null
+    mdp=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk '$2=="/metadata" {print $1; exit}')
+    mdp=/dev/block/by-name/$(basename "${mdp:-metadata}")
+    [ -e "$mdp" ] || fail "the partition with /data's key ($mdp) is not there"
+    grep -q " /tmp/md " /proc/mounts || mount -t ext4 -o ro,noload "$mdp" /tmp/md 2>/dev/null || fail "cannot read $mdp"
     grep -q " $K/tmp/md " /proc/mounts || mount -o bind,ro /tmp/md $K/tmp/md
     log "ready"
 }
