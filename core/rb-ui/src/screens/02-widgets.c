@@ -271,7 +271,21 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
     if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);
     int bat = rb_get_int("battery", 0);
     char cap[16];   /* on the phone the kernel's own fuel gauge, the same file the Battery add-on shows */
-    if (live && !rb_read_line(rb_get("battery_file", "/sys/class/power_supply/battery/capacity"), cap, sizeof cap))
+    static char gauge[300];   /* "battery" in Android kernels; each driver's own name in mainline: found by its type */
+    if (live && !gauge[0]) {
+        snprintf(gauge, sizeof gauge, "/sys/class/power_supply/battery/capacity");
+        DIR *d = access(gauge, F_OK) ? opendir("/sys/class/power_supply") : NULL;
+        struct dirent *de;
+        while (d && (de = readdir(d))) {
+            char p[300], ty[16];
+            snprintf(p, sizeof p, "/sys/class/power_supply/%.200s/type", de->d_name);
+            if (de->d_name[0] == '.' || rb_read_line(p, ty, sizeof ty) || strcmp(ty, "Battery")) continue;
+            snprintf(gauge, sizeof gauge, "/sys/class/power_supply/%.200s/capacity", de->d_name);
+            break;
+        }
+        if (d) closedir(d);
+    }
+    if (live && !rb_read_line(rb_get("battery_file", gauge), cap, sizeof cap))
         bat = atoi(cap);
     char b[48];
     snprintf(b, sizeof b, "%s %d%%", bat > 75 ? LV_SYMBOL_BATTERY_FULL : bat > 50 ? LV_SYMBOL_BATTERY_3

@@ -1,8 +1,21 @@
 # A mainline kernel for RobustBoot (analysis, 2026-12-19)
 
-**Status 2026-12-23**: branch `robustboot-mainline` of this repository, source and first configuration in
-`families/xiaomi/mi8937/kernel-mainline/`. Nothing built yet. Rules: started with `fastboot boot` only, never flashed;
-4.19 RobustBoot stays in boot and recovery; `main` and the releases stay on 4.19.
+**Status 2026-12-23**: Linux 7.1.3 starts on santoni from RAM (`fastboot boot`), with the RobustBoot 0.5.8 ramdisk.
+Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh` there. Kernel: branch
+`robustboot-mainline` of github.com/srisurya97/linux.
+
+| Seen working on santoni | Not working, or not tried |
+|---|---|
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions | /data unlock (no /dev/qseecom, "/data unlock" below) |
+| RobustBoot's screens on the bootloader's framebuffer, right colours | Wi-Fi (switched off in this build) |
+| battery level, temperatures, keys and touch found by the kernel | touch and keys by hand, brightness, charging, USB host |
+| the last kernel's log, across 4.19 and mainline | kexec; ugg |
+
+- Splash memory is at 0x90000000 (picture at 0x90001000) in the Android tree too; `splash_region@83000000` is only a name.
+- The bootloader leaves CPU cluster 0 (CPUs 1-4 here) on the 19.2 MHz crystal with its PLL not set up. The driver knew
+  neither: those CPUs ran 80 times slower. Moving them to the PLL without setting it up first stops the phone
+  (test 3). The fix (test 4: PLL set up as the Android kernel does) is built, not started yet.
+- Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery; `main` and releases stay on 4.19.
 
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
 what would it cost? Nothing here is built or tested yet; facts marked *phone* were read from santoni (0.3.1, 4.19).

@@ -140,7 +140,9 @@ echo "backup_dir=$BK"
 echo "today=$(date +%F)"
 echo "time=$(date +%H:%M)"
 echo "timezone=$(date +%Z)"
-echo "battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo 0)"
+bat=/sys/class/power_supply/battery   # mainline kernels: each driver's own name, found by its type
+[ -d $bat ] || bat=$(dirname "$(grep -lx Battery /sys/class/power_supply/*/type 2>/dev/null | head -1)")
+echo "battery=$(cat $bat/capacity 2>/dev/null || echo 0)"
 ls /sys/fs/pstore/console-ramoops* >/dev/null 2>&1 && echo "pstore=Last boot's log saved" || echo "pstore=No log from the last boot"
 # A partition a boot item uses is never storage: the recovery mounts the SD card's first partition at the SD path
 # whatever it is (after a multi-boot install: another system's own). Unmounted, and a free partition with an ordinary

@@ -30,6 +30,8 @@ fi
 # The log of the kernel that ran before this start (pstore, in RAM: the next start overwrites it) is kept in /cache, the
 # newest 8: a kernel that does not start, however often the phone restarts, leaves its last words here (Logs)
 sh /system/bin/rb-crashlog.sh >> $SL 2>&1
+# A kernel with a text console (mainline) writes its messages over the picture: they stay in dmesg only
+for v in /sys/class/vtconsole/vtcon*; do case "$(cat $v/name 2>/dev/null)" in *"frame buffer"*) echo 0 > $v/bind ;; esac; done
 S="--fb $FB --fb-format $FBF"
 /system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
 SPLASH=$!
