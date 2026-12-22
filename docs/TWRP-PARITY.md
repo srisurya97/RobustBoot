@@ -118,4 +118,5 @@ format profiles every 4.19 kernel can mount, multi-device framework.
 Factory reset and Advanced wipe's "data" remove everything in /data except `media` (the user's files) and what leads to
 the key those files are encrypted with (`WIPE_KEEP` in rb-do.sh): vold's keys, LockSettings, the synthetic password and
 keystore. So Android's screen lock stays. It refuses, before removing anything, when one of these is missing or when
-Android has more than one user. Format data removes everything, with a new encryption key.
+Android has more than one user. Advanced wipe's "internal storage" removes everything in
+/data (files, apps, settings), with a new encryption key; it also works when /data does not open.

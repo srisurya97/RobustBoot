@@ -45,9 +45,9 @@ static lv_obj_t *build_unlock(void) {
         lv_obj_set_flex_grow(rs, 1);
         lv_obj_add_event_cb(rs, unlock_now_cb, LV_EVENT_CLICKED, NULL);   /* rb-do.sh unlock-data */
         if (internal >= 0) {
-            lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format data", C_CARD, C_RED, 76);
+            lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Wipe", C_CARD, C_RED, 76);
             lv_obj_set_flex_grow(f, 1);
-            on_pick(f, SCR_FORMAT, &sel_stor, internal);
+            on_tap(f, SCR_WIPE_ADV);
         }
     }
     return s;

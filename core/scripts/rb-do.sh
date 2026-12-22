@@ -307,17 +307,17 @@ op_wipe_list() {   # advanced wipe, TWRP's options: dalvik cache data internal s
     say "title Advanced wipe"; IN_LIST=1
     . /rb/device.env
     for w_ in "$@"; do case $w_ in dalvik|cache|data|internal|sd|usb) ;; *) fail "cannot wipe $w_" ;; esac; done
-    for w_ in dalvik internal sd usb data cache; do
+    # internal is everything in /data (apps, settings, the user's files): a new, empty one, which also works when the old one
+    # does not open. It includes data, the ART cache and /cache
+    case " $* " in *" internal "*) all=1 ;; *) all="" ;; esac
+    for w_ in sd usb internal dalvik data cache; do
         case " $* " in *" $w_ "*) ;; *) continue ;; esac
+        case $w_ in dalvik|data|cache) [ -z "$all" ] || continue ;; esac
         case $w_ in
+        internal) op_wipe_data ;;
         dalvik) case " $* " in *" data "*) ;; *) op_wipe_dalvik ;; esac ;;   # part of data
         cache) op_wipe_cache ;;
         data) op_wipe_android ;;
-        internal)
-            say "step Internal storage"
-            grep -q " /data " /proc/mounts || fail "/data is not mounted"
-            [ ! -s /tmp/rb-data-locked ] || fail "internal storage is behind Android's screen lock: unlock it first (Storage)"
-            empty_dir "$STORAGE_INTERNAL" || fail "cannot empty $STORAGE_INTERNAL"; say "ok internal storage is empty" ;;
         sd|usb) [ $w_ = sd ] && { m=$STORAGE_SD; nm="The SD card"; } || { m=$STORAGE_USB; nm="The USB drive"; }
             say "step $nm"
             grep -q " $m " /proc/mounts || fail "$nm is not mounted"
@@ -349,9 +349,9 @@ prune() {   # root, folder below it ("" = root itself): all but WIPE_KEEP and th
 op_wipe_android() {   # root: /data (tests give another folder)
     r_=${1:-/data}
     say "title Wipe Android's data"
-    [ -n "$1" ] || grep -q " /data " /proc/mounts || fail "/data is not open: unlock it first (Storage), or use Format data"
+    [ -n "$1" ] || grep -q " /data " /proc/mounts || fail "/data is not open: unlock it first (Storage), or wipe internal storage too"
     if [ -d $r_/unencrypted ]; then   # encrypted files: only when everything that leads to their key is really there
-        grep -q "system's file key" /tmp/rb-data-locked 2>/dev/null && fail "Android's own folders could not be opened: use Format data"
+        grep -q "system's file key" /tmp/rb-data-locked 2>/dev/null && fail "Android's own folders could not be opened: only wiping internal storage too works"
         for k_ in unencrypted/key misc/vold/user_keys/ce/0 misc/vold/user_keys/de/0 misc/keystore/persistent.sqlite system/locksettings.db system_de/0/spblob; do
             [ -e $r_/$k_ ] || fail "$k_ is missing: your files could not be opened afterwards. Nothing was wiped"
         done
@@ -371,7 +371,7 @@ op_factory_reset() {
     say "done Android starts with its setup; your files are kept"
 }
 op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption key removed (a new one is made at boot)
-    say "title Format data"
+    say "title Wipe internal storage"
     d=$(dev_of userdata) || fail "no userdata partition"
     guard $d
     md=$(dev_of oem)   # /metadata on this layout is a named partition; the key folder is deleted, the partition kept
@@ -2291,7 +2291,7 @@ fi
 case $cmd in
 flash)   [ $# = 2 ] || fail "usage: flash <image> <partition>"; op_flash "$@" ;;
 format)  [ $# -ge 2 ] || fail "usage: format <partition> <fs> [label]"; op_format "$@" ;;
-wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset ;; format-data) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
+wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset ;; everything) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
 backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
 restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;

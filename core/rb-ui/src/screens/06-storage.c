@@ -141,7 +141,7 @@ static lv_obj_t *build_storage(void) {
                 lv_obj_set_flex_grow(u, 1);
                 on_tap(u, SCR_UNLOCK);
             }
-            if (!op) {   /* another system's data is formatted from Systems, with its system */
+            if (!op && strcmp(st->kind, "internal")) {   /* internal storage: Wipe; another system's data: with its system */
                 lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
                 lv_obj_set_flex_grow(f, 1);
                 on_pick(f, SCR_FORMAT, &sel_stor, k);
@@ -545,7 +545,7 @@ static lv_obj_t *build_flash(void) {
 static bool fmt_internal;
 static char fmt_dev[64], fmt_fs[16];
 static void format_go(void) {
-    if (fmt_internal) op_run(SCR_STORAGE, "wipe", "format-data", NULL);   /* everything in /data, its encryption key too */
+    if (fmt_internal) op_run(SCR_STORAGE, "wipe", "everything", NULL);   /* everything in /data, its encryption key too */
     else if (fmt_dev[0]) op_run(SCR_STORAGE, "format", fmt_dev, fmt_fs, NULL);
 }
 

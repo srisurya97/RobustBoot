@@ -1,14 +1,8 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Wipe (TWRP: Wipe, Advanced Wipe, Format Data, Wipe Encryption) ---------- */
 
-static const char *files_locked(void);
 static void wipe_data_go(void) { op_run(SCR_WIPE, "wipe", "data", NULL); }
 
-static int internal_storage(void) {
-    nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
-    for (int k = 0; k < nstor; k++) if (!strcmp(STOR[k].kind, "internal")) return k;
-    return -1;
-}
 static lv_obj_t *build_wipe(void) {
     lv_obj_t *s = scroll_screen("Wipe", SCR_HOME);
     lv_obj_t *f = card(s);
@@ -23,23 +17,17 @@ static lv_obj_t *build_wipe(void) {
     wrap_text(c, "Choose what goes: ART cache, cache, data, internal storage, SD card, USB drive.", &lv_font_montserrat_20, C_MUTED);
     on_tap(button(c, LV_SYMBOL_LIST "  Advanced wipe", C_CARD2, C_TEXT, 76), SCR_WIPE_ADV);
 
-    lv_obj_t *d = card(s);
-    text(d, "Format data", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(d, "Everything in /data goes, your files too, with a new encryption key. For a /data that does not open, or before another system.",
-              &lv_font_montserrat_20, C_MUTED);
-    int in = internal_storage();
-    lv_obj_t *fb = button(d, LV_SYMBOL_WARNING "  Format data", C_CARD2, C_RED, 76);
-    if (in >= 0) on_pick(fb, SCR_FORMAT, &sel_stor, in);
     return s;
 }
 
-/* Advanced wipe: TWRP's list. Data leaves internal storage (rb-do.sh op_wipe_android) */
+/* Advanced wipe: TWRP's list. Data leaves the user's files (rb-do.sh op_wipe_android); internal storage is everything in
+ * /data, those files, apps and settings, and works on a /data that does not open */
 static bool wv[6];
 enum { W_DALVIK, W_CACHE, W_DATA, W_INTERNAL, W_SD, W_USB };
 static void wipe_adv_cb(lv_event_t *e) {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
     wv[i] = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
-    if (i == W_DATA) lv_async_call(go_now, (void *)(intptr_t)SCR_WIPE_ADV);   /* the ones it includes */
+    if (i == W_INTERNAL) lv_async_call(go_now, (void *)(intptr_t)SCR_WIPE_ADV);   /* the ones it includes */
 }
 static void wipe_adv_go(void) {
     static const char *const names[6] = {"dalvik", "cache", "data", "internal", "sd", "usb"};
@@ -75,13 +63,12 @@ static lv_obj_t *build_wipe_adv(void) {
         if (!strcmp(STOR[k].kind, "sd")) sd = STOR[k].mounted;
         if (!strcmp(STOR[k].kind, "usb")) usb = STOR[k].mounted;
     }
-    bool files = in && !files_locked(), all = wv[W_DATA];
+    bool all = wv[W_INTERNAL];
     lv_obj_t *c = card(s);
     wipe_adv_row(c, W_DALVIK, "dalvik / ART cache", in ? "rebuilt at the next start" : "needs /data unlocked", in, all);
-    wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, false);
-    wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : "needs /data unlocked", in, false);
-    wipe_adv_row(c, W_INTERNAL, "internal storage", files ? "your photos, downloads and files" :
-                 in ? "behind Android's screen lock: unlock it first" : "needs /data unlocked", files, false);
+    wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, all);
+    wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : "needs /data unlocked", in, all);
+    wipe_adv_row(c, W_INTERNAL, "internal storage", "everything: your files, apps and settings", true, false);
     wipe_adv_row(c, W_SD, "SD card", sd ? "everything on it, backups too" : "not there", sd, false);
     wipe_adv_row(c, W_USB, "USB drive", usb ? "everything on it" : "not there", usb, false);
     slide_do(slide_to(s, "slide to wipe"), wipe_adv_go);
