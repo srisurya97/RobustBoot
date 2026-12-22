@@ -10,6 +10,7 @@
 #include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <dirent.h>
+#include "touch.h"
 #include "orient.h"
 #include "settings.h"
 #include "adb.h"

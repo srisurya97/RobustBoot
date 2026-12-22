@@ -51,11 +51,12 @@ static lv_obj_t *setting_switch_as_is(lv_obj_t *p, const char *title, const char
 static void flag_switch_cb(lv_event_t *e) {
     *(bool *)lv_event_get_user_data(e) = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
 }
-static lv_obj_t *flag_switch(lv_obj_t *p, const char *title, const char *sub, bool *v) {
+static lv_obj_t *flag_switch_as_is(lv_obj_t *p, const char *title, const char *sub, bool *v) {
     lv_obj_t *r = toggle_row(p, title, sub, *v);
     lv_obj_add_event_cb(lv_obj_get_child(r, -1), flag_switch_cb, LV_EVENT_VALUE_CHANGED, v);
     return r;
 }
+#define flag_switch(p, title, sub, v) flag_switch_as_is(p, OWN(title), OWN(sub), v)
 /* A setting with a few values: each tap steps to the next, kept in the settings file */
 typedef struct { const char *key; const char *const *vals, *const *labels; int n; } cycle_def;
 static const char *cfg(const char *key, const char *def) { return rb_setting_str(key, rb_get(key, def)); }
@@ -83,7 +84,7 @@ static lv_obj_t *cycle_row_as_is(lv_obj_t *p, const char *title, const cycle_def
 static lv_obj_t *pinned_bar;
 static lv_obj_t *scroll_screen(const char *title, int back) {
     lv_obj_t *s = screen_base();
-    lv_obj_set_scrollable(s, true);
+    scrolls_here(s);
     lv_obj_set_scroll_dir(s, LV_DIR_VER);
     status_bar(s, title, back);
     lv_obj_t *bar = lv_obj_get_child(s, -1);
@@ -116,10 +117,11 @@ static void nav_home_cb(lv_event_t *e) { (void)e; lv_async_call(nav_home_do, NUL
 
 static bool scr_has_navbar(lv_obj_t *s, int scr) {
     switch (scr) {   /* full-screen / self-contained flows have no room (or no need) for it */
-    case SCR_SPLASH: case SCR_BOOTING: case SCR_OP: case SCR_TERMINAL:
+    case SCR_SPLASH: case SCR_BOOTING: case SCR_OP:
     case SCR_HOME: case SCR_LOCK: case SCR_BOOTMENU:   /* top-level / full-screen: their own roots, no Back/Home */
     case SCR_WIPE_CONFIRM: case SCR_PART_SHEET:   /* a dimmed sheet rises over these; a floating bar would sit on it */
         return false;
+    case SCR_TERMINAL: return true;   /* build_terminal leaves the room, keyboard shown or not */
     default: break;
     }
     /* a screen whose bottom is a full on-screen keyboard: skip, the keyboard owns that space */
@@ -147,12 +149,12 @@ static lv_obj_t *nav_button(lv_obj_t *bar, const char *sym, const char *label, l
  * lands at the same screen place whatever the (possibly large) top padding a scroll screen set. */
 static void add_nav_bar(lv_obj_t *s, int scr) {
     if (!scr_has_navbar(s, scr)) return;
-    lv_obj_set_style_pad_bottom(s, lv_obj_get_style_pad_bottom(s, 0) + NAVBAR_H + 14, 0);
+    if (scr != SCR_TERMINAL) lv_obj_set_style_pad_bottom(s, lv_obj_get_style_pad_bottom(s, 0) + NAVBAR_H + 14, 0);
 
     lv_obj_t *bar = box(s, C_CARD, 0);
     lv_obj_set_floating(bar, true);
     lv_obj_set_size(bar, W, NAVBAR_H);
-    lv_obj_set_pos(bar, -PAD, H - NAVBAR_H - lv_obj_get_style_pad_top(s, 0));
+    lv_obj_set_pos(bar, -lv_obj_get_style_pad_left(s, 0), H - NAVBAR_H - lv_obj_get_style_pad_top(s, 0));
     lv_obj_set_style_border_width(bar, 1, 0);
     lv_obj_set_style_border_color(bar, lv_color_hex(C_LINE), 0);
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);

@@ -80,7 +80,7 @@ static lv_obj_t *build_logs(void) {
     lv_obj_t *code = box(k, C_BG, 12);
     lv_obj_set_size(code, LV_PCT(100), 560);
     lv_obj_set_style_pad_all(code, 14, 0);
-    lv_obj_set_scrollable(code, true);
+    scrolls_here(code);
     lv_obj_set_scroll_dir(code, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(code, LV_SCROLLBAR_MODE_AUTO);
     static char klog[8192];

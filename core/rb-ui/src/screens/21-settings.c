@@ -169,6 +169,7 @@ static lv_obj_t *build_settings(void) {
         lv_obj_set_flex_grow(b, 1);
         lv_obj_add_event_cb(b, orientation_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
+    wrap_text(c, "Brightness", &lv_font_montserrat_24, C_TEXT);
     lv_obj_t *br = row(c, 12);
     text(br, LV_SYMBOL_IMAGE, &lv_font_montserrat_24, C_MUTED);
     lv_obj_t *sl = lv_slider_create(br);

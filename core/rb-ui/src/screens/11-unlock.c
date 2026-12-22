@@ -33,6 +33,7 @@ static lv_obj_t *build_unlock(void) {
     if (busy) return s;
     if (lk) {
         snprintf(t, sizeof t, LV_SYMBOL_EYE_OPEN "  Enter %s", lk);
+        cred_part[0] = 0;
         on_tap(button(s, t, C_ACCENT, 0xffffff, 76), SCR_UNLOCK_FILES);
     }
     if (!open && plain)
@@ -72,12 +73,12 @@ static void cred_ok_cb(lv_event_t *e) {
     if (fd >= 0) close(fd);
     lv_textarea_set_text(cred_ta, "");
     if (!ok) { lv_label_set_text(cred_msg, "Could not write it"); return; }
-    op_run(SCR_STORAGE, "unlock-files", NULL);
+    op_run(SCR_STORAGE, "unlock-files", cred_part[0] ? cred_part : NULL, NULL);
 }
 static lv_obj_t *keyboard(lv_obj_t *s, lv_obj_t *ta);
 static lv_obj_t *build_unlock_files(void) {
     lv_obj_t *s = screen_base();
-    const char *k = files_locked();
+    const char *k = files_locked_in(cred_part[0] ? cred_part : NULL);
     if (!k) k = "PIN";
     bool word = !strcmp(k, "password"), pattern = !strcmp(k, "pattern");
     char t[200];

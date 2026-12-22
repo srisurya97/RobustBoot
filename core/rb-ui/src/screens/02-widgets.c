@@ -7,6 +7,13 @@ static int accent_now(void) {   /* saved by name, so a longer list later keeps t
     return 0;
 }
 static void theme_load(void) { theme_set(false, ACCENTS[accent_now()].c); }
+static void theme_widgets(void) {   /* LVGL's own widgets (tick boxes, switches, keys) in the accent too; before a screen is built */
+    static uint32_t have = 1;
+    lv_display_t *d = lv_display_get_default();
+    if (!d || have == C_ACCENT) return;
+    have = C_ACCENT;
+    lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(C_ACCENT), lv_color_hex(C_RED), true, LV_FONT_DEFAULT));
+}
 
 static lv_obj_t *box(lv_obj_t *parent, uint32_t bg, int radius) {
     lv_obj_t *o = lv_obj_create(parent);
@@ -23,6 +30,13 @@ static lv_obj_t *box(lv_obj_t *parent, uint32_t bg, int radius) {
     }
     lv_obj_set_scrollable(o, false);
     return o;
+}
+
+/* A pane that scrolls: it takes the finger itself. box() makes layout untouchable, so a drag that did not start on one of
+ * its buttons or tick boxes used to go past the pane and scroll nothing. */
+static void scrolls_here(lv_obj_t *o) {
+    lv_obj_set_scrollable(o, true);
+    lv_obj_set_clickable(o, true);
 }
 
 static lv_obj_t *column(lv_obj_t *o, int gap) {

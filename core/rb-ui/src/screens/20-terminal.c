@@ -250,6 +250,7 @@ static lv_obj_t *build_terminal(void) {
     lv_obj_t *s = screen_base();
     lv_obj_set_style_pad_hor(s, 8, 0);
     lv_obj_set_style_pad_row(s, 10, 0);
+    lv_obj_set_style_pad_bottom(s, NAVBAR_H + 8, 0);   /* the Back and Home bar, under the keyboard */
     lv_obj_set_scrollable(s, false);
     status_bar(s, "Terminal", SCR_HOME);
 

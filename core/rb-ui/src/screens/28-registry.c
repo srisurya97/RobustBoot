@@ -37,11 +37,23 @@ static void op_wipe_caches_cb(lv_event_t *e) {   /* /cache (RobustBoot's own kep
     (void)e;
     op_start(op_back, "sh /system/bin/rb-do.sh wipe cache && sh /system/bin/rb-do.sh wipe dalvik");
 }
+/* Cancel, where the operation says it can stop (rb-do.sh can_cancel): a second tap is the answer to "sure?" */
+static int op_stop;   /* 0 no, 1 asked once, 2 stopping (set back by op_start) */
+static void op_cancel_cb(lv_event_t *e) {
+    (void)e;
+    if (++op_stop >= 2) {
+        op_stop = 2;
+        int fd = open("/tmp/rb-op.cancel", O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        if (fd >= 0) close(fd);
+    }
+    lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
+}
 static lv_obj_t *build_op(void) {
     lv_obj_t *s = scroll_screen("Working", -1);
     char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
     static char oks[24][200];
     int nok = 0, pct = -1;
+    bool can_stop = false;
     FILE *f = live ? fopen("/tmp/rb-op.status", "r") : NULL;
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
@@ -51,6 +63,7 @@ static lv_obj_t *build_op(void) {
         else if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
         else if (!strncmp(line, "done ", 5)) snprintf(done, sizeof done, "%s", line + 5);
         else if (!strncmp(line, "progress ", 9)) pct = atoi(line + 9);
+        else if (!strncmp(line, "cancel ", 7)) can_stop = line[7] == '1';
         else if (!strncmp(line, "watch ", 6)) snprintf(disk, sizeof disk, "%.23s", line + 6);
     }
     if (f) fclose(f);
@@ -110,9 +123,10 @@ static lv_obj_t *build_op(void) {
         lv_obj_set_width(t, 1);
         if (!op_timer) op_timer = lv_timer_create(op_poll_cb, 500, NULL);
     } else if (why[0]) {
-        lv_obj_t *t = wrap_text(c, why, &lv_font_montserrat_24, C_RED);
+        bool cancelled = !strncmp(why, "Cancelled", 9);
+        lv_obj_t *t = wrap_text(c, why, &lv_font_montserrat_24, cancelled ? C_AMBER : C_RED);
         lv_obj_set_width(t, LV_PCT(100));
-        if (step[0]) {
+        if (step[0] && !cancelled) {
             char at[240];
             snprintf(at, sizeof at, "During: %s", step);
             wrap_text(c, at, &lv_font_montserrat_20, C_MUTED);
@@ -120,6 +134,12 @@ static lv_obj_t *build_op(void) {
     } else {
         lv_obj_t *t = wrap_text(c, done[0] ? done : "Finished", &lv_font_montserrat_24, C_GREEN);
         lv_obj_set_width(t, LV_PCT(100));
+    }
+    if (!ended && (can_stop || op_stop == 2)) {
+        lv_obj_t *cb = button(s, op_stop == 2 ? "Stopping ..." : op_stop == 1 ? "Tap again to cancel" : LV_SYMBOL_CLOSE "  Cancel",
+                              op_stop == 1 ? C_RED : C_CARD, op_stop == 1 ? 0xffffff : C_TEXT, 80);
+        if (op_stop < 2) lv_obj_add_event_cb(cb, op_cancel_cb, LV_EVENT_CLICKED, NULL);
+        else lv_obj_set_clickable(cb, false);
     }
     if (op_show_log) {
         if (live) log_card(s, "/tmp/rb-op.log", op_log_from, ended ? 40 : 14, op_log_cb);
@@ -276,6 +296,7 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"system-name", build_item_name},
     {"unlock-files", build_unlock_files},
     {"credits", build_credits},
+    {"advanced-wipe", build_wipe_adv},
     {"splash", build_splash},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */

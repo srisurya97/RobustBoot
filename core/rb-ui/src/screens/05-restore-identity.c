@@ -141,10 +141,12 @@ static bool op_busy(void) {
     int pid = atoi(b);
     return pid > 0 && kill(pid, 0) == 0;
 }
+static int op_stop;
 static void op_start(int back, const char *cmd) {
     op_back = back;
     op_was_install = false;   /* an install sets it after starting */
     op_reloaded = false;
+    op_stop = 0;
     op_t0 = 0;
     op_disk[0] = 0;
     if (live && op_busy()) {   /* one operation at a time (rb-do.sh refuses a second): the running one is shown */

@@ -2,56 +2,41 @@ From: RobustBoot
 Subject: [PATCH] adbd: serve modern `adb sideload` (sideload-host block protocol)
 
 Ubuntu's android-tools 4.2.2 adbd only has the old push-model "recover:" sideload, which a modern host adb never
-uses -- it speaks the block-based "sideload-host" protocol. Add the device side of that protocol so
-`adb sideload <file.zip>` works, depositing into /tmp/rb-sideload/package.zip (the folder the Sideload screen
-already watches and auto-installs). Additive; shell/sync/push and "recover:" are untouched.
+uses -- it speaks the block-based "sideload-host" protocol. The service hands its socket to /rb/bin/rb-sideload,
+which streams the zip into the installer as TWRP does. Additive; shell/sync/push and "recover:" are untouched.
 ---
 --- a/core/adbd/services.c
 +++ b/core/adbd/services.c
-@@ -78,6 +78,42 @@
+@@ -78,6 +78,28 @@
  }
  #else
  extern int recovery_mode;
 +
 +/* RobustBoot: device side of modern `adb sideload` (the "sideload-host" block protocol). The host opens
-+ * "sideload-host:<size>:<blocksize>"; we drive it, asking for blocks 0..N-1 in order (an 8-byte, zero-padded
-+ * decimal block number), reading each block back (blocksize bytes, or the remainder for the last), and appending
-+ * it to /tmp/rb-sideload/package.zip -- the folder RobustBoot's Sideload screen already watches and auto-installs.
-+ * "DONEDONE" ends the stream. Additive: shell/sync/push and the old "recover:" path are untouched. */
++ * "sideload-host:<size>:<blocksize>"; /rb/bin/rb-sideload does the rest on that socket (core/rb-sideload): the zip
++ * appears as a file whose blocks are read over adb, and is installed from there. */
 +static void sideload_host_service(int s, void *cookie)
 +{
-+    char *arg = (char *) cookie;
-+    long long size = 0;
-+    int block = 0;
-+    if (sscanf(arg, "%lld:%d", &size, &block) != 2) { free(arg); adb_close(s); return; }
++    char *arg = (char *) cookie, fd[16], size[32], block[16];
++    long long sz = 0;
++    int bl = 0, st;
++    pid_t pid;
++    if (sscanf(arg, "%lld:%d", &sz, &bl) != 2 || sz <= 0 || bl <= 0) { free(arg); adb_close(s); return; }
 +    free(arg);
-+    if (size <= 0 || block <= 0) { adb_close(s); return; }
-+    adb_mkdir("/tmp/rb-sideload", 0755);
-+    int fd = adb_creat("/tmp/rb-sideload/package.zip", 0644);
-+    if (fd < 0) { adb_close(s); return; }
-+    char *buf = malloc((size_t) block);
-+    if (!buf) { adb_close(fd); adb_close(s); return; }
-+    long long nblocks = (size + block - 1) / block;
-+    int ok = 1;
-+    long long i;
-+    for (i = 0; i < nblocks; i++) {
-+        char req[16];
-+        snprintf(req, sizeof req, "%08u", (unsigned) i);
-+        if (writex(s, req, 8)) { ok = 0; break; }       /* ask the host for block i */
-+        long long want = (i == nblocks - 1) ? (size - i * (long long) block) : block;
-+        if (readx(s, buf, (size_t) want)) { ok = 0; break; }
-+        if (writex(fd, buf, (size_t) want)) { ok = 0; break; }
++    snprintf(fd, sizeof fd, "%d", s); snprintf(size, sizeof size, "%lld", sz); snprintf(block, sizeof block, "%d", bl);
++    pid = fork();
++    if (pid == 0) {
++        fcntl(s, F_SETFD, 0);
++        execl("/rb/bin/rb-sideload", "rb-sideload", fd, size, block, (char *) 0);
++        _exit(127);
 +    }
-+    if (ok) writex(s, "DONEDONE", 8);
-+    free(buf);
-+    adb_close(fd);
++    if (pid > 0) while (waitpid(pid, &st, 0) < 0 && errno == EINTR) ;
 +    adb_close(s);
-+    if (ok) { int d = adb_creat("/tmp/rb-sideload/package.zip.done", 0644); if (d >= 0) adb_close(d); }
 +}
  
  static void recover_service(int s, void *cookie)
  {
-@@ -449,6 +485,10 @@
+@@ -449,6 +471,10 @@
          ret = create_service_thread(framebuffer_service, 0);
      } else if(recovery_mode && !strncmp(name, "recover:", 8)) {
          ret = create_service_thread(recover_service, (void*) atoi(name + 8));

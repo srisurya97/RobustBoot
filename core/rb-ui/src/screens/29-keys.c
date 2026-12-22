@@ -66,6 +66,7 @@ bool rb_ui_type(uint32_t c) {   /* a character, or 8 (Backspace), 127 (Delete), 
 int rb_ui_splash_screen(void) { return current = SCR_SPLASH; }
 
 lv_obj_t *rb_ui_build(int i) {
+    theme_widgets();
     npicks = 0;
     /* While locked only the lock screen and the boot menu are built */
     if (locked && i != SCR_LOCK && i != SCR_BOOTMENU && i != SCR_BOOTING) {

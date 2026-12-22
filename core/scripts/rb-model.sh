@@ -164,6 +164,10 @@ for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card us
     kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
     echo "storage=$name|$path|$kind"
 done
+# the other installed Androids' internal storage (rb-do.sh unlock-data)
+while IFS='|' read -r od _ _ nm; do
+    grep -q " /mnt/rbos/$od " /proc/mounts && echo "storage=$nm storage|/mnt/rbos/$od/media/0|os"
+done 2>/dev/null < /tmp/rb-osdata
 # Every other partition with files is storage too: on the SD card and USB drives, each partition with an ordinary
 # filesystem (not one a system uses) is mounted at /mnt/rb/<name>; on any disk, one mounted from Partitions
 # (Mount, /mnt/rb/<name>) is listed. The SD card's and USB drive's first ones are above already.
@@ -181,8 +185,14 @@ for bd in /sys/block/mmcblk* /sys/block/sd*; do
         case $t in vfat|exfat|ext4|f2fs) mkdir -p /mnt/rb/$pn; mount -t $t $d /mnt/rb/$pn 2>/dev/null || rmdir /mnt/rb/$pn ;; esac
     done
 done
-awk '$2 ~ "^/mnt/rb/[^/]+$" {print $1, $2}' /proc/mounts | while read -r d m; do
-    pn=${m#/mnt/rb/}; item_part "$pn" && continue
+# what was mounted by hand (Partitions, Mount: rb-do.sh) is listed wherever it is mounted, a system's partition too
+{ awk '$2 ~ "^/mnt/rb/[^/]+$" {print $1, $2, substr($2, 9), "-"}' /proc/mounts
+  while read -r pn; do
+      d=$($BB readlink -f "$BYNAME/$pn" 2>/dev/null); [ -n "$d" ] || continue
+      awk -v d="/${d##*/}" -v n="$pn" 'substr($1, length($1) - length(d) + 1) == d {print $1, $2, n, "hand"; exit}' /proc/mounts
+  done < /tmp/rb-mounted; } 2>/dev/null | sort -k4,4r | awk '!s[$2]++' | while read -r d m pn by; do
+    case $m in "$STORAGE_SD"|"$STORAGE_USB"|/data) continue ;; esac
+    [ "$by" = hand ] || ! item_part "$pn" || continue
     pd=$(dirname "$(readlink -f /sys/class/block/$(basename $(readlink -f $d)))")
     case $(basename $pd) in
     mmcblk*) [ "$(cat $pd/device/type 2>/dev/null)" = SD ] && where="SD card" || where="internal" ;;

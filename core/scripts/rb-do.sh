@@ -49,8 +49,10 @@ export MKE2FS_CONFIG=/rb/etc/mke2fs.conf
 
 # The log is shown live on the Operation screen: each step and result goes there too, with the time
 say() {
+    # one of several steps (wipe-list): its title and end are lines of the whole
+    [ -z "$IN_LIST" ] || case "$*" in "title "*) set -- "step ${*#title }" ;; "done "*) set -- "ok ${*#done }" ;; esac
     l="$*"; echo "$l" >> $ST
-    case $1 in
+    case ${l%% *} in
     title) echo "[$(date +%T)] == ${l#* }" ;;
     step) STEP=${l#* }; echo "[$(date +%T)] -> $STEP" ;;
     ok) echo "[$(date +%T)]    ok ${l#* }" ;;
@@ -61,14 +63,33 @@ fail() { echo "fail $*" >> $ST; echo "[$(date +%T)] FAIL $*" >> $LOG; exit 1; }
 run() { echo "[$(date +%T)] + $*" >> $LOG; "$@" >> $LOG 2>&1; }
 # dd that shows how far it is: the step gets "  45%" and the log a line, every 2 s. Measured by the bytes dd has
 # read (/proc/<pid>/io rchar), against the size of if=.
+# Cancel (rb-ui's button makes $CX): only while an operation says it can stop (can_cancel 1: backups, copies of files).
+# Writing a partition never can: half an image is worse than the one before.
+CX=/tmp/rb-op.cancel; CANCEL=0
+can_cancel() { CANCEL=$1; echo "cancel $1" >> $ST; }
+asked_to_stop() { [ "$CANCEL" = 1 ] && [ -e $CX ]; }
+finish() {   # pid of a background step: waits for it, or ends it when asked to stop (then 130)
+    while kill -0 $1 2>/dev/null; do
+        asked_to_stop && { kill $1 2>/dev/null; wait $1 2>/dev/null; return 130; }
+        sleep 0.3
+    done
+    wait $1
+}
+hash_of() {   # file or device [bytes]: its sha256 in $HASH, stoppable
+    { if [ -n "$2" ]; then exec $BB head -c "$2" "$1"; else exec cat "$1"; fi; } 2>/dev/null | sha256sum > /tmp/rb-op.hash &
+    finish $!; _hr=$?; HASH=$(cut -d' ' -f1 /tmp/rb-op.hash 2>/dev/null); rm -f /tmp/rb-op.hash
+    return $_hr
+}
 copy() {   # its variables are _c*: callers keep theirs (b, r, a ...)
     _csrc=""; for _ca in "$@"; do case $_ca in if=*) _csrc=${_ca#if=} ;; esac; done
     if [ -b "$_csrc" ]; then _ctotal=$(size_of "$_csrc"); else _ctotal=$(stat -c %s "$_csrc" 2>/dev/null); fi
     echo "[$(date +%T)] + dd $*" >> $LOG
     dd "$@" >> $LOG 2>&1 &
     _cpid=$!; _cbase=$STEP; _clast=-1
+    _ct=0
     while kill -0 $_cpid 2>/dev/null; do
-        sleep 2
+        asked_to_stop && { kill $_cpid 2>/dev/null; wait $_cpid 2>/dev/null; return 130; }
+        sleep 0.4; _ct=$(( (_ct + 1) % 5 )); [ $_ct = 0 ] || continue
         _cr=$(sed -n 's/^rchar: //p' /proc/$_cpid/io 2>/dev/null)
         [ -n "$_cr" ] && [ "${_ctotal:-0}" -gt 0 ] || continue
         _cpct=$((_cr * 100 / _ctotal)); [ $_cpct -gt 100 ] && _cpct=100
@@ -135,7 +156,7 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
         hd=/dev/block/$(basename $h)
         for m in $(awk -v d="$hd" -v e="/dev/$(basename $h)" '$1==d || $1==e {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
         # the unlocked /data's mapping keeps the partition busy: gone with its mount
-        [ "$(cat $h/dm/name 2>/dev/null)" = rbdata ] && run /rb/unlock/rb-dmkey unmap rbdata
+        hn=$(cat $h/dm/name 2>/dev/null); case $hn in rbdata*) run /rb/unlock/rb-dmkey unmap $hn ;; esac
     done
 }
 sha_of_dev() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
@@ -278,6 +299,34 @@ op_wipe_dalvik() {
     sync; say "done the ART cache is rebuilt at the next start (it takes longer once)"
 }
 
+empty_dir() {   # a mount point (or a folder of /data): everything in it goes, itself stays
+    [ -n "$1" ] && [ "$1" != / ] && [ -d "$1" ] || return 1
+    $BB find "$1" -mindepth 1 -maxdepth 1 -exec rm -rf {} + >> $LOG 2>&1
+}
+op_wipe_list() {   # advanced wipe, TWRP's options: dalvik cache data internal sd usb
+    say "title Advanced wipe"; IN_LIST=1
+    . /rb/device.env
+    for w_ in "$@"; do case $w_ in dalvik|cache|data|internal|sd|usb) ;; *) fail "cannot wipe $w_" ;; esac; done
+    for w_ in dalvik internal sd usb data cache; do   # data formats /data: what is in it goes first or not at all
+        case " $* " in *" $w_ "*) ;; *) continue ;; esac
+        case $w_ in
+        dalvik) case " $* " in *" data "*) ;; *) op_wipe_dalvik ;; esac ;;
+        cache) case " $* " in *" data "*) ;; *) op_wipe_cache ;; esac ;;   # a data wipe empties it too
+        data) op_wipe_data ;;
+        internal) case " $* " in *" data "*) continue ;; esac
+            say "step Internal storage"
+            grep -q " /data " /proc/mounts || fail "/data is not mounted"
+            [ ! -s /tmp/rb-data-locked ] || fail "internal storage is behind Android's screen lock: unlock it first (Storage)"
+            empty_dir "$STORAGE_INTERNAL" || fail "cannot empty $STORAGE_INTERNAL"; say "ok internal storage is empty" ;;
+        sd|usb) [ $w_ = sd ] && { m=$STORAGE_SD; nm="The SD card"; } || { m=$STORAGE_USB; nm="The USB drive"; }
+            say "step $nm"
+            grep -q " $m " /proc/mounts || fail "$nm is not mounted"
+            empty_dir "$m" || fail "cannot empty $m"; say "ok $nm is empty" ;;
+        esac
+    done
+    sync; IN_LIST=""
+    say "done wiped: $*"
+}
 op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption key removed (a new one is made at boot)
     say "title Factory reset"
     d=$(dev_of userdata) || fail "no userdata partition"
@@ -302,6 +351,16 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     say "done data wiped: Android starts with its setup"
 }
 
+backup_undo() {   # cancelled: what this backup wrote goes, finished partitions too: part of a backup must not pass for one
+    CANCEL=0; say "step Removing the unfinished backup"
+    for q in $made; do
+        rm -f "$dir/$q.img"
+        [ -f "$sums" ] && { grep -v "  $q.img\$" "$sums" > "$sums.new"; mv "$sums.new" "$sums"; }
+    done
+    [ -s "$sums" ] || rm -f "$sums"
+    rmdir "$dir" 2>/dev/null; sync
+    fail "Cancelled. The unfinished backup was removed."
+}
 op_backup() {
     dir=$1; shift
     say "title Back up $# partitions"
@@ -309,16 +368,23 @@ op_backup() {
     need=0; for p in "$@"; do d=$(dev_of "$p") || fail "no partition $p"; need=$((need + $(size_of $d))); done
     free=$(( $($BB df -k "$dir" | awk 'NR==2 {print $4}') * 1024 ))
     [ $need -lt $free ] || { rmdir "$dir" 2>/dev/null; fail "not enough space: $((need / 1048576)) MiB needed, $((free / 1048576)) MiB free"; }
-    sums=$dir/SHA256SUMS
+    sums=$dir/SHA256SUMS; made=""
+    can_cancel 1
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
         say "step $p"
-        copy if=$d of="$dir/$p.img" bs=1048576 || fail "read of $p failed"
-        h=$(sha256sum "$dir/$p.img" | cut -d' ' -f1)
-        [ "$(sha_of_dev $d $(stat -c %s "$dir/$p.img"))" = "$h" ] || fail "$p changed while it was read"
+        made="$made $p"
+        copy if=$d of="$dir/$p.img" bs=1048576 || { asked_to_stop && backup_undo; fail "read of $p failed"; }
+        say "step $p  (checking)"
+        hash_of "$dir/$p.img" || { asked_to_stop && backup_undo; fail "cannot read $p.img back"; }
+        h=$HASH
+        hash_of $d $(stat -c %s "$dir/$p.img") || { asked_to_stop && backup_undo; fail "read of $p failed"; }
+        [ "$HASH" = "$h" ] || fail "$p changed while it was read"
         grep -v "  $p.img\$" "$sums" > "$sums.new" 2>/dev/null; echo "$h  $p.img" >> "$sums.new"; mv "$sums.new" "$sums"
         say "ok $p $(( $(stat -c %s "$dir/$p.img") / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
     done
+    asked_to_stop && backup_undo
+    can_cancel 0
     sync
     say "done $# partitions in $dir"
 }
@@ -369,9 +435,13 @@ boot_back() {   # RobustBoot in boot again after an installer had the system's i
     say "ok RobustBoot is in boot again, read back and compared"
     rm -f /tmp/rb-keep-boot.img
 }
+op_sideload() {   # the zip on the computer, as a file (core/rb-sideload), with what the Sideload screen was set to
+    RB_WIPE_CACHE=$(sed -n 's/^wipe=//p' /tmp/rb-sideload.on 2>/dev/null); rm -f /tmp/rb-sideload.on   # once
+    TITLE="Sideload"; op_install "$1"
+}
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
-    say "title Install $(basename "$z")"
+    say "title ${TITLE:-Install $(basename "$z")}"
     [ -r "$z" ] || fail "cannot read $z"
     w=/tmp/rb-install; rm -rf $w; mkdir -p $w
     say "step Reading the installer"
@@ -1168,7 +1238,9 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
 dm_release() {   # unmount and remove every device-mapper device (TWRP's map of the super partition, a failed run's)
     for n in $($RBLP dm-list | awk '{print $1}'); do
         d=$(readlink -f /dev/block/mapper/$n 2>/dev/null)
-        for m in $(awk -v a="$d" -v b="/dev/block/mapper/$n" '$1==a || $1==b {print $2}' /proc/mounts | sort -r); do
+        # an unlocked /data (rbdata...) has no link there: found by its number
+        [ -n "$d" ] && [ -e "$d" ] || d=/dev/block/dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
+        for m in $(awk -v a="$d" -v b="/dev/block/mapper/$n" -v c="/dev/${d##*/}" '$1==a || $1==b || $1==c {print $2}' /proc/mounts | sort -r); do
             run umount $m || run umount -l $m
         done
         run $RBLP dm-remove $n || fail "cannot remove the mapping $n (in use?)"
@@ -1699,9 +1771,10 @@ encrypted_by() {   # partition: a system's metadata encryption has it (its key i
         rmdir $tm
     done
 }
+mounted_by_hand() { grep -qx "$1" /tmp/rb-mounted 2>/dev/null || echo "$1" >> /tmp/rb-mounted; }   # rb-model.sh lists it in Storage
 op_mount() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Mount $1"
-    [ -n "$(mnt_of $d)" ] && { say "done already mounted at $(mnt_of $d)"; return; }
+    [ -n "$(mnt_of $d)" ] && { mounted_by_hand "$1"; say "done already mounted at $(mnt_of $d)"; return; }
     f=$(fs_of $d)
     [ -n "$f" ] || { why=$(encrypted_by $1); fail "${why:-$1 holds no filesystem}"; }
     # where the fstab mounts this partition (userdata is /data there), else /mnt/rb/<name>
@@ -1712,11 +1785,13 @@ op_mount() {
     if [ "$($BB blockdev --getro $d 2>/dev/null)" = 1 ]; then
         o=ro; [ "$f" = ext4 ] && o=ro,noload
         mkdir -p $mp; run mount -t $f -o $o $d $mp || fail "mount failed (see the log)"
+        mounted_by_hand "$1"
         say "done mounted read-only at $mp (the write guard keeps $1 read-only)"
         return
     fi
     mkdir -p $mp; run mount -t $f $d $mp || fail "mount failed (see the log)"
-    say "done mounted at $mp"
+    mounted_by_hand "$1"
+    say "done mounted at $mp, listed in Storage"
 }
 op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with files, at the storage path
     case $1 in
@@ -1751,6 +1826,7 @@ op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with 
 op_unmount() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Unmount $1"
     unmount_dev $d; [ -z "$(mnt_of $d)" ] || fail "still in use"
+    [ -f /tmp/rb-mounted ] && { grep -vx "$1" /tmp/rb-mounted > /tmp/rb-mounted.n; mv /tmp/rb-mounted.n /tmp/rb-mounted; }
     say "done unmounted"
 }
 op_repair() {
@@ -1904,7 +1980,7 @@ op_modules_off() {
 # a path on a storage (SD card, USB, internal): inside it, or (with a second argument) the storage itself
 on_storage() {
     case "$1" in */../*|*/..|*/./*|*/.) return 1 ;; esac
-    for _r in $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"'); do
+    for _r in $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"') $(awk '$2 ~ "^/mnt/rb/[^/]+$" {print $2} $2 ~ "^/mnt/rbos/[^/]+$" {print $2 "/media/0"}' /proc/mounts); do
         case "$1" in "$_r"/?*) return 0 ;; "$_r"|"$_r"/) [ -n "$2" ] && return 0 ;; esac
     done
     return 1
@@ -1919,26 +1995,55 @@ op_delete_file() {
 # unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/UNLOCK.md)
 # and mounted at /data, then its files (internal storage, app data) for a user without a screen lock. With one they
 # stay encrypted: /tmp/rb-data-locked says so.
+other_androids() {   # boot items with an encrypted /data of their own: "<data> <super> <meta> <name>"
+    for it in $ITEMS/*/item; do
+        [ -f "$it" ] || continue
+        u=$(sed -n 's/^uses=//p' $it | tr ',' '\n')
+        od=$(echo "$u" | sed -n 's/:data$//p' | head -1); os_=$(echo "$u" | sed -n 's/:sys$//p' | head -1); om=$(echo "$u" | sed -n 's/:meta$//p' | head -1)
+        [ -n "$od" ] && [ "$od" != userdata ] && [ -n "$os_" ] && [ -n "$om" ] && echo "$od $os_ $om $(sed -n 's/^name=//p' $it)"
+    done
+}
+unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
+unlock_why() { sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1; }
 op_unlock_data() {
     say "title Unlock data"
-    grep -q " /data " /proc/mounts && { say "done /data is mounted already"; return; }
     [ -x /rb/unlock/rb-unlock-env.sh ] || fail "this build has no unlock module"
-    say "step Unlocking with the installed Android's Keymaster"
     # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
     echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
-    sh /rb/unlock/rb-unlock-env.sh mount > /tmp/rb-unlock.log 2>&1; _ur=$?
-    cat /tmp/rb-unlock.log >> $LOG
-    [ $_ur = 0 ] && grep -q " /data " /proc/mounts || fail "not unlocked: $(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
-    if [ ! -s /tmp/rb-data-locked ]; then say "done /data and its files are unlocked"
-    elif grep -q "screen lock" /tmp/rb-data-locked; then say "done /data is mounted; files behind Android's screen lock stay encrypted"
-    else say "done /data is mounted; its files stay encrypted: $(head -1 /tmp/rb-data-locked | cut -d' ' -f2-)"; fi
+    bad=""; end="/data is mounted already"
+    if ! grep -q " /data " /proc/mounts; then
+        say "step Unlocking with the installed Android's Keymaster"
+        if unlock_env mount && grep -q " /data " /proc/mounts; then
+            if [ ! -s /tmp/rb-data-locked ]; then end="/data and its files are unlocked"
+            elif grep -q "screen lock" /tmp/rb-data-locked; then end="/data is mounted; files behind Android's screen lock stay encrypted"
+            else end="/data is mounted; its files stay encrypted: $(head -1 /tmp/rb-data-locked | cut -d' ' -f2-)"; fi
+        else bad="not unlocked: $(unlock_why)"; fi
+    fi
+    # every other installed Android's data, with its own system's Keymaster stack and its own key: Storage lists it
+    other_androids > /tmp/rb-others
+    while read -r od os_ om nm <&6; do
+        grep -q " /mnt/rbos/$od " /proc/mounts && continue
+        [ -n "$bad" ] || say "ok $end"
+        say "step Unlocking the data of $nm ($od)"
+        d=$(dev_of $od) || continue
+        if RB_OS_SYS=$os_ RB_OS_META=$om RB_OS_DATA=$od unlock_env mount && grep -q " /mnt/rbos/$od " /proc/mounts; then
+            grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
+            if [ -s /tmp/rb-data-locked.$od ]; then end="$nm: mounted; $(head -1 /tmp/rb-data-locked.$od | cut -d' ' -f2-)"; else end="$nm: its data and files are unlocked"; fi
+        else say "ok $nm: not unlocked ($(unlock_why))"; fi
+    done 6< /tmp/rb-others
+    [ -z "$bad" ] || fail "$bad"
+    say "done $end"
 }
 # unlock-files: the files of an Android user with a screen lock. The PIN, password or pattern is in /tmp/.rb-cred (written
 # by rb-ui, never on a command line or in the log) and is deleted here first of all.
-op_unlock_files() {
+op_unlock_files() {   # [data partition of another Android]
     say "title Unlock files"
     [ -s /tmp/.rb-cred ] || fail "nothing was entered"
-    grep -q " /data " /proc/mounts || { rm -f /tmp/.rb-cred; fail "/data is not mounted: unlock it first"; }
+    set -- "${1:-userdata}"
+    if [ "$1" != userdata ]; then
+        l=$(grep "^$1|" /tmp/rb-osdata 2>/dev/null) || { rm -f /tmp/.rb-cred; fail "$1 is not mounted: unlock it first"; }
+        export RB_OS_DATA=$1; RB_OS_SYS=$(echo "$l" | cut -d'|' -f2); RB_OS_META=$(echo "$l" | cut -d'|' -f3); export RB_OS_SYS RB_OS_META
+    else grep -q " /data " /proc/mounts || { rm -f /tmp/.rb-cred; fail "/data is not mounted: unlock it first"; }; fi
     say "step Checking it with the phone's security chip"
     echo "unlock-files $(date +%s)" > /tmp/rb-keymaster-used
     exec 5< /tmp/.rb-cred; rm -f /tmp/.rb-cred
@@ -2044,13 +2149,16 @@ op_copy_file() {
         fail "$_dd is FAT32, which holds no file of 4 GiB or more"
     fi
     if [ -f "$_s" ]; then
-        say "step Copying $((_need / 1024)) MiB"
-        copy if="$_s" of="$_t" bs=1048576 || { rm -f "$_t"; fail "copy failed (see the log)"; }
+        say "step Copying $((_need / 1024)) MiB"; can_cancel 1
+        copy if="$_s" of="$_t" bs=1048576 || { rm -f "$_t"; asked_to_stop && fail "Cancelled. The unfinished copy was removed."; fail "copy failed (see the log)"; }
+        can_cancel 0
         sync
         [ "$(stat -c %s "$_s")" = "$(stat -c %s "$_t")" ] || { rm -f "$_t"; fail "the copy is not the same size"; }
     else
         say "step Copying $((_need / 1024)) MiB ($($BB find "$_s" -type f | wc -l) files)"
-        run $BB cp -r "$_s" "$_t" || { rm -rf "${_t:?}"; fail "copy failed (see the log)"; }
+        can_cancel 1; $BB cp -r "$_s" "$_t" >> $LOG 2>&1 & finish $! ||
+            { rm -rf "${_t:?}"; asked_to_stop && fail "Cancelled. The unfinished copy was removed."; fail "copy failed (see the log)"; }
+        can_cancel 0
         sync
         [ "$($BB find "$_s" | wc -l)" = "$($BB find "$_t" | wc -l)" ] || { rm -rf "${_t:?}"; fail "the copy is not complete"; }
     fi
@@ -2110,6 +2218,7 @@ case $cmd in
 partition|install-item|install-zip|install-sysimg)
     [ -r "$1" ] && cp "$1" /tmp/rb-op.lock.plan && set -- /tmp/rb-op.lock.plan ;;
 esac
+[ "$cmd" = mount ] || [ "$cmd" = mount-storage ] || rm -f $CX
 : > $ST; echo "== rb-do $cmd $* ($(date))" >> $LOG
 # Is this RobustBoot on the phone it was built for? Phones of one family share a kernel and a ROM, and report the
 # same product names (the unified Mi8937 ROM says Mi8937_4_19 on all of them), so device.env names a compatible
@@ -2145,7 +2254,9 @@ restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_resto
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
-unlock-files) op_unlock_files ;;
+unlock-files) op_unlock_files "$1" ;;
+sideload) op_sideload "$1" ;;
+wipe-list) [ $# -ge 1 ] || fail "nothing chosen"; op_wipe_list "$@" ;;
 launch-image) [ $# = 2 ] || fail "usage: launch-image <boot image> <out>"; op_launch_image "$1" "$2" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;

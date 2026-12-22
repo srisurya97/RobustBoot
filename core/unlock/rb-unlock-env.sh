@@ -18,6 +18,11 @@ B="$UNLOCK/busybox"; [ -x "$B" ] || B=/rb/bin/busybox          # /rb/bin fallbac
 case ":$PATH:" in *":$UNLOCK/bin:"*) ;; *) [ -d "$UNLOCK/bin" ] && PATH="$UNLOCK/bin:$PATH" ;; esac
 export PATH
 K=/tmp/ku
+# Another installed Android than the phone's own (multi-boot): its partitions, from its boot item
+#   RB_OS_SYS (its super), RB_OS_META (its /metadata), RB_OS_DATA (its /data): mounted at /mnt/rbos/<data partition>
+OSD=${RB_OS_DATA:-userdata}
+if [ -n "$RB_OS_SYS" ]; then PX="u-"; DM=/mnt/rbos/$OSD; DMN=rbdata-$OSD; LOCKED=/tmp/rb-data-locked.$OSD
+else PX=""; DM=/data; DMN=rbdata; LOCKED=/tmp/rb-data-locked; fi
 BIN=${RB_KM_DIR:-$UNLOCK}   # rb-km, rb-ks and rb-props-shim.so (bionic, built with the NDK)
 log() { echo "rb-unlock-env: $*" >&2; }
 fail() { log "$*"; exit 1; }
@@ -68,11 +73,12 @@ km_selinux() {
 
 up() {
     verify
-    [ -e /dev/block/mapper/system ] || fail "the installed Android's logical partitions are not mapped"
-    mnt /dev/block/mapper/system $K erofs ro 2>/dev/null || mnt /dev/block/mapper/system $K ext4 ro,noload
+    [ -z "$RB_OS_SYS" ] || /rb/bin/rb-lp map /dev/block/by-name/$RB_OS_SYS $PX >/dev/null || fail "cannot map the system in $RB_OS_SYS"
+    [ -e /dev/block/mapper/${PX}system ] || fail "the installed Android's logical partitions are not mapped"
+    ( mnt /dev/block/mapper/${PX}system $K erofs ro ) 2>/dev/null || mnt /dev/block/mapper/${PX}system $K ext4 ro,noload
     for p in vendor odm product system_ext; do
-        [ -e /dev/block/mapper/$p ] || continue
-        grep -q " $K/$p " /proc/mounts || mount -o ro /dev/block/mapper/$p $K/$p || fail "cannot mount $p"
+        [ -e /dev/block/mapper/$PX$p ] || continue
+        grep -q " $K/$p " /proc/mounts || mount -o ro /dev/block/mapper/$PX$p $K/$p || fail "cannot mount $p"
     done
     grep -q " $K/dev " /proc/mounts || mount -o rbind /dev $K/dev
     grep -q " $K/proc " /proc/mounts || mount -t proc proc $K/proc
@@ -191,7 +197,7 @@ EOF
     # read-only for rb-km (never written)
     mkdir -p /tmp/md $K/tmp/md
     mdp=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk '$2=="/metadata" {print $1; exit}')
-    mdp=/dev/block/by-name/$(basename "${mdp:-metadata}")
+    mdp=/dev/block/by-name/${RB_OS_META:-$(basename "${mdp:-metadata}")}
     [ -e "$mdp" ] || fail "the partition with /data's key ($mdp) is not there"
     grep -q " /tmp/md " /proc/mounts || mount -t ext4 -o ro,noload "$mdp" /tmp/md 2>/dev/null || fail "cannot read $mdp"
     grep -q " $K/tmp/md " /proc/mounts || mount -o bind,ro /tmp/md $K/tmp/md
@@ -214,6 +220,8 @@ down() {
     kill $(pidof qseecomd) 2>/dev/null
     for m in $(awk -v k="$K" '$2 == k || index($2, k "/") == 1 {print $2}' /proc/mounts | sort -r); do umount -l "$m" 2>/dev/null; done
     umount -l /tmp/md 2>/dev/null
+    [ -z "$RB_OS_SYS" ] || /rb/bin/rb-lp dm-list | awk -v p="$PX" 'index($1, p) == 1 {print $1}' | while read -r n; do
+        /rb/bin/rb-lp dm-remove $n >/dev/null 2>&1; done
     log "down"
 }
 # Android's file keys (fscrypt v2), with the Keymaster stack up and /data mounted: the system's DE key, each user's DE
@@ -224,7 +232,7 @@ KD=$K/tmp/fk
 hex() { od -An -tx1 "$1" 2>/dev/null | tr -d ' \n'; }
 vold_key() {   # folder with a Keymaster-wrapped key: installed, its identifier printed
     rm -rf $KD; mkdir -p $KD && chmod 700 $KD && cp "$1"/* $KD/ || return 1
-    ( umask 077; km unwrap /tmp/fk /tmp/fk/.k ) >/dev/null 2>&1 && "$UNLOCK/rb-fskey" add /data $KD/.k; r=$?
+    ( umask 077; km unwrap /tmp/fk /tmp/fk/.k ) >/dev/null 2>&1 && "$UNLOCK/rb-fskey" add $DM $KD/.k; r=$?
     rm -rf $KD; return $r
 }
 os_sql() {   # database in the chroot, query: with the installed Android's own sqlite3
@@ -234,10 +242,10 @@ os_sql() {   # database in the chroot, query: with the installed Android's own s
 }
 app() { "$B" chroot $K /system/bin/runcon u:r:vold:s0 /data/local/tmp/rb-sp "$@"; }
 ce_key() {   # user [credential file]: 0 its CE key is installed; else the reason is printed (docs/UNLOCK.md, "File keys")
-    ce=/data/misc/vold/user_keys/ce/$1/current; sb=/data/system_de/$1/spblob
+    ce=$DM/misc/vold/user_keys/ce/$1/current; sb=$DM/system_de/$1/spblob
     [ -f $ce/encrypted_key ] || { echo "no CE key found"; return 1; }
     rm -rf $KD; mkdir -p $KD && chmod 700 $KD
-    cp /data/system/locksettings.db* /data/misc/keystore/persistent.sqlite* $sb/* $ce/* $KD/ 2>/dev/null
+    cp $DM/system/locksettings.db* $DM/misc/keystore/persistent.sqlite* $sb/* $ce/* $KD/ 2>/dev/null
     h=$(os_sql /tmp/fk/locksettings.db "select value from locksettings where name='sp-handle' and user=$1")
     case "$h" in ''|*[!0-9-]*) echo "no synthetic password handle"; return 1 ;; esac
     id=$(printf '%016x' "$h")
@@ -265,21 +273,21 @@ ce_key() {   # user [credential file]: 0 its CE key is installed; else the reaso
     ( umask 077; km gcm /tmp/fk/kb /tmp/fk/data /tmp/fk/outer $tok ) >/dev/null 2>&1 || { echo "Keymaster refused its key"; return 1; }
     w=$(app ce /tmp/fk $id /tmp/fk/outer /tmp/fk /tmp/fk/.k $str 2>&1) ||
         { echo "${w#rb-sp: }"; return 1; }
-    got=$("$UNLOCK/rb-fskey" add /data $KD/.k) || { echo "the kernel refused the key"; return 1; }
-    [ -d /data/media/$1 ] && [ "$("$UNLOCK/rb-fskey" policy /data/media/$1 2>/dev/null)" != "$got" ] && { echo "the key is not the one its files need"; return 1; }
+    got=$("$UNLOCK/rb-fskey" add $DM $KD/.k) || { echo "the kernel refused the key"; return 1; }
+    [ -d $DM/media/$1 ] && [ "$("$UNLOCK/rb-fskey" policy $DM/media/$1 2>/dev/null)" != "$got" ] && { echo "the key is not the one its files need"; return 1; }
     return 0
 }
 unlock_files() {
-    rm -f /tmp/rb-data-locked
-    [ -f /data/unencrypted/key/encrypted_key ] || return 0      # no file-based encryption
-    got=$(vold_key /data/unencrypted/key) && [ "$got" = "$(hex /data/unencrypted/ref)" ] ||
-        { echo "0 the system's file key did not open" > /tmp/rb-data-locked; log "the system's file key did not open"; return 1; }
-    for d in /data/misc/vold/user_keys/de/*; do
+    rm -f $LOCKED
+    [ -f $DM/unencrypted/key/encrypted_key ] || return 0      # no file-based encryption
+    got=$(vold_key $DM/unencrypted/key) && [ "$got" = "$(hex $DM/unencrypted/ref)" ] ||
+        { echo "0 the system's file key did not open" > $LOCKED; log "the system's file key did not open"; return 1; }
+    for d in $DM/misc/vold/user_keys/de/*; do
         [ -d "$d" ] || continue
         u=${d##*/}
-        vold_key $d >/dev/null || { echo "$u its device key did not open" >> /tmp/rb-data-locked; log "user $u: the device key did not open"; continue; }
+        vold_key $d >/dev/null || { echo "$u its device key did not open" >> $LOCKED; log "user $u: the device key did not open"; continue; }
         if why=$(ce_key $u); then log "user $u: files unlocked"
-        else echo "$u $why" >> /tmp/rb-data-locked; log "user $u: files stay locked ($why)"; fi
+        else echo "$u $why" >> $LOCKED; log "user $u: files stay locked ($why)"; fi
         rm -rf $KD
     done
 }
@@ -287,10 +295,10 @@ unlock_files() {
 # /data behind metadata encryption: unwrap its key, map userdata with it (rb-dmkey, as vold does) and mount /data with
 # the options of the OS's own fstab; then its files' keys (unlock_files). The key is only ever in the chroot's tmpfs, for as long as this runs.
 mount_data() {
-    grep -q " /data " /proc/mounts && { log "/data is mounted already"; return 0; }
-    ud=/dev/block/by-name/userdata; key=$K/tmp/.mdkey
-    [ -e $ud ] || fail "no userdata partition"
-    [ -e /sys/class/block/dm-0 ] && "$UNLOCK/rb-dmkey" unmap rbdata 2>/dev/null
+    grep -q " $DM " /proc/mounts && { log "/data is mounted already"; return 0; }
+    ud=/dev/block/by-name/$OSD; key=$K/tmp/.mdkey
+    [ -e $ud ] || fail "no $OSD partition"
+    [ -e /sys/class/block/dm-0 ] && "$UNLOCK/rb-dmkey" unmap $DMN 2>/dev/null
     ( up ) || { down; fail "the installed Android's Keymaster did not start"; }
     line=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk '$2=="/data" && /metadata_encryption=/ {print; exit}')
     case "$line" in
@@ -304,30 +312,30 @@ mount_data() {
     [ "$(wc -c < $key 2>/dev/null)" = 64 ] || { rm -f $key; down; fail "Keymaster did not give the metadata key"; }
     # an update's checkpoint Android has not committed yet: a read-write mount would settle it behind Android's back
     ro=""; [ -e /tmp/md/vold/checkpoint ] && { ro=ro; log "Android has an unfinished checkpoint: /data read-only"; }
-    node=$("$UNLOCK/rb-dmkey" map rbdata $ud $key $ro); rm -f $key
+    node=$("$UNLOCK/rb-dmkey" map $DMN $ud $key $ro); rm -f $key
     [ -n "$node" ] || { down; fail "cannot map userdata"; }
     i=0; while [ ! -b "$node" ] && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
     t=$(blkid "$node" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')
     opts=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk -v t="$t" '$2=="/data" && $3==t {print $4; exit}')
-    case "$t" in f2fs|ext4) ;; *) down; "$UNLOCK/rb-dmkey" unmap rbdata; fail "no file system behind the key (found: ${t:-none})" ;; esac
+    case "$t" in f2fs|ext4) ;; *) down; "$UNLOCK/rb-dmkey" unmap $DMN; fail "no file system behind the key (found: ${t:-none})" ;; esac
     [ -n "$ro" ] && { opts=ro,inlinecrypt; [ $t = f2fs ] && opts=$opts,norecovery || opts=$opts,noload; }
-    mkdir -p /data
-    mount -t $t -o "${opts:-nosuid,nodev,noatime,inlinecrypt}" "$node" /data || { down; "$UNLOCK/rb-dmkey" unmap rbdata; fail "cannot mount /data"; }
+    mkdir -p $DM
+    mount -t $t -o "${opts:-nosuid,nodev,noatime,inlinecrypt}" "$node" $DM || { down; "$UNLOCK/rb-dmkey" unmap $DMN; fail "cannot mount /data"; }
     unlock_files >&2
     down
     log "/data is mounted ($t${ro:+, read-only})"
 }
 # The files of a user with a screen lock (/data is mounted): its PIN, password or pattern (dots as 1-9) on stdin
 unlock_user() {
-    grep -q " /data " /proc/mounts || fail "/data is not mounted"
-    [ -d /data/misc/vold/user_keys/ce/$1 ] || fail "no user $1"
+    grep -q " $DM " /proc/mounts || fail "/data is not mounted"
+    [ -d $DM/misc/vold/user_keys/ce/$1 ] || fail "no user $1"
     ( up ) || { down; fail "the installed Android's Keymaster did not start"; }
     c=$K/tmp/.cred; ( umask 077; cat > $c )
     why=$(ce_key $1 $c); r=$?
     rm -rf $c $KD; down
     [ $r = 0 ] || { log "$why"; exit $r; }
-    grep -v "^$1 " /tmp/rb-data-locked > /tmp/rb-data-locked.n 2>/dev/null; mv /tmp/rb-data-locked.n /tmp/rb-data-locked
-    [ -s /tmp/rb-data-locked ] || rm -f /tmp/rb-data-locked
+    grep -v "^$1 " $LOCKED > $LOCKED.n 2>/dev/null; mv $LOCKED.n $LOCKED
+    [ -s $LOCKED ] || rm -f $LOCKED
     log "user $1: files unlocked"
 }
 case "$1" in

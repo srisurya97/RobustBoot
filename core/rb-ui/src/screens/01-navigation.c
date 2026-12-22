@@ -4,8 +4,9 @@
 enum { SCR_HOME, SCR_BACKUP, SCR_RESTORE, SCR_SNAPSHOT, SCR_ADV_BACKUP, SCR_ADV_RESTORE,
        SCR_RESTORE_CONFIRM, SCR_ADV_CONFIRM, SCR_STORAGE, SCR_PARTS, SCR_FILES, SCR_FILE, SCR_FLASH, SCR_FORMAT,
        SCR_ADB, SCR_REBOOT, SCR_WIPE, SCR_WIPE_CONFIRM, SCR_INSTALL, SCR_SIDELOAD, SCR_UNLOCK, SCR_PART_SHEET,
-       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_ADD, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS, SCR_RB_UPDATE, SCR_BI_DELETE, SCR_ADD_DISK, SCR_ADD_ROOM, SCR_ADD_OK, SCR_PART_NEW, SCR_RENAME, SCR_PART_RESIZE, SCR_ITEM_NAME, SCR_UNLOCK_FILES, SCR_CREDITS, SCR_SPLASH };
+       SCR_BOOT, SCR_LOGS, SCR_TERMINAL, SCR_SETTINGS, SCR_INSTALL_FROM, SCR_MODULES, SCR_BOOTMENU, SCR_BOOTING, SCR_RB_INSTALL, SCR_RB_UNINSTALL, SCR_ADD, SCR_BI_NAME, SCR_BI_DISK, SCR_LOCK, SCR_INST_REVIEW, SCR_BI_SLOT, SCR_OP, SCR_ABOUT, SCR_WIFI, SCR_WIFI_PASS, SCR_RB_UPDATE, SCR_BI_DELETE, SCR_ADD_DISK, SCR_ADD_ROOM, SCR_ADD_OK, SCR_PART_NEW, SCR_RENAME, SCR_PART_RESIZE, SCR_ITEM_NAME, SCR_UNLOCK_FILES, SCR_CREDITS, SCR_WIPE_ADV, SCR_SPLASH };
 static int current = SCR_HOME;
+static uint32_t shown_at;   /* when the screen appeared (stray_tap) */
 static void go_now(void *p);
 /* starting a system: from the power-up boot menu (or at power-up directly) it starts at once; from anywhere else
  * in RobustBoot it is asked first (a tap there was taken for a start by mistake) */
@@ -50,6 +51,7 @@ static void go_now(void *p) {
     if (current == SCR_BOOTING && prev != SCR_BOOTING) { boot_from = prev; boot_confirmed = false; }
     lv_obj_t *s = rb_ui_build(current);
     lv_screen_load(s);
+    if (prev != current || current == SCR_FILES) shown_at = lv_tick_get();
     keys_fill(s);
     /* Redrawing the same screen (a stepper, a choice) keeps its scroll position */
     if (prev == current && y > 0) {
@@ -59,7 +61,11 @@ static void go_now(void *p) {
     if (old) lv_obj_delete(old);
 }
 
+/* Not a tap that was meant: the finger that stopped a list still moving, or a second tap that landed on a screen shown
+ * a moment ago (opening a folder and, at once, the one that appeared under the finger) */
+static bool stray_tap(void) { return live && (rb_touch_caught() || lv_tick_elaps(shown_at) < 250); }
 static void go_cb(lv_event_t *e) {
+    if (stray_tap()) return;
     lv_async_call(go_now, lv_event_get_user_data(e));
 }
 
@@ -98,6 +104,7 @@ static pick picks[320];
 static int npicks;
 
 static void pick_cb(lv_event_t *e) {
+    if (stray_tap()) return;
     pick *p = lv_event_get_user_data(e);
     *p->dst = p->val;
     lv_async_call(go_now, (void *)(intptr_t)p->target);

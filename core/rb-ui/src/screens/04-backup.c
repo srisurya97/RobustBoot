@@ -64,7 +64,7 @@ static lv_obj_t *scroll_list(lv_obj_t *parent) {
     lv_obj_t *list = column(box(parent, C_CARD, 0), 0);
     lv_obj_set_width(list, LV_PCT(100));
     lv_obj_set_flex_grow(list, 1);
-    lv_obj_set_scrollable(list, true);
+    scrolls_here(list);
     return list;
 }
 

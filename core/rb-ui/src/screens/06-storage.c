@@ -33,12 +33,25 @@ static const char *storage_reason(const rb_storage *st) {
 /* /data is being unlocked in the background (rb-ui-start.sh, recovery's start) */
 static bool data_unlocking(void) { return live && access("/tmp/rb-unlocking", F_OK) == 0; }
 /* /data is mounted but its files are behind Android's screen lock (rb-unlock-env.sh): "PIN", "password" or "pattern" */
-static const char *files_locked(void) {
+static const char *files_locked_in(const char *part) {   /* the data partition of another Android, NULL: the phone's own */
     static char kind[16];
-    char l[120] = "";
-    if (live) rb_read_line("/tmp/rb-data-locked", l, sizeof l);
-    else snprintf(l, sizeof l, "%s", rb_get("data_locked", ""));
+    char l[120] = "", f[96];
+    snprintf(f, sizeof f, "/tmp/rb-data-locked%s%s", part ? "." : "", part ? part : "");
+    if (live) rb_read_line(f, l, sizeof l);
+    else if (!part) snprintf(l, sizeof l, "%s", rb_get("data_locked", ""));
     return sscanf(l, "0 screen lock %15s", kind) == 1 && strcmp(kind, "kept") ? kind : NULL;
+}
+static const char *files_locked(void) { return files_locked_in(NULL); }
+/* "/mnt/rbos/<data partition>/media/0", the storage of another installed Android: its partition (else NULL) */
+static const char *os_part(const rb_storage *st) {
+    static char p[48];
+    return !strcmp(st->kind, "os") && sscanf(st->path, "/mnt/rbos/%47[^/]", p) == 1 ? p : NULL;
+}
+static char cred_part[48];   /* whose files the PIN screen is for: "" the phone's own */
+static void enter_cred_cb(lv_event_t *e) {
+    const char *p = os_part(&STOR[(intptr_t)lv_event_get_user_data(e)]);
+    snprintf(cred_part, sizeof cred_part, "%s", p ? p : "");
+    lv_async_call(go_now, (void *)(intptr_t)SCR_UNLOCK_FILES);
 }
 static lv_timer_t *unlock_timer;
 static int unlock_seen;
@@ -84,7 +97,8 @@ static lv_obj_t *build_storage(void) {
         snprintf(t, sizeof t, "%s", st->path);
         text(col, t, &lv_font_montserrat_20, C_MUTED);
         bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
-        bool files = st->mounted && !strcmp(st->kind, "internal") && lockkind;   /* mounted, the files still locked */
+        const char *op = os_part(st), *lk = op ? files_locked_in(op) : !strcmp(st->kind, "internal") ? lockkind : NULL;
+        bool files = st->mounted && lk;   /* mounted, the files still locked */
         busy = busy && !strcmp(st->kind, "internal");
         chip(r, busy ? LV_SYMBOL_REFRESH " Unlocking" : files ? LV_SYMBOL_EYE_CLOSE " Files locked" :
              st->mounted ? LV_SYMBOL_OK " Mounted" : gone ? "No partition" : locked ? "Locked" : "Not there",
@@ -102,10 +116,10 @@ static lv_obj_t *build_storage(void) {
             snprintf(t, sizeof t, "%s free of %s  " LV_SYMBOL_BULLET "  %s", fr, tot, st->fs);
             text(c, t, &lv_font_montserrat_20, C_MUTED);
             if (files) {
-                snprintf(t, sizeof t, "Your files are behind Android's screen lock. Enter its %s to open them.", lockkind);
+                snprintf(t, sizeof t, "Your files are behind Android's screen lock. Enter its %s to open them.", lk);
                 wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
-                snprintf(t, sizeof t, LV_SYMBOL_EYE_OPEN "  Enter %s", lockkind);
-                on_tap(button(c, t, C_ACCENT, 0xffffff, 68), SCR_UNLOCK_FILES);
+                snprintf(t, sizeof t, LV_SYMBOL_EYE_OPEN "  Enter %s", lk);
+                lv_obj_add_event_cb(button(c, t, C_ACCENT, 0xffffff, 68), enter_cred_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
             }
         } else {
             wrap_text(c, th_lower(storage_reason(st)), &lv_font_montserrat_20, C_MUTED);
@@ -127,9 +141,11 @@ static lv_obj_t *build_storage(void) {
                 lv_obj_set_flex_grow(u, 1);
                 on_tap(u, SCR_UNLOCK);
             }
-            lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
-            lv_obj_set_flex_grow(f, 1);
-            on_pick(f, SCR_FORMAT, &sel_stor, k);
+            if (!op) {   /* another system's data is formatted from Systems, with its system */
+                lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
+                lv_obj_set_flex_grow(f, 1);
+                on_pick(f, SCR_FORMAT, &sel_stor, k);
+            }
         }
     }
     return s;
