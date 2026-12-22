@@ -464,5 +464,8 @@ int main(int argc, char **argv) {
         lv_indev_set_group(kin, g);
         rb_ui_keys(g);
     }
-    for (;;) usleep(lv_timer_handler() * 1000);
+    for (;;) {
+        uint32_t ms = lv_timer_handler();
+        usleep((rb_ui_dark() && ms < 150 ? 150 : ms) * 1000);   /* dark: 7 looks a second at the touchscreen, not 30 */
+    }
 }

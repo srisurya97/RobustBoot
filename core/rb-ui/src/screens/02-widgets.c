@@ -229,8 +229,11 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
         lv_obj_set_ext_click_area(b, 16);
         on_tap(b, back);
     }
-    text(r, th_lower(title), strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36, C_TEXT);
-    spacer(r);
+    lv_obj_t *tl = text(r, th_lower(title), strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36, C_TEXT);
+    lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);   /* a long title gives way to the clock and battery, not they to it */
+    lv_obj_set_width(tl, 1);
+    lv_obj_set_flex_grow(tl, 1);
+    lv_obj_set_height(tl, lv_font_get_line_height(strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36));
     int ws = wifi_state(NULL, 0);
     if (ws > 0) on_tap(text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ws == 3 ? C_GREEN : C_MUTED), SCR_WIFI);
     if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);

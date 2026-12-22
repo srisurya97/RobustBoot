@@ -144,7 +144,9 @@ static lv_obj_t *build_home(void) {
     text(c, rb_get("device_name", "Unknown device"), &lv_font_montserrat_36, C_TEXT);
     char line[160];
     snprintf(line, sizeof line, "%s  " LV_SYMBOL_BULLET "  kernel %s", rb_get("codename", "?"), rb_get("kernel", "?"));
-    text(c, line, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *kl = text(c, line, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_size(kl, LV_PCT(100), lv_font_get_line_height(&lv_font_montserrat_20));
+    lv_label_set_long_mode(kl, LV_LABEL_LONG_DOT);
     lv_obj_t *chips = row(c, 10);
     lv_obj_set_flex_flow(chips, LV_FLEX_FLOW_ROW_WRAP);
     lv_obj_set_style_pad_row(chips, 10, 0);

@@ -4,6 +4,7 @@
 #include "model.h"
 void rb_ui_init(rb_model *m, bool on_phone);   /* on_phone: live adb state and real adb actions */
 int rb_ui_count(void);
+bool rb_ui_dark(void);
 lv_obj_t *rb_ui_build_bare(int i);   /* the benchmark: without the lock screen */
 const char *rb_ui_name(int i);
 lv_obj_t *rb_ui_build(int i);

@@ -341,3 +341,6 @@ int rb_ui_power_up(bool vol_down, bool vol_up) {
 
 /* a screen as itself, whatever the lock says (the splash and the benchmark: neither takes input) */
 lv_obj_t *rb_ui_build_bare(int i) { locked = false; lock_on = 0; return rb_ui_build(i); }
+
+/* the screen is off (Settings, "screen off after"): nothing to draw, only a touch to wait for */
+bool rb_ui_dark(void) { return wake_layer != NULL; }
