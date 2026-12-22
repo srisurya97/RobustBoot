@@ -23,6 +23,9 @@
  *   rb-lp f2fs-shrink <mount point> <bytes>
  *        Shrink a mounted f2fs to <bytes> with the kernel's own resize (F2FS_IOC_RESIZE_FS): it moves the blocks
  *        itself, files kept. The partition is made smaller afterwards (by the caller).
+ *   rb-lp window <device or file> <offset> <bytes>
+ *        A loop device that shows only that part of it (busybox's losetup has no size limit); prints its name.
+ *        Undone with losetup -d.
  *   rb-lp dm-list                 device-mapper devices: "<name> <major>:<minor>"
  *   rb-lp dm-remove <name>...     remove device-mapper devices (they must not be mounted)
  *
@@ -34,6 +37,7 @@
 #include <fcntl.h>
 #include <linux/dm-ioctl.h>
 #include <linux/fs.h>
+#include <linux/loop.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -348,6 +352,41 @@ static int cmd_flatten(const char *dev, const char *name, uint64_t off) {
     return close(fd) ? die("close") : 0;
 }
 
+static int cmd_window(const char *path, const char *soff, const char *slen) {
+    char *e1, *e2, name[32];
+    unsigned long long off = strtoull(soff, &e1, 10), len = strtoull(slen, &e2, 10);
+    if (*e1 || *e2 || !len || off % 512 || len % 512) return errno = 0, die("window: offset and size are bytes, whole sectors");
+    int fd = open(path, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return die(path);
+    off_t end = lseek(fd, 0, SEEK_END);
+    if (end < 0 || off + len > (unsigned long long)end) return errno = 0, die("window: it reaches past the end");
+    int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
+    if (ctl < 0) return die("/dev/loop-control");
+    for (int t = 0; t < 8; t++) {   /* another program may take the free one first: then the next */
+        int n = ioctl(ctl, LOOP_CTL_GET_FREE);
+        if (n < 0) return die("no free loop device");
+        snprintf(name, sizeof name, "/dev/loop%d", n);
+        int l = -1;
+        for (int w = 0; w < 50 && (l = open(name, O_RDWR | O_CLOEXEC)) < 0; w++) usleep(20000);
+        if (l < 0) return die(name);
+        if (ioctl(l, LOOP_SET_FD, fd)) { if (errno == EBUSY) { close(l); continue; } return die("LOOP_SET_FD"); }
+        struct loop_info64 i;
+        memset(&i, 0, sizeof i);
+        i.lo_offset = off;
+        i.lo_sizelimit = len;
+        snprintf((char *)i.lo_file_name, sizeof i.lo_file_name, "%s", path);
+        unsigned long long got = 0;
+        if (ioctl(l, LOOP_SET_STATUS64, &i) || ioctl(l, BLKGETSIZE64, &got) || got != len) {
+            int e = errno;
+            ioctl(l, LOOP_CLR_FD, 0);
+            return errno = got && got != len ? 0 : e, die("the loop device did not take its window");
+        }
+        printf("%s\n", name);
+        return 0;
+    }
+    return errno = EBUSY, die("no free loop device");
+}
+
 static int dm_fd(void) { int fd = open("/dev/device-mapper", O_RDWR); if (fd < 0) fd = open("/dev/mapper/control", O_RDWR); return fd; }
 static void dm_init(struct dm_ioctl *io, size_t size, const char *name) {
     memset(io, 0, size);
@@ -488,11 +527,12 @@ int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "init-from")) return cmd_init_from(argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2]);
     if (argc == 5 && !strcmp(argv[1], "flatten")) return cmd_flatten(argv[2], argv[3], strtoull(argv[4], 0, 0));
+    if (argc == 5 && !strcmp(argv[1], "window")) return cmd_window(argv[2], argv[3], argv[4]);
     if (argc >= 3 && argc <= 5 && !strcmp(argv[1], "map"))
         return cmd_map(argv[2], argc > 3 ? argv[3] : "", argc > 4 && !strcmp(argv[4], "rw"));
     if (argc == 4 && !strcmp(argv[1], "f2fs-shrink")) return cmd_f2fs_shrink(argv[2], strtoull(argv[3], 0, 0));
     if (argc == 2 && !strcmp(argv[1], "dm-list")) return cmd_dm_list();
     if (argc >= 3 && !strcmp(argv[1], "dm-remove")) return cmd_dm_remove(argc - 2, argv + 2);
-    fprintf(stderr, "usage: rb-lp init <dev> <name> [max] [slots] | init-from <dev> <img> | dump <dev> | flatten <dev> <name> <offset> | map <dev> [prefix] [rw] | f2fs-shrink <mnt> <bytes> | dm-list | dm-remove <name>...\n");
+    fprintf(stderr, "usage: rb-lp init <dev> <name> [max] [slots] | init-from <dev> <img> | dump <dev> | flatten <dev> <name> <offset> | map <dev> [prefix] [rw] | f2fs-shrink <mnt> <bytes> | window <dev> <offset> <bytes> | dm-list | dm-remove <name>...\n");
     return 2;
 }

@@ -52,9 +52,15 @@ R=$T/root
 mkdir -p "$R"/{proc,sys,dev,tmp,mnt,config,cache,data,metadata,persist,vendor,odm,usb_otg,sbin}
 mkdir -p "$R"/system/{bin,etc} "$R"/rb/{bin,etc,init,keys,wifi}
 
+# Built with rb-tools but not put in the image: busybox does the same (mount, umount, losetup, hexdump), or nothing in
+# RobustBoot calls them
+NOT_IN_IMAGE="bsdcpio gdisk mount umount losetup hexdump
+ badblocks bsdcat bsdunzip chattr dump.exfat dumpe2fs e2freefrag e2image exfatlabel f2fs_io fatlabel filefrag fixparts
+ lsattr mkfs.erofs sfdisk tune.exfat"
+NOT_IN_IMAGE=$(echo $NOT_IN_IMAGE)
 # 1. Tools: rb-tools (busybox, file system tools, adbd...), then RobustBoot's own small C tools, built static
 zstd -dc "$RBT" | tar -x -C "$T"
-for f in "$T"/rb-tools/bin/*; do case ${f##*/} in bsdcpio|gdisk) continue ;; esac; cp "$f" "$R/rb/bin/"; done
+for f in "$T"/rb-tools/bin/*; do case " $NOT_IN_IMAGE " in *" ${f##*/} "*) continue ;; esac; cp "$f" "$R/rb/bin/"; done
 cp "$T/rb-tools/etc/mke2fs.conf" "$R/rb/etc/"
 [ -x "$R/rb/bin/adbd" ] || { echo "the rb-tools bundle has no adbd: rebuild rb-tools (ONLY=adbd)"; exit 1; }
 for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do

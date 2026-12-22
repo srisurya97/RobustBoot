@@ -1062,7 +1062,7 @@ EOF
                 run mount -t f2fs $sd $fm || fail "$sn does not mount (encrypted?): its files cannot be kept"
                 # the kernel's cleaner moves blocks out of the cut-off end; it may need more than one pass (EAGAIN)
                 for t in 1 2 3 4 5; do sync; run $RBLP f2fs-shrink $fm $((fsec * 512)); r=$?; [ $r = 0 ] && break; done
-                run $B/umount $fm; rmdir $fm   # util-linux umount: Android's frees a loop device under it
+                run $BB umount $fm; rmdir $fm
                 [ $r = 0 ] || fail "the kernel could not move $sn's blocks below $((newsec / 2048)) MiB (nothing changed; a smaller cut may work)"
                 run $B/fsck.f2fs -f $sd || fail "$sn does not check clean after shrinking" ;;
             *) fail "$sn is $(fs_of $sd): its files can only be kept on ext4 or f2fs" ;;
@@ -1342,10 +1342,10 @@ op_install_item() {
     say "step Preparing $sp"
     unmount_dev $sd
     dm_release
-    L0=$(losetup -sf -S $s0 $sd) || fail "loop device"
+    L0=$($RBLP window $sd 0 $s0) || fail "loop device"
     # the empty layout is written through the window: the installer checks that its block device is that size
     run $RBLP init-from $L0 $w/unsparse_super_empty.img || fail "cannot write the zip's empty layout"
-    L1=""; [ -n "$s1" ] && { L1=$(losetup -sf -o $s0 -S $s1 $sd) || fail "loop device"; }
+    L1=""; [ -n "$s1" ] && { L1=$($RBLP window $sd $s0 $s1) || fail "loop device"; }
     : > $w/boot.out
     fake_byname
     ln -sf $L0 $f/system; [ -n "$L1" ] && ln -sf $L1 $f/$b1; ln -sf $w/boot.out $f/boot
