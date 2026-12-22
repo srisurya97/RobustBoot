@@ -17,6 +17,7 @@
 #include "storage.h"
 #include "modules.h"
 #include "disks.h"
+#include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <ctype.h>

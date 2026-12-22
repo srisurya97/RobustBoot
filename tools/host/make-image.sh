@@ -108,12 +108,13 @@ want=$(awk '{print $1}' core/unlock/busybox.sha256); got=$(sha256 "$U/busybox" |
 for a in $APPLETS; do case $a in init|reboot|poweroff|halt|linuxrc) continue ;; esac; ln -sf ../busybox "$U/bin/$a"; done
 cp "$UNLOCK_BIN_DIR/rb-props-shim.so" "$U/" || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-props-shim.so (build core/unlock with the NDK)"; exit 1; }
 cp "$UNLOCK_BIN_DIR/rb-km" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-km"; exit 1; }
+cp "$UNLOCK_BIN_DIR/rb-gk" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-gk"; exit 1; }
 cp "$UNLOCK_BIN_DIR/rb-sp" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-sp"; exit 1; }
 [ -f "$UNLOCK_BIN_DIR/rb-ks" ] && cp "$UNLOCK_BIN_DIR/rb-ks" "$U/"
 cp core/unlock/rb-unlock-env.sh "$U/"; cp core/unlock/VERSION "$U/VERSION"
-chmod 755 "$U/busybox" "$U/rb-unlock-env.sh" "$U/rb-km" "$U/rb-sp"; [ -f "$U/rb-ks" ] && chmod 755 "$U/rb-ks"
+chmod 755 "$U/busybox" "$U/rb-unlock-env.sh" "$U/rb-km" "$U/rb-sp" "$U/rb-gk"; [ -f "$U/rb-ks" ] && chmod 755 "$U/rb-ks"
 chmod 644 "$U/rb-props-shim.so" "$U/VERSION"
-( cd "$U"; files="busybox rb-dmkey rb-fskey rb-sp rb-props-shim.so rb-km rb-unlock-env.sh VERSION"; [ -f rb-ks ] && files="$files rb-ks"; sha256 $files > manifest.sha256 )
+( cd "$U"; files="busybox rb-dmkey rb-fskey rb-sp rb-gk rb-props-shim.so rb-km rb-unlock-env.sh VERSION"; [ -f rb-ks ] && files="$files rb-ks"; sha256 $files > manifest.sha256 )
 
 # Files the family adds to the ramdisk (families/<id>/rootfs/, at the same path): the ROM's fstab (mount points for
 # rb-do), anything else every member needs. Its Wi-Fi configuration goes to /rb/wifi.

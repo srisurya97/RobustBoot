@@ -134,6 +134,8 @@ static void adb_summary(char *out, int len) {
     snprintf(out, len, "USB %s  " LV_SYMBOL_BULLET "  %s", ADB.usb_adb ? "on" : "OFF", wifi);
 }
 
+static bool watch_unlock(int scr);
+static const char *files_locked(void);
 static lv_obj_t *build_home(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "RobustBoot", -1);
@@ -158,6 +160,8 @@ static lv_obj_t *build_home(void) {
     snprintf(line, sizeof line, !strcmp(rb_get("booted_from", "boot partition"), "recovery") ? "Running in recovery mode"
              : "Running from the %s", rb_get("booted_from", "boot partition"));
     chip(chips, line, C_ACCENT);
+    if (watch_unlock(SCR_HOME)) chip(chips, LV_SYMBOL_REFRESH " Unlocking /data", C_ACCENT);
+    else if (files_locked()) chip(chips, LV_SYMBOL_EYE_CLOSE " Files locked by Android", C_AMBER);
     snprintf(line, sizeof line, LV_SYMBOL_SAVE " %s", rb_get("last_backup", "no backup yet"));
     chip(chips, line, rb_get("last_backup", NULL) ? C_GREEN : C_AMBER);
 

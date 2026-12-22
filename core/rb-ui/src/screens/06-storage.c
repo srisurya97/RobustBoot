@@ -30,6 +30,31 @@ static const char *storage_reason(const rb_storage *st) {
     return "Nothing plugged in.";
 }
 
+/* /data is being unlocked in the background (rb-ui-start.sh, recovery's start) */
+static bool data_unlocking(void) { return live && access("/tmp/rb-unlocking", F_OK) == 0; }
+/* /data is mounted but its files are behind Android's screen lock (rb-unlock-env.sh): "PIN", "password" or "pattern" */
+static const char *files_locked(void) {
+    static char kind[16];
+    char l[120] = "";
+    if (live) rb_read_line("/tmp/rb-data-locked", l, sizeof l);
+    else snprintf(l, sizeof l, "%s", rb_get("data_locked", ""));
+    return sscanf(l, "0 screen lock %15s", kind) == 1 && strcmp(kind, "kept") ? kind : NULL;
+}
+static lv_timer_t *unlock_timer;
+static int unlock_seen;
+static void unlock_tick(lv_timer_t *t) {   /* the background unlock ended: the screens that show it are drawn again */
+    if (data_unlocking()) return;
+    lv_timer_delete(t);
+    unlock_timer = NULL;
+    if (current == unlock_seen) lv_async_call(go_now, (void *)(intptr_t)current);
+}
+static bool watch_unlock(int scr) {
+    bool on = data_unlocking();
+    unlock_seen = scr;
+    if (on && !unlock_timer) unlock_timer = lv_timer_create(unlock_tick, 500, NULL);
+    return on;
+}
+
 static void storage_tabs(lv_obj_t *s, int active) {
     switch2(s, LV_SYMBOL_DRIVE "  Storage", LV_SYMBOL_LIST "  Partitions", active, SCR_STORAGE, SCR_PARTS);
 }
@@ -43,6 +68,8 @@ static lv_obj_t *build_storage(void) {
     status_bar(s, "Partitions & filesystem", SCR_HOME);
     storage_tabs(s, 0);
     nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+    bool busy = watch_unlock(SCR_STORAGE);
+    const char *lockkind = files_locked();
     char t[160], fr[32], tot[32];
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
@@ -57,8 +84,16 @@ static lv_obj_t *build_storage(void) {
         snprintf(t, sizeof t, "%s", st->path);
         text(col, t, &lv_font_montserrat_20, C_MUTED);
         bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
-        chip(r, st->mounted ? LV_SYMBOL_OK " Mounted" : gone ? "No partition" : locked ? "Locked" : "Not there",
-             st->mounted ? C_GREEN : locked ? C_AMBER : C_MUTED);
+        bool files = st->mounted && !strcmp(st->kind, "internal") && lockkind;   /* mounted, the files still locked */
+        busy = busy && !strcmp(st->kind, "internal");
+        chip(r, busy ? LV_SYMBOL_REFRESH " Unlocking" : files ? LV_SYMBOL_EYE_CLOSE " Files locked" :
+             st->mounted ? LV_SYMBOL_OK " Mounted" : gone ? "No partition" : locked ? "Locked" : "Not there",
+             busy ? C_ACCENT : files ? C_AMBER : st->mounted ? C_GREEN : locked ? C_AMBER : C_MUTED);
+        if (busy) {
+            wrap_text(c, "Opening /data with Android's own Keymaster. This takes about 20 seconds; the rest of RobustBoot "
+                         "can be used meanwhile.", &lv_font_montserrat_20, C_MUTED);
+            continue;
+        }
         if (st->mounted) {
             rb_human_size(st->avail, fr, sizeof fr);
             rb_human_size(st->total, tot, sizeof tot);
@@ -66,6 +101,12 @@ static lv_obj_t *build_storage(void) {
             bar(c, used, used > 90 ? C_RED : C_ACCENT, 14);
             snprintf(t, sizeof t, "%s free of %s  " LV_SYMBOL_BULLET "  %s", fr, tot, st->fs);
             text(c, t, &lv_font_montserrat_20, C_MUTED);
+            if (files) {
+                snprintf(t, sizeof t, "Your files are behind Android's screen lock. Enter its %s to open them.", lockkind);
+                wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+                snprintf(t, sizeof t, LV_SYMBOL_EYE_OPEN "  Enter %s", lockkind);
+                on_tap(button(c, t, C_ACCENT, 0xffffff, 68), SCR_UNLOCK_FILES);
+            }
         } else {
             wrap_text(c, storage_reason(st), &lv_font_montserrat_20, C_MUTED);
             if (gone) on_tap(button(c, LV_SYMBOL_LIST "  Partitions", C_CARD2, C_TEXT, 64), SCR_PARTS);
@@ -76,7 +117,7 @@ static lv_obj_t *build_storage(void) {
         }
         if (st->mounted || locked) {
             lv_obj_t *br = row(c, 12);
-            if (st->mounted) {
+            if (st->mounted && !files) {   /* locked files have scrambled names: nothing to browse yet */
                 lv_obj_t *b = button(br, LV_SYMBOL_DIRECTORY "  Browse", C_ACCENT, 0xffffff, 68);
                 lv_obj_set_flex_grow(b, 1);
                 on_pick(b, SCR_FILES, &open_stor, k);

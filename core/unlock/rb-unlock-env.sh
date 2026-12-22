@@ -3,6 +3,7 @@
 #   rb-unlock-env.sh up [utc-time]   chroot at /tmp/ku: system/vendor/odm/product/system_ext, the modem firmware,
 #                                    persist and /metadata, all read-only; binder; qseecomd started
 #   rb-unlock-env.sh down            qseecomd stopped, everything unmounted
+#   rb-unlock-env.sh unlock-user [n] the files of a user with a screen lock; the PIN or password comes on stdin
 #   rb-unlock-env.sh mount           all of it: the metadata key, its dm-default-key mapping (rbdata), /data mounted
 # RAM only: nothing is written to a partition (`mount` mounts /data itself read-write, as the OS does). The order matters: the Keymaster app is loaded into TrustZone once
 # per power cycle and never unloaded, so qseecomd must have its listeners registered before the first Keymaster
@@ -227,7 +228,8 @@ os_sql() {   # database in the chroot, query: with the installed Android's own s
     ANDROID_TZDATA_ROOT=/apex/com.android.tzdata LD_LIBRARY_PATH=/apex/com.android.i18n/lib64 \
         $B chroot $K /system/bin/sqlite3 "$1" "$2" 2>/dev/null
 }
-ce_key() {   # user: 0 its CE key is installed; else the reason is printed (docs/UNLOCK.md, "File keys")
+app() { "$B" chroot $K /system/bin/runcon u:r:vold:s0 /data/local/tmp/rb-sp "$@"; }
+ce_key() {   # user [credential file]: 0 its CE key is installed; else the reason is printed (docs/UNLOCK.md, "File keys")
     ce=/data/misc/vold/user_keys/ce/$1/current; sb=/data/system_de/$1/spblob
     [ -f $ce/encrypted_key ] || { echo "no CE key found"; return 1; }
     rm -rf $KD; mkdir -p $KD && chmod 700 $KD
@@ -236,15 +238,28 @@ ce_key() {   # user: 0 its CE key is installed; else the reason is printed (docs
     case "$h" in ''|*[!0-9-]*) echo "no synthetic password handle"; return 1 ;; esac
     id=$(printf '%016x' "$h")
     [ -f $KD/$id.spblob ] || { echo "no synthetic password blob"; return 1; }
-    [ -f $KD/$id.pwd ] || [ -f $KD/$id.weaver ] && { echo "screen lock"; return 1; }
+    # the linker lets a program see the system's libcrypto from /data/local/tmp, not from the vendor test folder
+    mkdir -p $K/data/local/tmp; cp "$UNLOCK/rb-sp" $K/data/local/tmp/ && chmod 755 $K/data/local $K/data/local/tmp $K/data/local/tmp/rb-sp
+    str=""; tok=""
+    [ -f $KD/$id.weaver ] && { echo "screen lock kept in a security chip (Weaver): not supported"; return 1; }
+    if [ -f $KD/$id.pwd ]; then
+        case "$(od -An -tx1 -N4 $KD/$id.pwd | tr -d ' \n')" in 00000001) k=pattern ;; 00000003) k=PIN ;; *) k=password ;; esac
+        [ -s "$2" ] || { echo "screen lock $k"; return 1; }
+        # Gatekeeper (TrustZone) says whether it is right, and counts wrong tries
+        w=$(app stretch /tmp/fk/$id.pwd /tmp/fk/str /tmp/fk/gkpw < "$2" 2>&1) || { echo "${w#rb-sp: }"; return 1; }
+        cp "$UNLOCK/rb-gk" $K/data/nativetest64/vendor/ && chmod 755 $K/data/nativetest64/vendor/rb-gk
+        w=$(env $(preload) $B chroot $K /system/bin/runcon u:r:vold:s0 /data/nativetest64/vendor/rb-gk verify $((100000 + $1)) \
+            /tmp/fk/$id.pwd /tmp/fk/gkpw /tmp/fk/tok 2>/dev/null); r=$?
+        case $r in 0) str=/tmp/fk/str; tok=/tmp/fk/tok ;; 3) echo "wrong $k"; return 3 ;;
+            4) echo "too many wrong tries: wait $(echo "$w" | sed -n 's/^wait //p') seconds"; return 4 ;;
+            *) echo "Gatekeeper did not answer"; return 1 ;; esac
+    fi
     kb=$(os_sql /tmp/fk/persistent.sqlite "select hex(b.blob) from blobentry b join keyentry k on b.keyentryid=k.id where k.domain=2 and k.namespace=103 and k.alias='synthetic_password_$id' and b.subcomponent_type=0 order by b.id desc limit 1")
     [ -n "$kb" ] || { echo "its key is not in keystore"; return 1; }
     printf "$(echo "$kb" | sed 's/../\\x&/g')" > $KD/kb
     tail -c +3 $KD/$id.spblob > $KD/data
-    ( umask 077; km gcm /tmp/fk/kb /tmp/fk/data /tmp/fk/outer ) >/dev/null 2>&1 || { echo "Keymaster refused its key"; return 1; }
-    # the linker lets a program see the system's libcrypto from /data/local/tmp, not from the vendor test folder
-    mkdir -p $K/data/local/tmp; cp "$UNLOCK/rb-sp" $K/data/local/tmp/ && chmod 755 $K/data/local $K/data/local/tmp $K/data/local/tmp/rb-sp
-    w=$($B chroot $K /system/bin/runcon u:r:vold:s0 /data/local/tmp/rb-sp ce /tmp/fk $id /tmp/fk/outer /tmp/fk /tmp/fk/.k 2>&1) ||
+    ( umask 077; km gcm /tmp/fk/kb /tmp/fk/data /tmp/fk/outer $tok ) >/dev/null 2>&1 || { echo "Keymaster refused its key"; return 1; }
+    w=$(app ce /tmp/fk $id /tmp/fk/outer /tmp/fk /tmp/fk/.k $str 2>&1) ||
         { echo "${w#rb-sp: }"; return 1; }
     got=$("$UNLOCK/rb-fskey" add /data $KD/.k) || { echo "the kernel refused the key"; return 1; }
     [ -d /data/media/$1 ] && [ "$("$UNLOCK/rb-fskey" policy /data/media/$1 2>/dev/null)" != "$got" ] && { echo "the key is not the one its files need"; return 1; }
@@ -298,11 +313,25 @@ mount_data() {
     down
     log "/data is mounted ($t${ro:+, read-only})"
 }
+# The files of a user with a screen lock (/data is mounted): its PIN, password or pattern (dots as 1-9) on stdin
+unlock_user() {
+    grep -q " /data " /proc/mounts || fail "/data is not mounted"
+    [ -d /data/misc/vold/user_keys/ce/$1 ] || fail "no user $1"
+    ( up ) || { down; fail "the installed Android's Keymaster did not start"; }
+    c=$K/tmp/.cred; ( umask 077; cat > $c )
+    why=$(ce_key $1 $c); r=$?
+    rm -rf $c $KD; down
+    [ $r = 0 ] || { log "$why"; exit $r; }
+    grep -v "^$1 " /tmp/rb-data-locked > /tmp/rb-data-locked.n 2>/dev/null; mv /tmp/rb-data-locked.n /tmp/rb-data-locked
+    [ -s /tmp/rb-data-locked ] || rm -f /tmp/rb-data-locked
+    log "user $1: files unlocked"
+}
 case "$1" in
 mount) mount_data ;;
+unlock-user) unlock_user "${2:-0}" ;;
 up) shift; up "$@" ;;
 km) shift; km "$@" ;;
 verify) verify ;;
 down) down ;;
-*) echo "usage: rb-unlock-env.sh up [utc-time] | km <probe|selftest|chars DIR|unwrap DIR OUT> | mount | verify | down" >&2; exit 2 ;;
+*) echo "usage: rb-unlock-env.sh up [utc-time] | km <probe|selftest|chars DIR|unwrap DIR OUT> | mount | unlock-user [n] | verify | down" >&2; exit 2 ;;
 esac

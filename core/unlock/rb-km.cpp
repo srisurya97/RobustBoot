@@ -381,8 +381,10 @@ static int cmd_unwrap(const char* keydir, const char* outfile) {
 
 // Decrypt the metadata key using an ALREADY-LOADED blob (kmblob stripped) + appId + nonce/bodyAndMac.
 static int do_decrypt(sp<IKeymasterDevice>& km, const std::string& kmblob, const std::string& appId,
-                      const std::string& nonce, const std::string& bodyAndMac, const char* outfile) {
+                      const std::string& nonce, const std::string& bodyAndMac, const char* outfile,
+                      const std::string& authToken = "") {
     std::vector<KeyParameter> params;
+    if (!authToken.empty()) params.push_back(blobParam(Tag::AUTH_TOKEN, authToken));
     params.push_back(enumParam(Tag::BLOCK_MODE, (uint32_t)BlockMode::GCM));
     params.push_back(enumParam(Tag::PADDING, (uint32_t)PaddingMode::NONE));
     params.push_back(enumParam(Tag::MAC_LENGTH, GCM_MAC_BYTES * 8));
@@ -443,16 +445,17 @@ static int cmd_upgrade(const char* keydir, const char* outfile) {
 }
 
 // AES-GCM decryption of <data file> (nonce | ciphertext | tag) with a Keymaster blob that has no application id: the
-// key keystore2 keeps for LockSettings ("synthetic_password_<id>").
-static int cmd_gcm(const char* blobfile, const char* datafile, const char* outfile) {
-    std::string kmblob, data;
+// key keystore2 keeps for LockSettings ("synthetic_password_<id>"). With a screen lock it wants Gatekeeper's auth token.
+static int cmd_gcm(const char* blobfile, const char* datafile, const char* outfile, const char* tokenfile) {
+    std::string kmblob, data, token;
+    if (tokenfile && !slurp(tokenfile, &token)) return 2;
     if (!slurp(blobfile, &kmblob) || !slurp(datafile, &data)) return 2;
     if (kmblob.size() >= sizeof(kPkmBlob) && memcmp(kmblob.data(), kPkmBlob, sizeof(kPkmBlob)) == 0)
         kmblob.erase(0, sizeof(kPkmBlob));
     if (data.size() < GCM_NONCE_BYTES + GCM_MAC_BYTES) { fprintf(stderr, "rb-km: %s is too short\n", datafile); return 2; }
     sp<IKeymasterDevice> km = IKeymasterDevice::getService();
     if (km == nullptr) { fprintf(stderr, "rb-km: getService null\n"); return 2; }
-    return do_decrypt(km, kmblob, "", data.substr(0, GCM_NONCE_BYTES), data.substr(GCM_NONCE_BYTES), outfile);
+    return do_decrypt(km, kmblob, "", data.substr(0, GCM_NONCE_BYTES), data.substr(GCM_NONCE_BYTES), outfile, token);
 }
 
 int main(int argc, char** argv) {
@@ -461,7 +464,7 @@ int main(int argc, char** argv) {
     if (argc == 3 && strcmp(argv[1], "chars") == 0) return cmd_chars(argv[2]);
     if (argc == 4 && strcmp(argv[1], "unwrap") == 0) return cmd_unwrap(argv[2], argv[3]);
     if (argc == 4 && strcmp(argv[1], "upgrade") == 0) return cmd_upgrade(argv[2], argv[3]);
-    if (argc == 5 && strcmp(argv[1], "gcm") == 0) return cmd_gcm(argv[2], argv[3], argv[4]);
-    fprintf(stderr, "usage: rb-km probe | selftest | chars <keydir> | unwrap <keydir> <outfile> | upgrade <keydir> <outfile> | gcm <blob> <data> <outfile>\n");
+    if ((argc == 5 || argc == 6) && strcmp(argv[1], "gcm") == 0) return cmd_gcm(argv[2], argv[3], argv[4], argc == 6 ? argv[5] : nullptr);
+    fprintf(stderr, "usage: rb-km probe | selftest | chars <keydir> | unwrap <keydir> <outfile> | upgrade <keydir> <outfile> | gcm <blob> <data> <outfile> [auth token]\n");
     return 2;
 }

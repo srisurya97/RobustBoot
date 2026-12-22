@@ -22,4 +22,6 @@ open(out + '/up', 'wb').write(up)
 EOF
 adb -s "$S" push "$T/down" /tmp/rb-tap.down >/dev/null
 adb -s "$S" push "$T/up" /tmp/rb-tap.up >/dev/null
-adb -s "$S" shell -n "cat /tmp/rb-tap.down > $DEV; sleep 0.1; cat /tmp/rb-tap.up > $DEV; rm -f /tmp/rb-tap.down /tmp/rb-tap.up"
+# input kept open until the shell is done (sleep): RobustBoot's adbd stops a command when its input closes, which would
+# leave the finger down
+adb -s "$S" shell "cat /tmp/rb-tap.down > $DEV; sleep 0.1; cat /tmp/rb-tap.up > $DEV; rm -f /tmp/rb-tap.down /tmp/rb-tap.up" < <(sleep 1)

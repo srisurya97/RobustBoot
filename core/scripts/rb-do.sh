@@ -1865,6 +1865,20 @@ op_unlock_data() {
     elif grep -q "screen lock" /tmp/rb-data-locked; then say "done /data is mounted; files behind Android's screen lock stay encrypted"
     else say "done /data is mounted; its files stay encrypted: $(head -1 /tmp/rb-data-locked | cut -d' ' -f2-)"; fi
 }
+# unlock-files: the files of an Android user with a screen lock. The PIN, password or pattern is in /tmp/.rb-cred (written
+# by rb-ui, never on a command line or in the log) and is deleted here first of all.
+op_unlock_files() {
+    say "title Unlock files"
+    [ -s /tmp/.rb-cred ] || fail "nothing was entered"
+    grep -q " /data " /proc/mounts || { rm -f /tmp/.rb-cred; fail "/data is not mounted: unlock it first"; }
+    say "step Checking it with the phone's security chip"
+    echo "unlock-files $(date +%s)" > /tmp/rb-keymaster-used
+    exec 5< /tmp/.rb-cred; rm -f /tmp/.rb-cred
+    sh /rb/unlock/rb-unlock-env.sh unlock-user 0 <&5 > /tmp/rb-unlock.log 2>&1; _ur=$?; exec 5<&-
+    cat /tmp/rb-unlock.log >> $LOG
+    [ $_ur = 0 ] || fail "$(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
+    say "done the files are unlocked"
+}
 
 # launch-image <boot image> <out>: the image the boot menu puts in the launch slot (recovery). Its ramdisk gets two
 # files more (rb1/start, rb1/busybox) and its command line rdinit=/rb1/start: the kernel runs that script first; it
@@ -2046,7 +2060,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|backup|copy-file|move-file|rename-file|delete-file|launch-image|can-write) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|launch-image|can-write) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2062,6 +2076,7 @@ restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_resto
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
+unlock-files) op_unlock_files ;;
 launch-image) [ $# = 2 ] || fail "usage: launch-image <boot image> <out>"; op_launch_image "$1" "$2" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;

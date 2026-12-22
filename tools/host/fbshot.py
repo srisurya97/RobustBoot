@@ -2,17 +2,28 @@
 """fbshot.py: screenshot a phone's Linux framebuffer over adb (works in recovery, where screencap doesn't).
 Usage: fbshot.py <adb-serial> <out.png> [fbdev]
 Reads geometry from sysfs (virtual_size, bits_per_pixel, stride, pan) and the visible buffer only."""
-import subprocess, sys, struct, zlib
+import subprocess, sys, struct, tempfile, zlib
 
 serial, out = sys.argv[1], sys.argv[2]
 fb = sys.argv[3] if len(sys.argv) > 3 else "fb0"
 def sh(cmd):
-    return subprocess.run(["adb", "-s", serial, "exec-out", cmd], capture_output=True, check=True).stdout
+    # through a file: RobustBoot's adbd has no exec-out, and a shell's output is not safe for binary data. The shell's
+    # input stays open until its last word is read: that adbd stops a command whose input closes.
+    p = subprocess.Popen(["adb", "-s", serial, "shell"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    p.stdin.write(f"({cmd}) > /tmp/.fbshot; echo E''ND\n".encode()); p.stdin.flush()
+    while True:
+        l = p.stdout.readline()
+        if not l or b"END" in l and b"echo" not in l:
+            break
+    p.kill()
+    with tempfile.TemporaryDirectory() as t:
+        subprocess.run(["adb", "-s", serial, "pull", "/tmp/.fbshot", t + "/f"], capture_output=True, check=True)
+        return open(t + "/f", "rb").read()
 info = sh(f"cd /sys/class/graphics/{fb} && cat virtual_size bits_per_pixel stride pan").decode().split()
 vw, vh = map(int, info[0].split(",")); bpp = int(info[1]); stride = int(info[2]); px, py = map(int, info[3].split(","))
 w = vw; h = vh if vh < 2 * vw else vh // 2           # double-buffered: one screen is half the virtual height
 assert bpp == 32, f"only 32 bpp handled, got {bpp}"
-raw = sh(f"dd if=/dev/graphics/{fb} bs={stride} skip={py} count={h} 2>/dev/null")
+raw = sh(f"dd if=/dev/graphics/{fb} bs={stride} skip={py} count={h} iflag=fullblock 2>/dev/null")
 assert len(raw) >= stride * h, f"short read {len(raw)}"
 fmt = sys.argv[4] if len(sys.argv) > 4 else "RGBX"
 rows = bytearray()

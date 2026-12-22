@@ -174,7 +174,7 @@ for bd in /sys/block/mmcblk* /sys/block/sd*; do
     for pp in $bd/${dk}*; do
         [ -e "$pp/partition" ] || continue
         d=/dev/block/$(basename $pp)
-        grep -q "^$d " /proc/mounts && continue   # mounted already: listed below, or the SD card / USB drive above
+        grep -qE "^/dev/(block/)?${d##*/} " /proc/mounts && continue   # mounted already (by either name): listed below, or the SD card / USB drive above
         pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); [ -n "$pn" ] || pn=$(basename $pp)
         item_part "$pn" && continue
         t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
