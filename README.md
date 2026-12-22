@@ -65,5 +65,7 @@ See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/POR
 | `docs/` | plan, porting guide, backup format, rb-tools rules |
 
 ## Credits
+Made by srisurya (@VSS997), who also develops and tests on the Redmi 4X (santoni). Testing on the Redmi Note 5A Prime (ugg) and help with fine-tuning: @adiyat580.
+
 Mi-Thorium / 0xCAFEBABE (Mi8937 kernel and device trees), LineageOS, BusyBox, LVGL, the Android adbd (Ubuntu and
 Buildroot patches), TeamWin (TWRP, which RobustBoot was first built on). The kernel and BusyBox are GPL-2.0.

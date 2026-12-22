@@ -432,6 +432,10 @@ static int guess_partition(const char *file) {
     if (strstr(low, "twrp") || strstr(low, "recovery")) {
         for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "recovery")) return i;
     }
+    if (strstr(low, "boot") && !strstr(low, "robustboot"))   /* a kernel: evox-boot.img, new-boot.img */
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "boot")) return i;
+    if (strstr(low, "robustboot"))
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "recovery")) return i;
     int best = -1;
     size_t bl = 0;
     for (int i = 0; i < M->nparts; i++) {
@@ -491,6 +495,24 @@ static lv_obj_t *build_flash(void) {
         else snprintf(t, sizeof t, "%s", sz);
         text(r, t, &lv_font_montserrat_20, C_MUTED);
         if (fits) on_pick(r, SCR_FLASH, &flash_part, i);
+    }
+    /* what does not fit together is said here; only critical and do-not-touch partitions are ever refused */
+    if (target >= 0) {
+        const char *pn = M->parts[target].name, *w = NULL;
+        bool bootish = strstr(pn, "boot") || strstr(pn, "recovery"), img = false, own = strstr(e->name, "robustboot") != NULL;
+        char path[800], mg[8] = "";
+        snprintf(path, sizeof path, "%s/%s", cwd, e->name);
+        FILE *ff = fopen(path, "rb");
+        if (ff) { img = fread(mg, 1, 8, ff) == 8 && !memcmp(mg, "ANDROID!", 8); fclose(ff); }
+        uint32_t wc = C_AMBER;
+        if (live && bootish && !img) w = "This is not a boot image: the phone will not start from there afterwards.";
+        else if (live && !bootish && img) w = "This is a boot image. It usually goes to boot or recovery; here it replaces everything on the partition.";
+        else if (live && rb_in_boot() && !strcmp(pn, "boot")) {
+            wc = C_ACCENT;
+            if (own) w = "Updates the RobustBoot in boot.";
+            else { snprintf(t, sizeof t, "RobustBoot stays in boot: %s starts with this image instead.", data_os()); w = t; }
+        }
+        if (w) wrap_text(c, w, &lv_font_montserrat_20, wc);
     }
     snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  Flash to %s", target >= 0 ? M->parts[target].name : "...");
     lv_obj_t *fb = button(s, t, target >= 0 ? C_ACCENT : C_CARD2, target >= 0 ? 0xffffff : C_MUTED, 96);

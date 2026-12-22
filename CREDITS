@@ -1,0 +1,12 @@
+# made by
+@VSS997 | srisurya, the maker of RobustBoot
+# testing
+@VSS997 | the Redmi 4X (santoni): development and testing
+@adiyat580 | the Redmi Note 5A Prime (ugg): testing and help with fine-tuning
+# built on
+Mi-Thorium, 0xCAFEBABE | the Mi8937 kernel and device trees
+LineageOS | the family's Android and its kernel
+TeamWin (TWRP) | RobustBoot was first built on it
+LVGL | draws every screen
+BusyBox | the commands underneath
+Android adbd | with the Ubuntu and Buildroot patches

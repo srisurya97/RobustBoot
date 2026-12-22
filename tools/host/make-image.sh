@@ -57,7 +57,7 @@ zstd -dc "$RBT" | tar -x -C "$T"
 for f in "$T"/rb-tools/bin/*; do case ${f##*/} in bsdcpio|gdisk) continue ;; esac; cp "$f" "$R/rb/bin/"; done
 cp "$T/rb-tools/etc/mke2fs.conf" "$R/rb/etc/"
 [ -x "$R/rb/bin/adbd" ] || { echo "the rb-tools bundle has no adbd: rebuild rb-tools (ONLY=adbd)"; exit 1; }
-for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c; do
+for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c; do
     docker run --rm -v "$PWD/$(dirname $src):/src:ro" -v "$R/rb/bin:/out" "$RBT_IMAGE" sh -c \
         "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) && strip /out/$(basename $src .c)" ||
         { echo "cannot build $src"; exit 1; }
@@ -92,6 +92,7 @@ cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
 cp core/scripts/keys/* "$R/rb/keys/"
+cp CREDITS "$R/rb/"
 
 # 3b. Decrypt module (/rb/unlock): a SELF-CONTAINED, version-pinned bundle that decrypts /data through the installed
 # OS's own keymaster (docs/UNLOCK.md). It carries its OWN frozen busybox + a busybox-applet symlink per command it

@@ -141,19 +141,60 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
 sha_of_dev() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
 
 # ---- commands ----
-op_flash() {
+# RobustBoot is in boot: a boot image meant for the system there goes to the system's boot item, which is what starts
+flash_os_boot() {   # file
+    id=$(get_setting boot_default); nm=$(sed -n 's/^name=//p' $ITEMS/$id/item 2>/dev/null)
+    [ -n "$id" ] && [ -n "$nm" ] || fail "RobustBoot is in boot and no system is in its menu: nothing to give this image to"
+    say "step Giving it to $nm (RobustBoot stays in boot)"
+    item_boot_set "$1" $id
+    say "done $nm starts with $(basename "$1") from now on; RobustBoot stays in boot"
+}
+item_boot_set() {   # boot image, item id: checked, then in place of the old one in a single step
+    n=$(img_bytes "$1"); d_=$ITEMS/$2
+    head -c $n "$1" > $d_/boot.img.new && sync || { rm -f $d_/boot.img.new; fail "cannot keep the boot image (is /cache full?)"; }
+    h=$(sha256sum $d_/boot.img.new | cut -d' ' -f1)
+    [ "$(head -c $n "$1" | sha256sum | cut -d' ' -f1)" = "$h" ] || { rm -f $d_/boot.img.new; fail "the copy differs"; }
+    # the one before stays as boot.prev.img: a kernel that does not start is undone from Systems
+    if [ "$(sed -n 's/^sha256=//p' $d_/item)" != "$h" ] && [ -s $d_/boot.img ]; then
+        pk=$(sed -n 's/^kernel=//p' $d_/item); mv $d_/boot.img $d_/boot.prev.img
+        sed -i '/^prev_kernel=/d' $d_/item; echo "prev_kernel=$pk" >> $d_/item
+    fi
+    sed "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d_/boot.img.new)/" $d_/item > $d_/item.new
+    mv $d_/boot.img.new $d_/boot.img && mv $d_/item.new $d_/item && sync
+    say "ok kept: $((n / 1048576)) MiB, kernel $(sed -n 's/^kernel=//p' $d_/item), sha256 ${h%${h#????????????}}"
+}
+op_flash() {   # any image to any ordinary partition: what does not fit together is said (rb-ui warns first), not refused
     f=$1; p=$2
     say "title Flash $(basename "$f") to $p"
     [ -r "$f" ] || fail "cannot read $f"
     d=$(dev_of "$p") || fail "no partition $p"
     guard $d
-    sz=$(stat -c %s "$f"); psz=$(size_of $d)
-    [ "$sz" -le "$psz" ] || fail "$(basename "$f") is $sz bytes, $p only $psz"
-    [ "$($B/busybox od -An -tx4 -N4 "$f" | tr -d ' ')" = "ed26ff3a" ] && fail "a sparse image: unpack it first (simg2img)"
+    sparse=""; sz=$(stat -c %s "$f"); psz=$(size_of $d)
+    if [ "$($B/busybox od -An -tx4 -N4 "$f" | tr -d ' ')" = "ed26ff3a" ]; then
+        sparse=1; sz=$($B/rb-simg size "$f" 2>>$LOG) || fail "$(basename "$f") is a damaged sparse image"
+    fi
+    [ "$sz" -le "$psz" ] || fail "$(basename "$f") is $sz bytes${sparse:+ unpacked}, $p only $psz"
+    magic=$($BB dd if="$f" bs=8 count=1 2>/dev/null | tr -d '\000'); whole=1
+    [ "$magic" = "ANDROID!" ] && [ "$(img_bytes "$f")" -gt "$sz" ] && whole=""
+    if [ "$(name_of $d)" = boot ] && is_rb_boot $d && [ "$magic" = "ANDROID!" ]; then
+        if [ "$(img_cmdline "$f")" = "$(cat /rb/own-cmdline.txt)" ]; then flash_rb_boot "$f" $d; return; fi
+        [ -n "$whole" ] && [ -f "$ITEMS/$(get_setting boot_default)/item" ] && { flash_os_boot "$f"; return; }
+    fi
+    case $(name_of $d) in boot|recovery)
+        if [ "$magic" != "ANDROID!" ]; then say "ok note: not a boot image, $p will not start with it"
+        elif [ -z "$whole" ]; then say "ok note: the image is cut short, $p will not start with it"; fi ;;
+    esac
     say "step Checking the file"
     want=$(sha256sum "$f" | cut -d' ' -f1)
     say "ok checked sha256 ${want%${want#????????????}}"
     unmount_dev $d
+    if [ -n "$sparse" ]; then
+        say "step Unpacking and writing $((sz / 1048576)) MiB, then comparing"
+        run $B/rb-simg write "$f" $d || fail "$(tail -1 $LOG)"
+        say "ok written and read back"
+        say "done $p now holds $(basename "$f") (unpacked)"
+        return
+    fi
     say "step Writing $((sz / 1048576)) MiB"
     copy if="$f" of=$d bs=1048576 conv=fsync || fail "write failed (see the log)"
     sync
@@ -164,6 +205,12 @@ op_flash() {
     [ "$got" = "$want" ] || fail "read back differs: $got"
     say "ok read back, same sha256"
     say "done $p now holds $(basename "$f")"
+}
+flash_rb_boot() {   # RobustBoot's own image over the RobustBoot in boot: with the marker that makes it the boot menu
+    say "step Updating RobustBoot in boot"
+    head -c $(img_bytes "$1") "$1" > /tmp/rb-self.img && img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
+    write_verify /tmp/rb-self.img $2; rm -f /tmp/rb-self.img
+    say "done RobustBoot in boot was updated from $(basename "$1")"
 }
 
 mkfs_on() {   # device fs [label]
@@ -319,6 +366,24 @@ op_restore() {
     say "done $# partitions restored"
 }
 
+boot_back() {   # RobustBoot in boot again after an installer had the system's image there (also when rb-do ends early)
+    [ -f /tmp/rb-lent ] && [ -s /tmp/rb-keep-boot.img ] || return 0
+    rm -f /tmp/rb-lent; b=$(dev_of boot)
+    say "step Putting RobustBoot back in boot"
+    write_verify /tmp/rb-keep-boot.img $b
+    say "ok RobustBoot is in boot again, read back and compared"
+    rm -f /tmp/rb-keep-boot.img
+}
+op_previous_kernel() {   # boot item: back to the boot image it had before the last change (and the other way again)
+    [ -f $ITEMS/$1/item ] || fail "no boot item $1"
+    nm=$(sed -n 's/^name=//p' $ITEMS/$1/item)
+    say "title Previous kernel of $nm"
+    [ -s $ITEMS/$1/boot.prev.img ] || fail "$nm has no earlier boot image"
+    say "step Putting it back"
+    mv $ITEMS/$1/boot.prev.img /cache/robustboot/.prev.img
+    item_boot_set /cache/robustboot/.prev.img $1; rm -f /cache/robustboot/.prev.img; sync
+    say "done $nm starts with $(sed -n 's/^kernel=//p' $ITEMS/$1/item) again"
+}
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
     say "title Install $(basename "$z")"
@@ -334,6 +399,16 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     # recovery holding RobustBoot (it is not in boot yet) is put back if the zip writes recovery
     r=$(dev_of recovery) && [ "${RB_KEEP_RECOVERY:-1}" = 1 ] && [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] &&
         head -c $(img_bytes $r) $r > /tmp/rb-keep-recovery.img
+    # RobustBoot is in boot. Kernel zips (AnyKernel) and Magisk patch the image they find in boot: that must be the
+    # system's, not RobustBoot. So boot holds the system's own image while the installer runs (boot_back undoes it,
+    # whatever happens; a power cut leaves the system starting directly, and RobustBoot in recovery).
+    rm -f /tmp/rb-lent; id=$(get_setting boot_default)
+    if [ -f /tmp/rb-keep-boot.img ] && [ -n "$id" ] && [ -s $ITEMS/$id/boot.img ]; then
+        say "step Putting $(sed -n 's/^name=//p' $ITEMS/$id/item)'s boot image in place for the installer"
+        echo "$id" > /tmp/rb-lent
+        write_verify $ITEMS/$id/boot.img $b
+        say "ok boot holds it while the installer runs"
+    fi
     pre_format
     say "step Running it"
     say "watch $(disk_of $BYNAME/boot)"
@@ -347,7 +422,14 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     run_extras "$f" || fail "a queued zip stopped (see the log); the main one was installed"
     sync
-    if [ -f /tmp/rb-keep-boot.img ]; then   # the zip wrote its boot image over RobustBoot: move it into the boot item
+    if [ -f /tmp/rb-lent ]; then
+        id=$(cat /tmp/rb-lent); b=$(dev_of boot); nm=$(sed -n 's/^name=//p' $ITEMS/$id/item)
+        [ "$($BB dd if=$b bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "the zip left no boot image in boot: $nm keeps the one it had"
+        if [ "$(sha_of_dev $b $(img_bytes $b))" = "$(sha256sum $ITEMS/$id/boot.img | cut -d' ' -f1)" ]; then
+            say "ok the zip did not change $nm's boot image"
+        else say "step Keeping $nm's new boot image"; item_boot_set $b $id; fi
+        boot_back
+    elif [ -f /tmp/rb-keep-boot.img ]; then   # the zip wrote its boot image over RobustBoot: move it into the boot item
         b=$(dev_of boot)
         if ! is_rb_boot $b; then
             say "step Keeping RobustBoot in boot"
@@ -477,8 +559,8 @@ updater_reader() {
     $BB awk -v st=$ST -v lg=$LOG '
         function pct(p) { p = int(cur * 100); if (p > 100) p = 100; if (p != last) { print "progress " p >> st; fflush(st); last = p } }
         { print "updater: " $0 >> lg; fflush(lg)
-          a = $0; sub(/^[^ ]* ?/, "", a)
-          if ($1 == "ui_print" && a != "") { print "ok " a >> st; fflush(st) }
+          a = $0; sub(/^ */, "", a); sub(/^[^ ]* ?/, "", a)
+          if ($1 == "ui_print" && a ~ /[^ ]/) { print "ok " a >> st; fflush(st) }
           else if ($1 == "progress") { base += seg; seg = $2 + 0; cur = base; pct() }
           else if ($1 == "set_progress") { cur = base + seg * ($2 + 0); pct() } }' < "$1"
 }
@@ -2033,7 +2115,7 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    trap 'sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    trap '[ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh all ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
@@ -2078,6 +2160,7 @@ copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_c
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
 unlock-files) op_unlock_files ;;
+previous-kernel) [ $# = 1 ] || fail "usage: previous-kernel <item>"; op_previous_kernel "$1" ;;
 launch-image) [ $# = 2 ] || fail "usage: launch-image <boot image> <out>"; op_launch_image "$1" "$2" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;

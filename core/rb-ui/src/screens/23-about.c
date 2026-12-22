@@ -46,6 +46,30 @@ static void about_row(lv_obj_t *c, const char *k, const char *v) {
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_set_style_max_width(l, W * 3 / 5, 0);
 }
+/* the people and the projects behind it: the CREDITS file ("# section", "who | what"), in the image as /rb/CREDITS */
+static void credit(lv_obj_t *c, const char *who, const char *what) {
+    lv_obj_t *l = column(box(c, C_CARD, 0), 2);
+    lv_obj_set_size(l, LV_PCT(100), LV_SIZE_CONTENT);
+    text_as_is(l, who, &lv_font_montserrat_24, C_TEXT);
+    wrap_text_as_is(l, what, &lv_font_montserrat_20, C_MUTED);
+}
+static lv_obj_t *build_credits(void) {
+    lv_obj_t *s = scroll_screen("Credits", SCR_ABOUT);
+    lv_obj_t *c = NULL;
+    char l[256];
+    FILE *f = fopen("/rb/CREDITS", "r");
+    while (f && fgets(l, sizeof l, f)) {
+        l[strcspn(l, "\n")] = 0;
+        char *bar = strstr(l, " | ");
+        if (l[0] == '#' && l[1]) { c = card(s); section(c, l + 2); }
+        else if (bar && c) { *bar = 0; credit(c, l, bar + 3); }
+    }
+    if (f) fclose(f);
+    lv_obj_t *n = wrap_text(s, "The kernel and BusyBox are free software under the GPL, version 2.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
+    return s;
+}
+
 static lv_obj_t *build_about(void) {
     lv_obj_t *s = scroll_screen("About", SCR_SETTINGS);
     lv_obj_t *hc = row_box(s, C_CARD, 20, R_IN);   /* as the About row in Settings, larger */
@@ -74,6 +98,8 @@ static lv_obj_t *build_about(void) {
     about_row(c, "Device", rb_get("device_name", "Unknown device"));
     about_row(c, "Code name", rb_get("codename", "?"));
     about_row(c, "Kernel", rb_get("kernel", "?"));
+
+    on_tap(button(s, "Credits", C_CARD2, C_TEXT, 76), SCR_CREDITS);
 
     lv_obj_t *cp = wrap_text(s, "Copyright 2026 srisurya. All rights reserved.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(cp, LV_PCT(100));
