@@ -540,18 +540,29 @@ op_rb_install_boot() {
     is_rb_boot $b && fail "RobustBoot is already in boot"
     [ "$($BB dd if=$b bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "boot holds no boot image: nothing to keep"
     say "step Keeping what boot holds as a boot item"
-    os=$(get_setting os_name); os=${os:-Android}
-    id=$(echo "$os" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
-    d=$ITEMS/$id; mkdir -p $d
-    head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot copy boot"
-    h=$(sha256sum $d/boot.img | cut -d' ' -f1)
-    [ "$(sha_of_dev $b $(stat -c %s $d/boot.img))" = "$h" ] || fail "the copy differs from boot"
-    { echo "name=$os"; echo "kind=android"; echo "kernel=$(kver_of $d/boot.img)"
-      echo "where=Internal eMMC (its own partitions)"; echo "uses=$(sed -n 's/^OS_PARTS=//p' /rb/device.env | tr -d '"')"
-      echo "sha256=$h"; } > $d/item
-    set_setting boot_default $id
-    sync
-    say "ok $os kept: $(( $(stat -c %s $d/boot.img) / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
+    # an item with this very image is there already (RobustBoot was uninstalled from boot before): that one is used
+    id=""; bn=$(img_bytes $b); h=$(sha_of_dev $b $bn)
+    for i in $ITEMS/*/item; do
+        [ -f "$i" ] && [ "$(stat -c %s ${i%item}boot.img 2>/dev/null)" = "$bn" ] &&
+            [ "$(sha256sum ${i%item}boot.img | cut -d' ' -f1)" = "$h" ] && { id=$(basename ${i%/item}); break; }
+    done
+    if [ -n "$id" ]; then
+        os=$(sed -n 's/^name=//p' $ITEMS/$id/item); set_setting boot_default $id; sync
+        say "ok $os is kept already (the same image, sha256 ${h%${h#????????????}})"
+    else
+        os=$(get_setting os_name); os=${os:-Android}
+        id=$(echo "$os" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
+        d=$ITEMS/$id; mkdir -p $d
+        head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot copy boot"
+        h=$(sha256sum $d/boot.img | cut -d' ' -f1)
+        [ "$(sha_of_dev $b $(stat -c %s $d/boot.img))" = "$h" ] || fail "the copy differs from boot"
+        { echo "name=$os"; echo "kind=android"; echo "kernel=$(kver_of $d/boot.img)"
+          echo "where=Internal eMMC (its own partitions)"; echo "uses=$(sed -n 's/^OS_PARTS=//p' /rb/device.env | tr -d '"')"
+          echo "sha256=$h"; } > $d/item
+        set_setting boot_default $id
+        sync
+        say "ok $os kept: $(( $(stat -c %s $d/boot.img) / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
+    fi
     say "step Preparing RobustBoot's image"
     rb_self_image
     [ "$(stat -c %s /tmp/rb-self.img)" -le "$(size_of $b)" ] || fail "RobustBoot is bigger than boot: nothing written"
