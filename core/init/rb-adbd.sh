@@ -38,6 +38,18 @@ while [ -z "$(cat $G/UDC 2>/dev/null)" ] && [ $n -lt 30 ]; do
     n=$((n + 1)); $B sleep 0.5
 done
 echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget on '$(cat $G/UDC)' after $n retries (ep1 after $i)" >> /tmp/rb-adbd.log
+# When the cable goes out, adbd may close ep0 and open it again; the kernel then takes the gadget off the controller, and
+# no computer sees the phone any more when the cable is back (found on santoni 2026-12-23, "connected" stayed on the
+# screen). Android's init attaches it again (sys.usb.ffs.ready); here this loop does, once the endpoints are back.
+while kill -0 $pid 2>/dev/null; do
+    c=""; read -r c < $G/UDC 2>/dev/null
+    if [ -z "$c" ] && [ -e /dev/usb-ffs/adb/ep1 ]; then
+        u=$($B ls /sys/class/udc 2>/dev/null | $B head -1)
+        [ -n "$u" ] && echo "$u" 2>/dev/null > $G/UDC &&
+            echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget attached again" >> /tmp/rb-adbd.log
+    fi
+    $B sleep 1
+done
 wait $pid
 echo "adbd ended ($?)" >> /tmp/rb-adbd.log
 echo "" > $G/UDC 2>/dev/null

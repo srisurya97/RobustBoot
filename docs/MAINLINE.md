@@ -6,19 +6,25 @@ Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh`
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
-| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions | /data unlock (no /dev/qseecom, "/data unlock" below) |
-| RobustBoot's screens on the bootloader's framebuffer, right colours | Wi-Fi (switched off in this build) |
-| battery level, temperatures, keys and touch found by the kernel | touch and keys by hand, brightness, charging, USB host |
-| the last kernel's log, across 4.19 and mainline | kexec; ugg |
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | /data unlock (no /dev/qseecom, "/data unlock" below) |
+| RobustBoot's screens on the bootloader's framebuffer, right colours, touch | Wi-Fi (switched off in this build) |
+| all 8 cores with speed control, cores off and on | brightness, volume keys, charging, USB host: not tried by hand |
+| battery level, temperatures, cable detection | kexec; the watchdog; ugg |
+| ready 4 s after the kernel starts | |
 
 - Splash memory is at 0x90000000 (picture at 0x90001000) in the Android tree too; `splash_region@83000000` is only a name.
-- The bootloader leaves CPU cluster 0 (CPUs 1-4 here) on the 19.2 MHz crystal with its PLL not set up. The driver knew
-  neither: those CPUs ran 80 times slower. Moving them to the PLL without setting it up first stops the phone
-  (test 3). The fix (test 4: PLL set up as the Android kernel does) is built, not started yet.
+- The bootloader leaves CPU cluster 0 (CPUs 1-4 here) on the 19.2 MHz crystal and its PLL without outputs. The clock
+  drivers knew neither: a loop took 78 s there instead of 1. Two patches in the kernel branch; worth offering to msm89x7.
+- Tests 3 and 4 froze the phone: a mistake in the first version of that patch (it used the clock's name before the
+  clock was registered), not the PLL. Since then `oops=panic panic=10` and a watchdog started early.
+- The kernel waited 10 s for suppliers without a driver: `deferred_probe_timeout=1`. Init may now run before the eMMC is
+  found: rb-init.sh waits for it.
+- No computer saw the phone after some replugs: adbd reopens ep0, the kernel detaches the gadget, and rb-adbd.sh attached
+  it only once. Not a mainline problem: the 4.19 releases have the same script.
 - Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery; `main` and releases stay on 4.19.
 
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
-what would it cost? Nothing here is built or tested yet; facts marked *phone* were read from santoni (0.3.1, 4.19).
+what would it cost? The analysis below was written before the first build; facts marked *phone* were read from santoni (0.3.1, 4.19).
 
 ## Where mainline stands for this family
 | Source | What it has |
