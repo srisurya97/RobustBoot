@@ -90,6 +90,9 @@ op_on() {
     i=0; while ! wpa_running && [ $i -lt 20 ]; do sleep 0.25; i=$((i + 1)); done
     wpa_running || fail "wpa_supplicant does not answer"
     state on
+    # whenever it joins or leaves a network, however late or by itself: an address, and the state (the event command)
+    printf '#!/system/bin/sh\nexec sh /system/bin/rb-wifi.sh event "$2"\n' > /tmp/rb-wifi-event.sh; chmod 755 /tmp/rb-wifi-event.sh
+    $B/wpa_cli -p $CTRL -i $IF -B -a /tmp/rb-wifi-event.sh >> $LOG 2>&1
     op_scan
     # a saved network nearby joins by itself: wait a little for it
     i=0; while [ $i -lt 16 ]; do
@@ -99,7 +102,16 @@ op_on() {
     op_status
 }
 
+op_event() {   # CONNECTED or DISCONNECTED, from wpa_cli
+    case $1 in
+    CONNECTED) dhcp ;;
+    DISCONNECTED) $B/busybox killall udhcpc 2>/dev/null; $B/busybox ifconfig $IF 0.0.0.0 ;;
+    esac
+    grep -q '^connecting' $ST || op_status   # a join asked for on the screen tells its own end
+}
+
 op_off() {
+    killall wpa_cli 2>/dev/null; $B/busybox killall wpa_cli 2>/dev/null
     wpa_running && cli terminate >/dev/null
     killall udhcpc 2>/dev/null; $B/busybox killall udhcpc 2>/dev/null
     up && $B/busybox ifconfig $IF down
@@ -134,9 +146,16 @@ deconfig) $B ifconfig $interface 0.0.0.0 ;;
 esac
 EOF
     chmod 755 /tmp/rb-udhcpc.sh
+    # one at a time: the join's own command and the event both ask; the second waits for the first's address
+    if ! mkdir /tmp/rb-dhcp.lock 2>/dev/null; then
+        i=0; while [ -d /tmp/rb-dhcp.lock ] && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+        [ -n "$(ip_of)" ] && return 0
+        rmdir /tmp/rb-dhcp.lock 2>/dev/null; mkdir /tmp/rb-dhcp.lock 2>/dev/null
+    fi
     $B/busybox killall udhcpc 2>/dev/null
     $B/busybox udhcpc -i $IF -s /tmp/rb-udhcpc.sh -t 5 -T 2 -A 5 -b -p /tmp/rb-udhcpc.pid >> $LOG 2>&1
     i=0; while [ -z "$(ip_of)" ] && [ $i -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
+    rmdir /tmp/rb-dhcp.lock 2>/dev/null
     [ -n "$(ip_of)" ]
 }
 ip_of() { $B/busybox ip -4 addr show $IF 2>/dev/null | sed -n 's/.*inet \([0-9.]*\).*/\1/p' | head -1; }
@@ -191,12 +210,14 @@ op_status() {
     s=$(cli status)
     ssid=$(echo "$s" | sed -n 's/^ssid=//p')
     if echo "$s" | grep -q "^wpa_state=COMPLETED"; then
+        [ -n "$(ip_of)" ] || dhcp   # joined without an address: ask for one
         ip=$(ip_of); state "connected $ssid|${ip:-no address yet}"
     else state on; fi
 }
 
 case $1 in
 on) op_on ;;
+event) op_event "$2" ;;
 off) op_off ;;
 scan) op_scan; op_status ;;
 connect) op_connect "$2" "$3" ;;

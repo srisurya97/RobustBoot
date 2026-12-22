@@ -99,8 +99,10 @@ static lv_obj_t *build_adb(void) {
         else snprintf(t, sizeof t, "adb forward tcp:%d tcp:%d\nadb connect 127.0.0.1:%d", ADB.tcp_port, ADB.tcp_port, ADB.tcp_port);
         wrap_text(code, t, &lv_font_montserrat_24, C_ACCENT);
         if (!ADB.wifi_ip[0])
-            wrap_text(w, "Wi-Fi is not connected. adb is listening; a computer on the cable can reach it with the "
-                         "commands above.", &lv_font_montserrat_20, C_MUTED);
+            wrap_text(w, wifi_state(NULL, 0) == 3 ? "Wi-Fi has joined a network but has no address yet: it appears here when the "
+                                                    "router gives one. Until then, over the cable with the commands above."
+                         : "Wi-Fi is not connected. adb is listening; a computer on the cable can reach it with the commands above.",
+                      &lv_font_montserrat_20, C_MUTED);
         if (!ADB.secure) {
             lv_obj_t *wa = row(w, 12);
             text(wa, LV_SYMBOL_WARNING, &lv_font_montserrat_24, C_AMBER);
