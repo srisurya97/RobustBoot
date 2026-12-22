@@ -1,5 +1,9 @@
 # A mainline kernel for RobustBoot (analysis, 2026-12-19)
 
+**Status 2026-12-23**: branch `robustboot-mainline` of this repository, source and first configuration in
+`families/xiaomi/mi8937/kernel-mainline/`. Nothing built yet. Rules: started with `fastboot boot` only, never flashed;
+4.19 RobustBoot stays in boot and recovery; `main` and the releases stay on 4.19.
+
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
 what would it cost? Nothing here is built or tested yet; facts marked *phone* were read from santoni (0.3.1, 4.19).
 
@@ -26,7 +30,7 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 | Battery % and charging | ✅ | smbchg + fg (fork only) | battery path names |
 | Brightness | LED class `lcd-backlight` | backlight class (`qcom-wled`) | `DISPLAY_BRIGHTNESS_PATH` |
 | kexec "Start it now" | 4.19 → 4.19 ✅ | mainline → Android 4.19: unknown | see "Starting systems" |
-| /data unlock (later) | QSEECOM, Keymaster | **no QSEECOM in mainline** | not possible on mainline |
+| /data unlock | QSEECOM, Keymaster | no `/dev/qseecom` | port the driver ("/data unlock" below) |
 | pstore logs | ramoops ✅ | ramoops ✅ | the blind first test relies on it |
 
 ## Display: the main choice
@@ -50,9 +54,23 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 - Starting another mainline system (postmarketOS) by kexec should be the easy case.
 
 ## /data unlock
-Mainline has no QSEECOM driver for MSM8937-era TrustZone apps, so the Keymaster path in docs/UNLOCK.md cannot run on
-a mainline RobustBoot. Options: keep 4.19 RobustBoot for unlocking (as 0.2.1 is kept now), or kexec into a 4.19
-RobustBoot only for an unlock. A mainline RobustBoot is a second build, not a replacement, until that is solved.
+(Rewritten 2026-12-23.) The isolated unlock module (`/rb/unlock`: a chroot with the installed Android's own qseecomd,
+Keymaster and Gatekeeper) can be reused: it is user space. A chroot shares the running kernel though, and its programs
+need these from the kernel:
+
+| Needed | 4.19 | Mainline 7.1 (checked in msm89x7/7.1.3) | Work |
+|---|---|---|---|
+| `/dev/qseecom`: load a TrustZone app, call it, serve its listeners (RPMB, files, time) | `drivers/misc/qseecom.c`, 9901 lines | `qcom_qseecom.c`: calls from inside the kernel to an app that is loaded already; no `/dev` node, no listeners | the hard part: port the 4.19 driver, cut down to what this TrustZone (version 0x1000000) uses |
+| `/dev/ion`: the buffers libQSEEComAPI shares with TrustZone | yes | gone; dma-buf heaps instead | a small ion device for the calls libQSEEComAPI makes, on the reserved qseecom memory (to be added to the device tree) |
+| dm-default-key | yes, 13 KB | not in mainline (dm-crypt cannot stand in: it would decrypt the file contents a second time) | port; small |
+| fscrypt v2, inline encryption fallback | yes | yes | configuration |
+| binder, binderfs, SELinux | yes | yes | configuration |
+| `/dev/mmcblk0rpmb` | yes | yes | check |
+
+Another way, if the port does not work out: 4.19 RobustBoot unlocks first and hands the opened keys to the mainline one
+through kexec. Mainline then needs only dm-default-key and fscrypt; the keys must be wiped from the handover memory.
+
+Until one of them works, releases stay on 4.19.
 
 ## Size and the bootloader's limits
 A RobustBoot-only mainline config (no audio, camera, GPU, modem, Venus) should be no larger than today's 4.19
