@@ -227,21 +227,26 @@ static int wifi_state(char *detail, int len) {
 }
 
 /* Status bar: title on the left; adb, battery, clock on the right */
+static void nav_back_cb(lv_event_t *e);
+static lv_obj_t *back_btn;   /* the top-left Back: taken away again where the bar at the bottom has one (add_nav_bar) */
 static void status_bar(lv_obj_t *s, const char *title, int back) {
     screen_back = back;
+    back_btn = NULL;
     lv_obj_t *r = row(s, 14);
     lv_obj_set_height(r, 64);
     if (back >= 0) {   /* away from the screen's top-left corner, whose touch is unreliable on some panels */
         lv_obj_set_style_pad_top(r, 26, 0);
         lv_obj_set_height(r, 90);
         lv_obj_t *b = box(r, C_CARD, R_IN);
+        back_btn = b;
         lv_obj_set_size(b, 76, 64);
         lv_obj_set_style_pad_left(r, 26, 0);
         lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
         text(b, LV_SYMBOL_LEFT, &lv_font_montserrat_28, C_TEXT);
         lv_obj_set_ext_click_area(b, 16);
-        on_tap(b, back);
+        lv_obj_set_clickable(b, true);
+        lv_obj_add_event_cb(b, nav_back_cb, LV_EVENT_CLICKED, NULL);   /* the same as the bar's Back */
     }
     lv_obj_t *tl = text(r, th_lower(title), strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36, C_TEXT);
     lv_label_set_long_mode(tl, LV_LABEL_LONG_DOT);   /* a long title gives way to the clock and battery, not they to it */

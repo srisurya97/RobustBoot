@@ -239,10 +239,62 @@ static void clip_set(bool move) {
 static void clip_copy_cb(lv_event_t *e) { (void)e; clip_set(false); lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
 static void clip_move_cb(lv_event_t *e) { (void)e; clip_set(true); lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
 
+/* Several at once: Select turns the rows into tick boxes; what is ticked is deleted together (rb-do.sh delete-list) */
+static bool sel_mode, ticked[RB_MAX_ENTRIES], sel_armed;
+static lv_obj_t *sel_btn, *sel_boxes[RB_MAX_ENTRIES];
+static int nticked(void) { int n = 0; for (int i = 0; i < nent; i++) n += ticked[i]; return n; }
+static void sel_show(void) {   /* in place: a rebuilt screen would lose the list's position */
+    int n = nticked();
+    char t[64];
+    if (sel_armed) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  tap again: delete %d", n);
+    else snprintf(t, sizeof t, LV_SYMBOL_TRASH "  delete %d", n);
+    lv_label_set_text(lv_obj_get_child(sel_btn, 0), t);
+    lv_obj_set_style_bg_color(sel_btn, lv_color_hex(n ? C_RED : C_CARD2), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(sel_btn, 0), lv_color_hex(n ? th_on(C_RED) : C_MUTED), 0);
+    for (int i = 0; i < nent; i++) if (sel_boxes[i]) lv_obj_set_checked(sel_boxes[i], ticked[i]);
+}
+static void sel_mode_cb(lv_event_t *e) {
+    if (e && stray_tap()) return;
+    sel_mode = !sel_mode;
+    sel_armed = false;
+    memset(ticked, 0, sizeof ticked);
+    lv_async_call(go_now, (void *)(intptr_t)SCR_FILES);
+}
+static void sel_row_cb(lv_event_t *e) {
+    if (stray_tap()) return;
+    int i = (int)(intptr_t)lv_event_get_user_data(e);
+    ticked[i] = !ticked[i];
+    sel_armed = false;
+    sel_show();
+}
+static void sel_all_cb(lv_event_t *e) {
+    (void)e;
+    bool all = nticked() < nent;
+    for (int i = 0; i < nent; i++) ticked[i] = all;
+    sel_armed = false;
+    sel_show();
+}
+static void sel_delete_cb(lv_event_t *e) {
+    (void)e;
+    if (!nticked()) return;
+    if (!sel_armed) { sel_armed = true; sel_show(); return; }
+    FILE *f = live ? fopen("/tmp/rb-delete.list", "w") : NULL;
+    if (!f) return;
+    fprintf(f, "%s\n", cwd);   /* the folder, then a name a line */
+    for (int i = 0; i < nent; i++) if (ticked[i]) fprintf(f, "%s\n", ENT[i].name);
+    bool ok = !fclose(f);
+    sel_mode = sel_armed = false;
+    memset(ticked, 0, sizeof ticked);
+    if (ok) { op_run(SCR_FILES, "delete-list", NULL); op_quick = true; }
+}
 static lv_obj_t *build_files(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "Files", SCR_STORAGE);
+    char was[sizeof cwd];
+    snprintf(was, sizeof was, "%s", cwd);
     const rb_storage *st = files_enter();
+    if (strcmp(was, cwd) || nent <= 0) { sel_mode = sel_armed = false; memset(ticked, 0, sizeof ticked); }
+    memset(sel_boxes, 0, sizeof sel_boxes);
     if (!st) { wrap_text(s, "No storage is mounted.", &lv_font_montserrat_24, C_MUTED); return s; }
     if (clip[0]) {   /* a copy or move under way: paste it in whichever folder is open */
         lv_obj_t *cc = card(s);
@@ -271,11 +323,12 @@ static lv_obj_t *build_files(void) {
     lv_obj_t *pl = text(pb, t, &lv_font_montserrat_24, C_TEXT);
     lv_obj_set_flex_grow(pl, 1);
     lv_label_set_long_mode(pl, LV_LABEL_LONG_DOT);
-    lv_obj_add_event_cb(small_button(pb, LV_SYMBOL_PLUS " Folder", C_TEXT), new_folder_cb, LV_EVENT_CLICKED, NULL);
+    if (!sel_mode) lv_obj_add_event_cb(small_button(pb, LV_SYMBOL_PLUS " Folder", C_TEXT), new_folder_cb, LV_EVENT_CLICKED, NULL);
+    if (nent > 0) lv_obj_add_event_cb(small_button(pb, sel_mode ? "Cancel" : "Select", C_TEXT), sel_mode_cb, LV_EVENT_CLICKED, NULL);
 
     lv_obj_t *c = grow_card(s);
     lv_obj_t *list = scroll_list(c);
-    if (rel[0]) {
+    if (rel[0] && !sel_mode) {
         lv_obj_t *up = row(list, 16);
         lv_obj_set_style_pad_ver(up, 12, 0);
         text(up, LV_SYMBOL_UP, &lv_font_montserrat_24, C_MUTED);
@@ -291,21 +344,40 @@ static lv_obj_t *build_files(void) {
         entry_style(e, &sym, &color);
         lv_obj_t *r = row(list, 16);
         lv_obj_set_style_pad_ver(r, 12, 0);
+        if (sel_mode) {   /* the whole row ticks its box */
+            lv_obj_t *cb = sel_boxes[i] = lv_checkbox_create(r);
+            lv_checkbox_set_text(cb, "");
+            lv_obj_set_clickable(cb, false);
+            lv_obj_set_clickable(r, true);
+            lv_obj_add_event_cb(r, sel_row_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+        }
         lv_obj_t *ic = text(r, sym, &lv_font_montserrat_24, color);
         lv_obj_set_width(ic, 30);
-        lv_obj_t *nm = text(r, e->name, &lv_font_montserrat_24, C_TEXT);
+        lv_obj_t *nm = text_as_is(r, e->name, &lv_font_montserrat_24, C_TEXT);
         lv_obj_set_flex_grow(nm, 1);
         lv_label_set_long_mode(nm, LV_LABEL_LONG_DOT);
         char sz[32];
         if (e->dir) snprintf(sz, sizeof sz, LV_SYMBOL_RIGHT);
         else rb_human_size(e->size, sz, sizeof sz);
         text(r, sz, &lv_font_montserrat_20, C_MUTED);
-        if (e->dir) {
+        if (sel_mode) { if (e->dir) nd++; else nf++; }
+        else if (e->dir) {
             nd++;
             on_pick(r, SCR_FILES, &open_entry, i);
             on_pick(small_button(r, LV_SYMBOL_LIST, C_MUTED), SCR_FILE, &sel_entry, i);   /* copy, move, rename... */
         }
         else { nf++; on_pick(r, SCR_FILE, &sel_entry, i); }
+    }
+    if (sel_mode) {
+        lv_obj_t *ar = row(s, 12);
+        lv_obj_t *ab = button(ar, LV_SYMBOL_LIST "  All", C_CARD2, C_TEXT, 76);
+        lv_obj_set_width(ab, 200);
+        lv_obj_add_event_cb(ab, sel_all_cb, LV_EVENT_CLICKED, NULL);
+        sel_btn = button(ar, "", C_CARD2, C_MUTED, 76);
+        lv_obj_set_flex_grow(sel_btn, 1);
+        lv_obj_add_event_cb(sel_btn, sel_delete_cb, LV_EVENT_CLICKED, NULL);
+        sel_show();
+        return s;
     }
     snprintf(t, sizeof t, "%d folder%s  " LV_SYMBOL_BULLET "  %d file%s%s", nd, nd == 1 ? "" : "s", nf, nf == 1 ? "" : "s",
              nent >= RB_MAX_ENTRIES ? "  (first 200 shown)" : "");
@@ -334,6 +406,7 @@ static void file_delete_cb(lv_event_t *e) {
     snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
     sel_entry = -1;
     op_run(SCR_FILES, "delete-file", path, NULL);
+    op_quick = true;
 }
 
 /* Actions for one file, as a sheet over the file list */

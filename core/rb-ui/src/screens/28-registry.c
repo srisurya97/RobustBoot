@@ -24,7 +24,7 @@ static void op_poll_cb(lv_timer_t *t) {
         op_tlast = sec;
     }
     snprintf(now, sizeof now, "%ld|%ld|%d|%ld", file_size("/tmp/rb-op.status"), file_size("/tmp/rb-op.log"),
-             access("/tmp/rb-op.exit", F_OK) == 0, op_disk[0] ? sec : 0);
+             op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0, op_disk[0] ? sec : 0);
     if (strcmp(now, op_seen)) { snprintf(op_seen, sizeof op_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_OP); }
 }
 static bool op_show_log = true;
@@ -53,7 +53,7 @@ static lv_obj_t *build_op(void) {
     char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
     static char oks[24][200];
     int nok = 0, pct = -1;
-    bool can_stop = false;
+    bool can_stop = false, risky = false;
     FILE *f = live ? fopen("/tmp/rb-op.status", "r") : NULL;
     while (f && fgets(line, sizeof line, f)) {
         line[strcspn(line, "\n")] = 0;
@@ -63,7 +63,7 @@ static lv_obj_t *build_op(void) {
         else if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
         else if (!strncmp(line, "done ", 5)) snprintf(done, sizeof done, "%s", line + 5);
         else if (!strncmp(line, "progress ", 9)) pct = atoi(line + 9);
-        else if (!strncmp(line, "cancel ", 7)) can_stop = line[7] == '1';
+        else if (!strncmp(line, "cancel ", 7)) { can_stop = line[7] != '0'; risky = line[7] == '2'; }
         else if (!strncmp(line, "watch ", 6)) snprintf(disk, sizeof disk, "%.23s", line + 6);
     }
     if (f) fclose(f);
@@ -74,10 +74,22 @@ static lv_obj_t *build_op(void) {
         op_tlast = (long)time(NULL);
         op_bps = 0;
     }
-    bool ended = !live || access("/tmp/rb-op.exit", F_OK) == 0;
+    /* a job this screen did not start (another one is shown instead) leaves no exit code here: over when its lock is gone */
+    bool ended = !live || (op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0);
     if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
     if (ended && !op_reloaded) { op_reloaded = true; model_reload(); }
 
+    if (ended && live && op_quick && !op_refused && !why[0] && done[0]) {
+        op_quick = false;
+        lv_async_call(go_now, (void *)(intptr_t)op_back);
+        return s;
+    }
+    if (op_refused) {
+        lv_obj_t *b = card(s);
+        lv_obj_set_style_border_color(b, lv_color_hex(C_AMBER), 0);
+        wrap_text(b, "What you asked for was not started: this other job was still running. Try again when it is done.",
+                  &lv_font_montserrat_24, C_AMBER);
+    }
     lv_obj_t *c = card(s);
     text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
     int first = nok > 10 ? nok - 10 : 0;   /* the newest ten */
@@ -135,8 +147,9 @@ static lv_obj_t *build_op(void) {
         lv_obj_t *t = wrap_text(c, done[0] ? done : "Finished", &lv_font_montserrat_24, C_GREEN);
         lv_obj_set_width(t, LV_PCT(100));
     }
+    if (!ended && op_refused) on_tap(button(s, LV_SYMBOL_LEFT "  Back", C_CARD, C_TEXT, 76), op_back);   /* it goes on without us */
     if (!ended && (can_stop || op_stop == 2)) {
-        lv_obj_t *cb = button(s, op_stop == 2 ? "Stopping ..." : op_stop == 1 ? "Tap again to cancel" : LV_SYMBOL_CLOSE "  Cancel",
+        lv_obj_t *cb = button(s, op_stop == 2 ? "Stopping ..." : op_stop == 1 ? (risky ? "Tap again: the system may not start" : "Tap again to cancel") : LV_SYMBOL_CLOSE "  Cancel",
                               op_stop == 1 ? C_RED : C_CARD, op_stop == 1 ? 0xffffff : C_TEXT, 80);
         if (op_stop < 2) lv_obj_add_event_cb(cb, op_cancel_cb, LV_EVENT_CLICKED, NULL);
         else lv_obj_set_clickable(cb, false);

@@ -31,7 +31,7 @@
 static int host, dev;
 static uint64_t size; static uint32_t block;
 static struct { int64_t no; uint64_t used; uint8_t *data; } slot[SLOTS];
-static uint64_t tick; static int lost;   /* the computer is gone */
+static uint64_t tick; static int lost, stop;   /* the computer is gone; cancelled on the phone */
 
 static int all(int fd, void *p, size_t n, int out) {
     uint8_t *b = p;
@@ -49,13 +49,16 @@ static uint8_t *get(uint64_t no) {
         if (slot[i].data && slot[i].no == (int64_t)no) { slot[i].used = ++tick; return slot[i].data; }
         if (slot[i].used < slot[old].used) old = i;
     }
-    if (lost) return NULL;
+    if (lost || stop) return NULL;
     if (!slot[old].data && !(slot[old].data = malloc(block))) return NULL;
     slot[old].no = -1;
     char q[16];
     snprintf(q, sizeof q, "%08llu", (unsigned long long)no);
     uint64_t at = no * block, n = size - at < block ? size - at : block;
-    if (all(host, q, 8, 1) || all(host, slot[old].data, n, 0)) { lost = 1; return NULL; }
+    if (all(host, q, 8, 1)) { lost = 1; return NULL; }
+    for (struct pollfd p = {.fd = host, .events = POLLIN}; poll(&p, 1, 300) == 0;)   /* a slow or stuck computer: still stoppable */
+        if (!access("/tmp/rb-op.cancel", F_OK)) { stop = lost = 1; return NULL; }
+    if (all(host, slot[old].data, n, 0)) { lost = 1; return NULL; }
     slot[old].no = (int64_t)no;
     slot[old].used = ++tick;
     return slot[old].data;
@@ -96,7 +99,7 @@ static void serve(void) {
         answer(h->unique, 0, &o, sizeof o);
         return; }
     case FUSE_OPEN: case FUSE_OPENDIR: {
-        struct fuse_open_out o = {.open_flags = FOPEN_KEEP_CACHE};
+        struct fuse_open_out o = {.open_flags = 0};
         if (h->opcode == FUSE_OPEN && (((struct fuse_open_in *)arg)->flags & O_ACCMODE) != O_RDONLY) { answer(h->unique, -EROFS, NULL, 0); return; }
         answer(h->unique, 0, &o, sizeof o);
         return; }
@@ -156,11 +159,12 @@ int main(int argc, char **argv) {
         int r = poll(&p, 1, 200);
         if (r > 0 && p.revents & POLLIN) serve();
         else if (r > 0) break;                 /* unmounted by somebody */
+        if (!stop && !access("/tmp/rb-op.cancel", F_OK)) stop = 1;   /* Cancel: the installer reads errors from here on */
         if (waitpid(pid, &st, WNOHANG) == pid) { pid = 0; break; }
     }
     if (pid > 0) waitpid(pid, &st, 0);
     umount2(DIR_, MNT_DETACH);
-    int rc = lost ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 1;   /* a cut cable is a failed install */
+    int rc = lost || stop ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 1;   /* a cut cable is a failed install */
     FILE *f = fopen("/tmp/rb-op.exit", "w");
     if (f) { fprintf(f, "%d\n", rc); fclose(f); }
     if (!lost) all(host, rc ? "FAILFAIL" : "DONEDONE", 8, 1);

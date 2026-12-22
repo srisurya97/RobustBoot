@@ -37,15 +37,27 @@ static int screen_back = -1;   /* the screen's back target (its status bar's bac
 static int nav_hist[48];
 static int nav_hp;
 static bool nav_back_move;
+/* Back leads through the menu's screens only: not to a finished job, a question, an entry field or the lock */
+static bool nav_keeps(int scr) {
+    switch (scr) {
+    case SCR_SPLASH: case SCR_BOOTING: case SCR_BOOTMENU: case SCR_LOCK: case SCR_OP: case SCR_FILE: case SCR_RESTORE_CONFIRM:
+    case SCR_ADV_CONFIRM: case SCR_WIPE_CONFIRM: case SCR_WIFI_PASS: case SCR_UNLOCK_FILES: case SCR_RENAME: case SCR_ITEM_NAME:
+    case SCR_BI_NAME: case SCR_BI_DELETE: case SCR_ADD_OK: case SCR_INST_REVIEW: return false;
+    default: return true;
+    }
+}
 static void go_now(void *p) {
     int target = (int)(intptr_t)p;
     screen_back = -1;   /* set again by the new screen's status bar, if it has a back button */
     lv_obj_t *old = lv_screen_active();
     int prev = current;
     int32_t y = old ? lv_obj_get_scroll_y(old) : 0;
-    if (!nav_back_move && target != prev && prev != SCR_SPLASH && prev != SCR_BOOTING
-        && nav_hp < (int)(sizeof nav_hist / sizeof nav_hist[0]))
-        nav_hist[nav_hp++] = prev;
+    if (!nav_back_move && target != prev) {
+        if (nav_keeps(prev) && nav_hp < (int)(sizeof nav_hist / sizeof nav_hist[0])) nav_hist[nav_hp++] = prev;
+        /* a screen that was open on the way here: back at it, and what came after it is forgotten */
+        for (int i = 0; i < nav_hp; i++) if (nav_hist[i] == target) { nav_hp = i; break; }
+        if (target == SCR_HOME) nav_hp = 0;
+    }
     nav_back_move = false;
     current = target;
     if (current == SCR_BOOTING && prev != SCR_BOOTING) { boot_from = prev; boot_confirmed = false; }

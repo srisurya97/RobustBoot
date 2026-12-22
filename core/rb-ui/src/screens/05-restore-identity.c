@@ -142,15 +142,19 @@ static bool op_busy(void) {
     return pid > 0 && kill(pid, 0) == 0;
 }
 static int op_stop;
+static bool op_quick;       /* a small job (delete, rename): back to where it was asked once it is done, no job screen */
+static bool op_refused;     /* another job was running: this one was not started, the job screen says so */
 static void op_start(int back, const char *cmd) {
     op_back = back;
     op_was_install = false;   /* an install sets it after starting */
     op_reloaded = false;
     op_stop = 0;
+    op_quick = op_refused = false;
     op_t0 = 0;
     op_disk[0] = 0;
     if (live && op_busy()) {   /* one operation at a time (rb-do.sh refuses a second): the running one is shown */
         fprintf(stderr, "rb-ui: an operation is running: not started: %s\n", cmd);
+        op_refused = true;
         lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
         return;
     }

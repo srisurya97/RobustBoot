@@ -516,7 +516,11 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         for n in $RB_SKIP; do ln -sf /dev/null $f/$n; done
         say "ok not written: $RB_SKIP"
     fi
+    # a sideload can be stopped: rb-sideload then stops handing out the zip. CANCEL stays 0: no write of ours is ever cut
+    [ -z "$TITLE" ] || echo "cancel 2" >> $ST
     run_updater "$z" $f; r=$?
+    [ -z "$TITLE" ] || echo "cancel 0" >> $ST
+    [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     run_extras "$f" || fail "a queued zip stopped (see the log); the main one was installed"
     sync
@@ -2028,6 +2032,23 @@ on_storage() {
     done
     return 1
 }
+op_delete_list() {   # /tmp/rb-delete.list: a folder, then the names in it that go (rb-ui, Select)
+    l_=/tmp/rb-delete.now; mv /tmp/rb-delete.list $l_ 2>/dev/null || fail "nothing was chosen"
+    IFS= read -r fo < $l_; n_=$(($(wc -l < $l_) - 1)); k_=0
+    say "title Delete $n_ items"; [ $n_ -gt 0 ] && [ -d "$fo" ] || fail "nothing was chosen"
+    # all are looked at before the first one goes
+    tail -n +2 $l_ > $l_.names
+    while IFS= read -r x_; do
+        case "$x_" in ""|.|..|*/*) fail "not a name: $x_" ;; esac
+        on_storage "$fo/$x_" || fail "refused: only files on a storage (SD card, USB, internal) are deleted here"
+    done < $l_.names || exit 1
+    say "step Deleting"
+    while IFS= read -r x_; do
+        rm -rf "$fo/$x_" || fail "cannot delete $x_ ($k_ of $n_ deleted)"
+        k_=$((k_ + 1))
+    done < $l_.names || exit 1
+    rm -f $l_ $l_.names; sync; say "done $n_ deleted"
+}
 op_delete_file() {
     say "title Delete $(basename "$1")"
     on_storage "$1" || fail "refused: only files on a storage (SD card, USB, internal) are deleted here"
@@ -2281,7 +2302,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|launch-image|can-write) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|launch-image|can-write) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2323,6 +2344,7 @@ save-logs) op_save_logs "$@" ;;
 module) op_module "$1" "$2" ;;
 modules-off) op_modules_off "$1" ;;
 delete-file) op_delete_file "$1" ;;
+delete-list) op_delete_list ;;
 rb-uninstall-boot) op_rb_uninstall_boot "$1" ;;
 install-sysimg) [ $# = 1 ] || fail "usage: install-sysimg <plan>"; op_install_sysimg "$1" ;;
 delete-item) [ $# -ge 1 ] || fail "usage: delete-item <id> [free]"; op_delete_item "$@" ;;

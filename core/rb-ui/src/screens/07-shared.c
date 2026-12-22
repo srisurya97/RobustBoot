@@ -108,11 +108,16 @@ static lv_obj_t *scroll_screen(const char *title, int back) {
 /* run after the current event (go_now deletes the screen the button lives on; see the note by go_now) */
 static void nav_back_do(void *u) {
     (void)u;
+    if (current == SCR_FILES && cwd_stor >= 0 && cwd_stor < nstor && strcmp(cwd, STOR[cwd_stor].path)) {   /* in a folder: up one */
+        open_entry = -2;
+        go_now((void *)(intptr_t)SCR_FILES);
+        return;
+    }
     if (nav_hp > 0) { nav_back_move = true; go_now((void *)(intptr_t)nav_hist[--nav_hp]); }
     else go_now((void *)(intptr_t)(screen_back >= 0 ? screen_back : SCR_HOME));
 }
 static void nav_home_do(void *u) { (void)u; nav_hp = 0; nav_back_move = true; go_now((void *)(intptr_t)SCR_HOME); }
-static void nav_back_cb(lv_event_t *e) { (void)e; lv_async_call(nav_back_do, NULL); }
+static void nav_back_cb(lv_event_t *e) { (void)e; if (stray_tap()) return; lv_async_call(nav_back_do, NULL); }
 static void nav_home_cb(lv_event_t *e) { (void)e; lv_async_call(nav_home_do, NULL); }
 
 static bool scr_has_navbar(lv_obj_t *s, int scr) {
@@ -149,6 +154,12 @@ static lv_obj_t *nav_button(lv_obj_t *bar, const char *sym, const char *label, l
  * lands at the same screen place whatever the (possibly large) top padding a scroll screen set. */
 static void add_nav_bar(lv_obj_t *s, int scr) {
     if (!scr_has_navbar(s, scr)) return;
+    if (back_btn) {
+        lv_obj_t *r = lv_obj_get_parent(back_btn);
+        lv_obj_set_style_pad_left(r, lv_obj_get_style_pad_right(r, 0), 0);
+        lv_obj_delete(back_btn);
+        back_btn = NULL;
+    }
     if (scr != SCR_TERMINAL) lv_obj_set_style_pad_bottom(s, lv_obj_get_style_pad_bottom(s, 0) + NAVBAR_H + 14, 0);
 
     lv_obj_t *bar = box(s, C_CARD, 0);
