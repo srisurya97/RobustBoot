@@ -104,7 +104,7 @@ if [ -n "$UP" ] && [ -e /dev/block/by-name/recovery ] && [ -f /rb/own-cmdline.tx
 fi
 # 3c. Recovery: /data's metadata encryption is opened in the background (rb-do.sh unlock-data). Not from boot: there
 #     the menu starts a system by kexec, which an unlock would turn into a restart.
-if [ -z "$UP" ] && [ -x /rb/unlock/rb-unlock-env.sh ] && ! grep -q " /data " /proc/mounts &&
+if [ -z "$UP" ] && ! grep -q "rb.unlock=manual" /proc/cmdline && [ -x /rb/unlock/rb-unlock-env.sh ] && ! grep -q " /data " /proc/mounts &&
    { [ -e /dev/block/by-name/userdata ] ||
      grep -lq '^uses=.*:meta' /cache/robustboot/items/*/item 2>/dev/null; }; then
     slog "unlocking /data in the background"

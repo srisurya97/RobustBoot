@@ -8,4 +8,5 @@ RB=$(cd "$(dirname "$0")/../../../.." && pwd); D="$RB/../build/kernel-dist/xiaom
 CL="androidboot.hardware=qcom androidboot.bootdevice=7824900.sdhci androidboot.usbconfigfs=true loop.max_part=7"
 CL="$CL printk.devkmsg=on androidboot.mode=recovery androidboot.boot_devices=soc/7824900.sdhci androidboot.super_partition=system"
 CL="$CL console=tty0 clk_ignore_unused pd_ignore_unused regulator_ignore_unused deferred_probe_timeout=1 oops=panic panic=10 loglevel=${RB_LOGLEVEL:-4}"
-BOOTIMG_CMDLINE="$CL" BOOTIMG_NAME="${3:-mainline}" python3 "$RB/tools/host/bootimg.py" swap-kernel "$1" "$D/Image.gz-dtb" "$2"
+# /data read-only until writing through our dm-default-key is proven; for tests: RB_UNLOCK=manual (not by itself), rw
+BOOTIMG_CMDLINE="$CL rb.unlock=${RB_UNLOCK:-ro}" BOOTIMG_NAME="${3:-mainline}" python3 "$RB/tools/host/bootimg.py" swap-kernel "$1" "$D/Image.gz-dtb" "$2"

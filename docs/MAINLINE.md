@@ -6,12 +6,13 @@ Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh`
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
-| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | /data unlock (no /dev/qseecom, "/data unlock" below) |
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to /data ("/data unlock" below) |
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
 | Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, install, wipe, flash on this kernel: not tried |
 | battery level, temperatures, cable detection | kexec; the watchdog; ugg |
 | ready 4 s after the kernel starts | |
+| /data and its files unlocked, read-only: 7999 files the same as on 4.19 | |
 
 - Splash memory is at 0x90000000 (picture at 0x90001000) in the Android tree too; `splash_region@83000000` is only a name.
 - The bootloader leaves CPU cluster 0 (CPUs 1-4 here) on the 19.2 MHz crystal and its PLL without outputs. The clock
@@ -52,7 +53,7 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 | Battery % and charging | ✅ | smbchg + fg (fork only) | battery path names |
 | Brightness | LED class `lcd-backlight` | backlight class (`qcom-wled`) | `DISPLAY_BRIGHTNESS_PATH` |
 | kexec "Start it now" | 4.19 → 4.19 ✅ | mainline → Android 4.19: unknown | see "Starting systems" |
-| /data unlock | QSEECOM, Keymaster | no `/dev/qseecom` | port the driver ("/data unlock" below) |
+| /data unlock | QSEECOM, Keymaster | no `/dev/qseecom` | done: "/data unlock" below |
 | pstore logs | ramoops ✅ | ramoops ✅ | the blind first test relies on it |
 
 ## Display: the main choice
@@ -76,23 +77,26 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 - Starting another mainline system (postmarketOS) by kexec should be the easy case.
 
 ## /data unlock
-(Rewritten 2026-12-23.) The isolated unlock module (`/rb/unlock`: a chroot with the installed Android's own qseecomd,
-Keymaster and Gatekeeper) can be reused: it is user space. A chroot shares the running kernel though, and its programs
-need these from the kernel:
+Works since 2026-12-23 (read-only). The isolated unlock module (`/rb/unlock`: a chroot with the installed Android's own
+qseecomd, Keymaster and time_daemon) runs unchanged; the kernel side is ours, in the kernel branch:
 
-| Needed | 4.19 | Mainline 7.1 (checked in msm89x7/7.1.3) | Work |
-|---|---|---|---|
-| `/dev/qseecom`: load a TrustZone app, call it, serve its listeners (RPMB, files, time) | `drivers/misc/qseecom.c`, 9901 lines | `qcom_qseecom.c`: calls from inside the kernel to an app that is loaded already; no `/dev` node, no listeners | the hard part: port the 4.19 driver, cut down to what this TrustZone (version 0x1000000) uses |
-| `/dev/ion`: the buffers libQSEEComAPI shares with TrustZone | yes | gone; dma-buf heaps instead | a small ion device for the calls libQSEEComAPI makes, on the reserved qseecom memory (to be added to the device tree) |
-| dm-default-key | yes, 13 KB | not in mainline (dm-crypt cannot stand in: it would decrypt the file contents a second time) | port; small |
-| fscrypt v2, inline encryption fallback | yes | yes | configuration |
-| binder, binderfs, SELinux | yes | yes | configuration |
-| `/dev/mmcblk0rpmb` | yes | yes | check |
+| Piece | What it is |
+|---|---|
+| `drivers/firmware/qcom/qcom_qseecom_dev.c` (`QCOM_QSEECOM_DEV`) | `/dev/qseecom` and `/dev/ion`: nine of the 4.19 driver's 35 commands, those the unlock uses (recorded on 4.19). No loading of apps: the bootloader has loaded Keymaster |
+| `drivers/md/dm-default-key.c` | Android's metadata encryption, for 7.1's `blk_crypto_submit_bio()` |
+| `BIO_SKIP_DEFAULT_KEY` | the contents of encrypted files are not encrypted a second time: set by fscrypt and by f2fs for raw moves, copied to clones and to the software fallback's bios |
+| configuration | SELinux, binder, f2fs with security labels, quota, verity, unicode as in 4.19 |
 
-Another way, if the port does not work out: 4.19 RobustBoot unlocks first and hands the opened keys to the mainline one
-through kexec. Mainline then needs only dm-default-key and fscrypt; the keys must be wiped from the handover memory.
+Found on the way:
+- TrustZone answers -1 to a command it does not know. 4.19 calls that "not supported" and tries the older one; mainline
+  calls it an I/O error. Without the older one no listener is registered, and Keymaster answers -8, then -24.
+- With "whitelist" (feature 15, present here) commands go out as number 6 with an empty buffer table.
+- RPMB needs the crypto engine's clocks: on as long as `/dev/qseecom` is open.
+- A listener's buffer is never given back when TrustZone refuses to unregister it.
 
-Until one of them works, releases stay on 4.19.
+**Writing is not proven**: `image.sh` starts with `rb.unlock=ro` (mapping and mount read-only; the lock
+on the partition itself only lasts until rb-do.sh ends, whose write guard makes userdata writable again). Before that changes: write, delete and garbage-collect encrypted files on a scratch image on one kernel and
+check them on the other, both ways. Not tried either: a PIN on mainline, the data of a second Android, ugg.
 
 ## Size and the bootloader's limits
 A RobustBoot-only mainline config (no audio, camera, GPU, modem, Venus) should be no larger than today's 4.19
