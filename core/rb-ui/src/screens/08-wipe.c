@@ -14,7 +14,7 @@ static lv_obj_t *build_wipe(void) {
     lv_obj_t *f = card(s);
     lv_obj_set_style_border_color(f, lv_color_hex(C_RED), 0);
     text(f, "Factory reset", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(f, "Data and caches: apps, accounts, settings and internal storage. The system and the SD card are kept.",
+    wrap_text(f, "Android's data and cache: apps, accounts, settings. Your files (internal storage), the SD card and the screen lock are kept.",
               &lv_font_montserrat_20, C_MUTED);
     on_tap(button(f, LV_SYMBOL_TRASH "  Factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
 
@@ -25,7 +25,7 @@ static lv_obj_t *build_wipe(void) {
 
     lv_obj_t *d = card(s);
     text(d, "Format data", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(d, "A new, empty /data and a new encryption key. For a /data that does not open, or before another system.",
+    wrap_text(d, "Everything in /data goes, your files too, with a new encryption key. For a /data that does not open, or before another system.",
               &lv_font_montserrat_20, C_MUTED);
     int in = internal_storage();
     lv_obj_t *fb = button(d, LV_SYMBOL_WARNING "  Format data", C_CARD2, C_RED, 76);
@@ -33,7 +33,7 @@ static lv_obj_t *build_wipe(void) {
     return s;
 }
 
-/* Advanced wipe: TWRP's list. Data takes internal storage with it: Android keeps the key of those files in /data itself */
+/* Advanced wipe: TWRP's list. Data leaves internal storage (rb-do.sh op_wipe_android) */
 static bool wv[6];
 enum { W_DALVIK, W_CACHE, W_DATA, W_INTERNAL, W_SD, W_USB };
 static void wipe_adv_cb(lv_event_t *e) {
@@ -78,10 +78,10 @@ static lv_obj_t *build_wipe_adv(void) {
     bool files = in && !files_locked(), all = wv[W_DATA];
     lv_obj_t *c = card(s);
     wipe_adv_row(c, W_DALVIK, "dalvik / ART cache", in ? "rebuilt at the next start" : "needs /data unlocked", in, all);
-    wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, all);
-    wipe_adv_row(c, W_DATA, "data", "apps, accounts, settings, and internal storage with them", true, false);
-    wipe_adv_row(c, W_INTERNAL, "internal storage", files ? "photos, downloads, files; apps stay" :
-                 in ? "behind Android's screen lock: unlock it first" : "needs /data unlocked", files, all);
+    wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, false);
+    wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : "needs /data unlocked", in, false);
+    wipe_adv_row(c, W_INTERNAL, "internal storage", files ? "your photos, downloads and files" :
+                 in ? "behind Android's screen lock: unlock it first" : "needs /data unlocked", files, false);
     wipe_adv_row(c, W_SD, "SD card", sd ? "everything on it, backups too" : "not there", sd, false);
     wipe_adv_row(c, W_USB, "USB drive", usb ? "everything on it" : "not there", usb, false);
     slide_do(slide_to(s, "slide to wipe"), wipe_adv_go);
@@ -95,9 +95,9 @@ static lv_obj_t *build_wipe_confirm(void) {
     text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_RED);
     text(h, "Factory reset?", &lv_font_montserrat_36, C_TEXT);
     section(d, "Erased");
-    wrap_text(d, "Apps, accounts, settings, internal storage, /cache", &lv_font_montserrat_24, C_TEXT);
+    wrap_text(d, "Apps, accounts, settings, /cache", &lv_font_montserrat_24, C_TEXT);
     section(d, "Kept");
-    wrap_text(d, "The SD card, the system, RobustBoot's settings",
+    wrap_text(d, "Your files (internal storage), the screen lock, the SD card, the system, RobustBoot's settings",
               &lv_font_montserrat_24, C_TEXT);
     char t[160];
     snprintf(t, sizeof t, LV_SYMBOL_SAVE "  Latest snapshot: %s", nsnaps ? SNAPS[0].id : "none: make one first");

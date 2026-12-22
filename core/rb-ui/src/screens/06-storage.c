@@ -545,7 +545,7 @@ static lv_obj_t *build_flash(void) {
 static bool fmt_internal;
 static char fmt_dev[64], fmt_fs[16];
 static void format_go(void) {
-    if (fmt_internal) op_run(SCR_STORAGE, "wipe", "data", NULL);   /* /data: the factory reset (keys included) */
+    if (fmt_internal) op_run(SCR_STORAGE, "wipe", "format-data", NULL);   /* everything in /data, its encryption key too */
     else if (fmt_dev[0]) op_run(SCR_STORAGE, "format", fmt_dev, fmt_fs, NULL);
 }
 

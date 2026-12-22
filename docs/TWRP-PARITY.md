@@ -113,3 +113,9 @@ installed: Magisk modules on/off, remove, install, disable all for bootloops. Se
 Write guard and partition classes, snapshot manifests with sha256, critical partitions only through Advanced,
 live ADB control (connected computers, disconnect/block/allow), last-boot log (pstore) view, stored boot images,
 format profiles every 4.19 kernel can mount, multi-device framework.
+
+## Wiping data
+Factory reset and Advanced wipe's "data" remove everything in /data except `media` (the user's files) and what leads to
+the key those files are encrypted with (`WIPE_KEEP` in rb-do.sh): vold's keys, LockSettings, the synthetic password and
+keystore. So Android's screen lock stays. It refuses, before removing anything, when one of these is missing or when
+Android has more than one user. Format data removes everything, with a new encryption key.

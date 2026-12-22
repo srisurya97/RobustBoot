@@ -307,13 +307,13 @@ op_wipe_list() {   # advanced wipe, TWRP's options: dalvik cache data internal s
     say "title Advanced wipe"; IN_LIST=1
     . /rb/device.env
     for w_ in "$@"; do case $w_ in dalvik|cache|data|internal|sd|usb) ;; *) fail "cannot wipe $w_" ;; esac; done
-    for w_ in dalvik internal sd usb data cache; do   # data formats /data: what is in it goes first or not at all
+    for w_ in dalvik internal sd usb data cache; do
         case " $* " in *" $w_ "*) ;; *) continue ;; esac
         case $w_ in
-        dalvik) case " $* " in *" data "*) ;; *) op_wipe_dalvik ;; esac ;;
-        cache) case " $* " in *" data "*) ;; *) op_wipe_cache ;; esac ;;   # a data wipe empties it too
-        data) op_wipe_data ;;
-        internal) case " $* " in *" data "*) continue ;; esac
+        dalvik) case " $* " in *" data "*) ;; *) op_wipe_dalvik ;; esac ;;   # part of data
+        cache) op_wipe_cache ;;
+        data) op_wipe_android ;;
+        internal)
             say "step Internal storage"
             grep -q " /data " /proc/mounts || fail "/data is not mounted"
             [ ! -s /tmp/rb-data-locked ] || fail "internal storage is behind Android's screen lock: unlock it first (Storage)"
@@ -327,8 +327,51 @@ op_wipe_list() {   # advanced wipe, TWRP's options: dalvik cache data internal s
     sync; IN_LIST=""
     say "done wiped: $*"
 }
+# Factory reset, and advanced wipe's "data", as TWRP: Android's data goes, /data/media (the user's files) stays. Those files
+# are encrypted with a key Android keeps in /data, so what leads to that key stays too, and with it the screen lock:
+#   unencrypted, misc/vold            the wrapped keys (the system's, each user's)
+#   system/locksettings.db, system_de/0/spblob, misc/keystore, misc/gatekeeper     what opens the user's own
+WIPE_KEEP="media unencrypted lost+found misc/vold misc/keystore misc/gatekeeper system_de/0/spblob system/storage.xml
+system/locksettings.db system/locksettings.db-journal system/locksettings.db-wal system/locksettings.db-shm"
+prune() {   # root, folder below it ("" = root itself): all but WIPE_KEEP and the folders on the way to it
+    for x_ in "$1/$2"* "$1/$2".[!.]* "$1/$2"..?*; do
+        [ -e "$x_" ] || [ -L "$x_" ] || continue
+        rel=${x_#"$1/"}; act=rm
+        for k_ in $WIPE_KEEP; do
+            case "$k_" in "$rel") act=keep; break ;; "$rel"/*) act=into ;; esac
+        done
+        case $act in
+        rm) rm -rf "$x_" || echo "not removed: $x_" >> $LOG ;;
+        into) if [ -d "$x_" ] && [ ! -L "$x_" ]; then ( prune "$1" "$rel/" ); else rm -f "$x_"; fi ;;
+        esac
+    done
+}
+op_wipe_android() {   # root: /data (tests give another folder)
+    r_=${1:-/data}
+    say "title Wipe Android's data"
+    [ -n "$1" ] || grep -q " /data " /proc/mounts || fail "/data is not open: unlock it first (Storage), or use Format data"
+    if [ -d $r_/unencrypted ]; then   # encrypted files: only when everything that leads to their key is really there
+        grep -q "system's file key" /tmp/rb-data-locked 2>/dev/null && fail "Android's own folders could not be opened: use Format data"
+        for k_ in unencrypted/key misc/vold/user_keys/ce/0 misc/vold/user_keys/de/0 misc/keystore/persistent.sqlite system/locksettings.db system_de/0/spblob; do
+            [ -e $r_/$k_ ] || fail "$k_ is missing: your files could not be opened afterwards. Nothing was wiped"
+        done
+        for u_ in $r_/misc/vold/user_keys/ce/*; do
+            [ "${u_##*/}" = 0 ] || fail "Android has another user or a work profile (${u_##*/}), whose files cannot be kept. Nothing was wiped"
+        done
+    fi
+    say "step Removing apps, accounts and settings"
+    prune $r_ ""
+    sync
+    [ -d $r_/media ] && [ ! -d $r_/app ] || fail "not everything could be removed (see the log)"
+    say "ok your files and the screen lock are kept"
+    say "done Android starts with its setup; internal storage is as it was"
+}
+op_factory_reset() {
+    say "title Factory reset"; IN_LIST=1; op_wipe_android; op_wipe_cache; IN_LIST=""
+    say "done Android starts with its setup; your files are kept"
+}
 op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption key removed (a new one is made at boot)
-    say "title Factory reset"
+    say "title Format data"
     d=$(dev_of userdata) || fail "no userdata partition"
     guard $d
     md=$(dev_of oem)   # /metadata on this layout is a named partition; the key folder is deleted, the partition kept
@@ -2248,7 +2291,7 @@ fi
 case $cmd in
 flash)   [ $# = 2 ] || fail "usage: flash <image> <partition>"; op_flash "$@" ;;
 format)  [ $# -ge 2 ] || fail "usage: format <partition> <fs> [label]"; op_format "$@" ;;
-wipe)    case $1 in cache) op_wipe_cache ;; data) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
+wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset ;; format-data) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
 backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
 restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;
