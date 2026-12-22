@@ -57,7 +57,7 @@ zstd -dc "$RBT" | tar -x -C "$T"
 for f in "$T"/rb-tools/bin/*; do case ${f##*/} in bsdcpio|gdisk) continue ;; esac; cp "$f" "$R/rb/bin/"; done
 cp "$T/rb-tools/etc/mke2fs.conf" "$R/rb/etc/"
 [ -x "$R/rb/bin/adbd" ] || { echo "the rb-tools bundle has no adbd: rebuild rb-tools (ONLY=adbd)"; exit 1; }
-for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c; do
+for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c; do
     docker run --rm -v "$PWD/$(dirname $src):/src:ro" -v "$R/rb/bin:/out" "$RBT_IMAGE" sh -c \
         "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) && strip /out/$(basename $src .c)" ||
         { echo "cannot build $src"; exit 1; }
@@ -69,7 +69,7 @@ for a in $APPLETS; do
     case $a in init|reboot|poweroff|halt|getprop|setprop|linuxrc) continue ;; esac
     ln -sf /rb/bin/busybox "$R/system/bin/$a"
 done
-mkdir -p "$R/rb/unlock"; mv "$R/rb/bin/rb-dmkey" "$R/rb/unlock/"   # part of the unlock module (3b)
+mkdir -p "$R/rb/unlock"; mv "$R/rb/bin/rb-dmkey" "$R/rb/bin/rb-fskey" "$R/rb/unlock/"   # part of the unlock module (3b)
 for t in "$R"/rb/bin/*; do n=${t##*/}; [ -e "$R/system/bin/$n" ] || ln -sf "/rb/bin/$n" "$R/system/bin/$n"; done
 ln -sf /rb/bin/rb-props "$R/system/bin/getprop"
 ln -sf /rb/bin/rb-props "$R/system/bin/setprop"
@@ -108,11 +108,12 @@ want=$(awk '{print $1}' core/unlock/busybox.sha256); got=$(sha256 "$U/busybox" |
 for a in $APPLETS; do case $a in init|reboot|poweroff|halt|linuxrc) continue ;; esac; ln -sf ../busybox "$U/bin/$a"; done
 cp "$UNLOCK_BIN_DIR/rb-props-shim.so" "$U/" || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-props-shim.so (build core/unlock with the NDK)"; exit 1; }
 cp "$UNLOCK_BIN_DIR/rb-km" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-km"; exit 1; }
+cp "$UNLOCK_BIN_DIR/rb-sp" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-sp"; exit 1; }
 [ -f "$UNLOCK_BIN_DIR/rb-ks" ] && cp "$UNLOCK_BIN_DIR/rb-ks" "$U/"
 cp core/unlock/rb-unlock-env.sh "$U/"; cp core/unlock/VERSION "$U/VERSION"
-chmod 755 "$U/busybox" "$U/rb-unlock-env.sh" "$U/rb-km"; [ -f "$U/rb-ks" ] && chmod 755 "$U/rb-ks"
+chmod 755 "$U/busybox" "$U/rb-unlock-env.sh" "$U/rb-km" "$U/rb-sp"; [ -f "$U/rb-ks" ] && chmod 755 "$U/rb-ks"
 chmod 644 "$U/rb-props-shim.so" "$U/VERSION"
-( cd "$U"; files="busybox rb-dmkey rb-props-shim.so rb-km rb-unlock-env.sh VERSION"; [ -f rb-ks ] && files="$files rb-ks"; sha256 $files > manifest.sha256 )
+( cd "$U"; files="busybox rb-dmkey rb-fskey rb-sp rb-props-shim.so rb-km rb-unlock-env.sh VERSION"; [ -f rb-ks ] && files="$files rb-ks"; sha256 $files > manifest.sha256 )
 
 # Files the family adds to the ramdisk (families/<id>/rootfs/, at the same path): the ROM's fstab (mount points for
 # rb-do), anything else every member needs. Its Wi-Fi configuration goes to /rb/wifi.

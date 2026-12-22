@@ -211,9 +211,62 @@ down() {
     umount -l /tmp/md 2>/dev/null
     log "down"
 }
+# Android's file keys (fscrypt v2), with the Keymaster stack up and /data mounted: the system's DE key, each user's DE
+# key, then each user's CE key (internal storage, app data) when that user has no screen lock. rb-fskey gives them to
+# the kernel; they are gone when /data is unmounted. Works on copies in the chroot's tmpfs: nothing in /data is written.
+# A user whose files stay locked gets a line in /tmp/rb-data-locked ("<user> <why>").
+KD=$K/tmp/fk
+hex() { od -An -tx1 "$1" 2>/dev/null | tr -d ' \n'; }
+vold_key() {   # folder with a Keymaster-wrapped key: installed, its identifier printed
+    rm -rf $KD; mkdir -p $KD && chmod 700 $KD && cp "$1"/* $KD/ || return 1
+    ( umask 077; km unwrap /tmp/fk /tmp/fk/.k ) >/dev/null 2>&1 && "$UNLOCK/rb-fskey" add /data $KD/.k; r=$?
+    rm -rf $KD; return $r
+}
+os_sql() {   # database in the chroot, query: with the installed Android's own sqlite3
+    ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_I18N_ROOT=/apex/com.android.i18n \
+    ANDROID_TZDATA_ROOT=/apex/com.android.tzdata LD_LIBRARY_PATH=/apex/com.android.i18n/lib64 \
+        $B chroot $K /system/bin/sqlite3 "$1" "$2" 2>/dev/null
+}
+ce_key() {   # user: 0 its CE key is installed; else the reason is printed (docs/UNLOCK.md, "File keys")
+    ce=/data/misc/vold/user_keys/ce/$1/current; sb=/data/system_de/$1/spblob
+    [ -f $ce/encrypted_key ] || { echo "no CE key found"; return 1; }
+    rm -rf $KD; mkdir -p $KD && chmod 700 $KD
+    cp /data/system/locksettings.db* /data/misc/keystore/persistent.sqlite* $sb/* $ce/* $KD/ 2>/dev/null
+    h=$(os_sql /tmp/fk/locksettings.db "select value from locksettings where name='sp-handle' and user=$1")
+    case "$h" in ''|*[!0-9-]*) echo "no synthetic password handle"; return 1 ;; esac
+    id=$(printf '%016x' "$h")
+    [ -f $KD/$id.spblob ] || { echo "no synthetic password blob"; return 1; }
+    [ -f $KD/$id.pwd ] || [ -f $KD/$id.weaver ] && { echo "screen lock"; return 1; }
+    kb=$(os_sql /tmp/fk/persistent.sqlite "select hex(b.blob) from blobentry b join keyentry k on b.keyentryid=k.id where k.domain=2 and k.namespace=103 and k.alias='synthetic_password_$id' and b.subcomponent_type=0 order by b.id desc limit 1")
+    [ -n "$kb" ] || { echo "its key is not in keystore"; return 1; }
+    printf "$(echo "$kb" | sed 's/../\\x&/g')" > $KD/kb
+    tail -c +3 $KD/$id.spblob > $KD/data
+    ( umask 077; km gcm /tmp/fk/kb /tmp/fk/data /tmp/fk/outer ) >/dev/null 2>&1 || { echo "Keymaster refused its key"; return 1; }
+    # the linker lets a program see the system's libcrypto from /data/local/tmp, not from the vendor test folder
+    mkdir -p $K/data/local/tmp; cp "$UNLOCK/rb-sp" $K/data/local/tmp/ && chmod 755 $K/data/local $K/data/local/tmp $K/data/local/tmp/rb-sp
+    w=$($B chroot $K /system/bin/runcon u:r:vold:s0 /data/local/tmp/rb-sp ce /tmp/fk $id /tmp/fk/outer /tmp/fk /tmp/fk/.k 2>&1) ||
+        { echo "${w#rb-sp: }"; return 1; }
+    got=$("$UNLOCK/rb-fskey" add /data $KD/.k) || { echo "the kernel refused the key"; return 1; }
+    [ -d /data/media/$1 ] && [ "$("$UNLOCK/rb-fskey" policy /data/media/$1 2>/dev/null)" != "$got" ] && { echo "the key is not the one its files need"; return 1; }
+    return 0
+}
+unlock_files() {
+    rm -f /tmp/rb-data-locked
+    [ -f /data/unencrypted/key/encrypted_key ] || return 0      # no file-based encryption
+    got=$(vold_key /data/unencrypted/key) && [ "$got" = "$(hex /data/unencrypted/ref)" ] ||
+        { echo "0 the system's file key did not open" > /tmp/rb-data-locked; log "the system's file key did not open"; return 1; }
+    for d in /data/misc/vold/user_keys/de/*; do
+        [ -d "$d" ] || continue
+        u=${d##*/}
+        vold_key $d >/dev/null || { echo "$u its device key did not open" >> /tmp/rb-data-locked; log "user $u: the device key did not open"; continue; }
+        if why=$(ce_key $u); then log "user $u: files unlocked"
+        else echo "$u $why" >> /tmp/rb-data-locked; log "user $u: files stay locked ($why)"; fi
+        rm -rf $KD
+    done
+}
+
 # /data behind metadata encryption: unwrap its key, map userdata with it (rb-dmkey, as vold does) and mount /data with
-# the options of the OS's own fstab. Files protected by the screen lock (CE keys) stay encrypted: their names look
-# scrambled and they cannot be opened. The key is only ever in the chroot's tmpfs, for as long as this runs.
+# the options of the OS's own fstab; then its files' keys (unlock_files). The key is only ever in the chroot's tmpfs, for as long as this runs.
 mount_data() {
     grep -q " /data " /proc/mounts && { log "/data is mounted already"; return 0; }
     ud=/dev/block/by-name/userdata; key=$K/tmp/.mdkey
@@ -237,11 +290,12 @@ mount_data() {
     i=0; while [ ! -b "$node" ] && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
     t=$(blkid "$node" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')
     opts=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk -v t="$t" '$2=="/data" && $3==t {print $4; exit}')
-    down
-    case "$t" in f2fs|ext4) ;; *) "$UNLOCK/rb-dmkey" unmap rbdata; fail "no file system behind the key (found: ${t:-none})" ;; esac
+    case "$t" in f2fs|ext4) ;; *) down; "$UNLOCK/rb-dmkey" unmap rbdata; fail "no file system behind the key (found: ${t:-none})" ;; esac
     [ -n "$ro" ] && { opts=ro,inlinecrypt; [ $t = f2fs ] && opts=$opts,norecovery || opts=$opts,noload; }
     mkdir -p /data
-    mount -t $t -o "${opts:-nosuid,nodev,noatime,inlinecrypt}" "$node" /data || { "$UNLOCK/rb-dmkey" unmap rbdata; fail "cannot mount /data"; }
+    mount -t $t -o "${opts:-nosuid,nodev,noatime,inlinecrypt}" "$node" /data || { down; "$UNLOCK/rb-dmkey" unmap rbdata; fail "cannot mount /data"; }
+    unlock_files >&2
+    down
     log "/data is mounted ($t${ro:+, read-only})"
 }
 case "$1" in

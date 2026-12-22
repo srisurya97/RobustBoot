@@ -102,8 +102,16 @@ uses the module's frozen busybox, so the whole flow is independent of rb-tools u
 
 ## Status (2026-12-22, santoni, Android 17 GSI on keymaster 3.0)
 
-`rb-unlock-env.sh mount` (the Unlock button, and recovery's start) unwraps the metadata key, maps userdata and mounts
-/data read-write. **Not done**: the DE and CE keys (steps 5 and 6), so internal storage and app data stay encrypted.
+`rb-unlock-env.sh mount` (the Unlock button, and recovery's start) unwraps the metadata key, maps userdata, mounts /data
+read-write and installs the file keys. **Not done**: a user with a screen lock (needs scrypt of the PIN and Gatekeeper's
+auth token for the keystore key), and a second Android's /data (`data2` with `md2`).
+
+**File keys** (fscrypt v2; `unlock_files`):
+1. System DE: `/data/unencrypted/key`, wrapped like the metadata key. Its identifier must equal `/data/unencrypted/ref`.
+2. User DE: `/data/misc/vold/user_keys/de/<user>`, the same way.
+3. User CE, no screen lock: `sp-handle` in locksettings.db names the protector; `rb-km gcm` opens the outer layer of
+   `/data/system_de/<user>/spblob/<id>.spblob` with keystore2's key `synthetic_password_<id>`; `rb-sp` does the rest with
+   the OS's libcrypto and opens `user_keys/ce/<user>/current`. Its identifier must equal the policy of `/data/media/<user>`.
 
 **`/dev/block/bootdevice` must be a symlink.** Qualcomm's librpmb (inside qseecomd) finds the eMMC with
 `readlink("/dev/block/bootdevice")`; Android's init links it to `/dev/block/platform/<androidboot.boot_devices>`. When

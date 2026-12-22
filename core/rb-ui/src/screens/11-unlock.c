@@ -18,7 +18,7 @@ static lv_obj_t *build_unlock(void) {
     sscanf(rb_get("fsinfo", ""), "userdata|%15[^|]|%15[^|]", fs, enc);
     bool plain = fs[0] && !strcmp(enc, "none");   /* not encrypted: nothing to unlock, it only needs mounting */
     if (open)
-        snprintf(t, sizeof t, "%s", access("/data/unencrypted/key", F_OK) ? "Internal storage is available." :
+        snprintf(t, sizeof t, "%s", access("/tmp/rb-data-locked", F_OK) ? "Internal storage is available." :
                  "The system's part of /data can be read. Internal storage and app data are protected by the screen "
                  "lock: they stay encrypted, and their names look scrambled.");
     else if (plain)
@@ -26,7 +26,7 @@ static lv_obj_t *build_unlock(void) {
                  "makes its own folders (and encrypts it, if it does that).", fs);
     else
         snprintf(t, sizeof t, "Unlock now opens /data with %s's own Keymaster (about 20 seconds). Recovery does it by itself "
-                 "at its start. What the screen lock protects stays encrypted.", data_os());
+                 "at its start. Files behind Android's screen lock stay encrypted.", data_os());
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (!open && plain)
         lv_obj_add_event_cb(button(s, LV_SYMBOL_DRIVE "  Mount /data", C_ACCENT, 0xffffff, 76), mount_data_cb,

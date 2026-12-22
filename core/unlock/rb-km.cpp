@@ -386,7 +386,7 @@ static int do_decrypt(sp<IKeymasterDevice>& km, const std::string& kmblob, const
     params.push_back(enumParam(Tag::BLOCK_MODE, (uint32_t)BlockMode::GCM));
     params.push_back(enumParam(Tag::PADDING, (uint32_t)PaddingMode::NONE));
     params.push_back(enumParam(Tag::MAC_LENGTH, GCM_MAC_BYTES * 8));
-    params.push_back(blobParam(Tag::APPLICATION_ID, appId));
+    if (!appId.empty()) params.push_back(blobParam(Tag::APPLICATION_ID, appId));
     params.push_back(blobParam(Tag::NONCE, nonce));
     ErrorCode beginErr = ErrorCode::UNKNOWN_ERROR; uint64_t handle = 0; bool got = false;
     hidl_vec<uint8_t> keyv((const uint8_t*)kmblob.data(), (const uint8_t*)kmblob.data()+kmblob.size());
@@ -442,12 +442,26 @@ static int cmd_upgrade(const char* keydir, const char* outfile) {
     return do_decrypt(km, newBlob, appId, nonce, bodyAndMac, outfile);
 }
 
+// AES-GCM decryption of <data file> (nonce | ciphertext | tag) with a Keymaster blob that has no application id: the
+// key keystore2 keeps for LockSettings ("synthetic_password_<id>").
+static int cmd_gcm(const char* blobfile, const char* datafile, const char* outfile) {
+    std::string kmblob, data;
+    if (!slurp(blobfile, &kmblob) || !slurp(datafile, &data)) return 2;
+    if (kmblob.size() >= sizeof(kPkmBlob) && memcmp(kmblob.data(), kPkmBlob, sizeof(kPkmBlob)) == 0)
+        kmblob.erase(0, sizeof(kPkmBlob));
+    if (data.size() < GCM_NONCE_BYTES + GCM_MAC_BYTES) { fprintf(stderr, "rb-km: %s is too short\n", datafile); return 2; }
+    sp<IKeymasterDevice> km = IKeymasterDevice::getService();
+    if (km == nullptr) { fprintf(stderr, "rb-km: getService null\n"); return 2; }
+    return do_decrypt(km, kmblob, "", data.substr(0, GCM_NONCE_BYTES), data.substr(GCM_NONCE_BYTES), outfile);
+}
+
 int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "probe") == 0) return cmd_probe();
     if (argc >= 2 && strcmp(argv[1], "selftest") == 0) return cmd_selftest();
     if (argc == 3 && strcmp(argv[1], "chars") == 0) return cmd_chars(argv[2]);
     if (argc == 4 && strcmp(argv[1], "unwrap") == 0) return cmd_unwrap(argv[2], argv[3]);
     if (argc == 4 && strcmp(argv[1], "upgrade") == 0) return cmd_upgrade(argv[2], argv[3]);
-    fprintf(stderr, "usage: rb-km probe | selftest | chars <keydir> | unwrap <keydir> <outfile> | upgrade <keydir> <outfile>\n");
+    if (argc == 5 && strcmp(argv[1], "gcm") == 0) return cmd_gcm(argv[2], argv[3], argv[4]);
+    fprintf(stderr, "usage: rb-km probe | selftest | chars <keydir> | unwrap <keydir> <outfile> | upgrade <keydir> <outfile> | gcm <blob> <data> <outfile>\n");
     return 2;
 }

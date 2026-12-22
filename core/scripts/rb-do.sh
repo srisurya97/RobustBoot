@@ -1849,7 +1849,8 @@ op_delete_file() {
 }
 
 # unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/UNLOCK.md)
-# and mounted at /data. What the screen lock protects (internal storage, app data) stays encrypted.
+# and mounted at /data, then its files (internal storage, app data) for a user without a screen lock. With one they
+# stay encrypted: /tmp/rb-data-locked says so.
 op_unlock_data() {
     say "title Unlock data"
     grep -q " /data " /proc/mounts && { say "done /data is mounted already"; return; }
@@ -1860,7 +1861,9 @@ op_unlock_data() {
     sh /rb/unlock/rb-unlock-env.sh mount > /tmp/rb-unlock.log 2>&1; _ur=$?
     cat /tmp/rb-unlock.log >> $LOG
     [ $_ur = 0 ] && grep -q " /data " /proc/mounts || fail "not unlocked: $(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
-    say "done /data is mounted; files behind the screen lock stay encrypted"
+    if [ ! -s /tmp/rb-data-locked ]; then say "done /data and its files are unlocked"
+    elif grep -q "screen lock" /tmp/rb-data-locked; then say "done /data is mounted; files behind Android's screen lock stay encrypted"
+    else say "done /data is mounted; its files stay encrypted: $(head -1 /tmp/rb-data-locked | cut -d' ' -f2-)"; fi
 }
 
 # launch-image <boot image> <out>: the image the boot menu puts in the launch slot (recovery). Its ramdisk gets two
