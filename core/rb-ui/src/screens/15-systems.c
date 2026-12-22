@@ -54,6 +54,7 @@ static bool keep_ok(const rb_dpart *p, char *why, int wl) {
     bool meta;
     uint64_t used;
     fsinfo(p, fs, sizeof fs, &meta, &used);
+    if (!strcmp(fs, "f2fs") && !p->name[0]) { snprintf(why, wl, "f2fs on this card: only erasing works."); return false; }
     if (!strcmp(fs, "f2fs")) {   /* rb-lp f2fs-shrink: the kernel's resize, mounted; an encrypted one does not mount */
         if (meta) { snprintf(why, wl, "Encrypted f2fs: only erasing works."); return false; }
         snprintf(why, wl, "f2fs: files kept, moved by the kernel.");
@@ -100,7 +101,8 @@ static const char *rs_why(const rb_dpart *p) {
     snprintf(w, sizeof w, " %s ", p->name);
     snprintf(kl, sizeof kl, " %s ", rb_get("keep", ""));
     if (strstr(kl, w)) return "it holds firmware the phone needs to run";
-    if (!p->name[0]) return "it has no name in the table";
+    /* an ordinary SD card or USB drive (MBR: no names) goes by its device; the phone's own disk never does */
+    if (!p->name[0] && !strcmp(DK.disk[p->disk].label, "Internal eMMC")) return "it has no name in the table";
     return NULL;
 }
 static void rs_text(const rb_dpart *p, uint64_t nb) {
@@ -126,7 +128,7 @@ static void rs_go(void) {
     static const char *const FS[4] = {"ext4", "f2fs", "vfat", "exfat"};
     if (rs_part < 0 || rs_part >= DK.nparts) return;
     const rb_dpart *p = &DK.part[rs_part];
-    snprintf(nm, sizeof nm, "%s", p->name);
+    snprintf(nm, sizeof nm, "%s%s", p->name[0] ? "" : "/dev/block/", p->name[0] ? p->name : p->dev);
     snprintf(by, sizeof by, "%llu", (unsigned long long)rs_bytes(p));
     char w[160];
     snprintf(fsn, sizeof fsn, "%s", rs_keep && keep_ok(p, w, sizeof w) ? "keep" : FS[rs_fs]);

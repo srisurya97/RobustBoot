@@ -1941,9 +1941,56 @@ f2fs_grow() {
 # resize-part <name> <bytes> <keep|ext4|f2fs|vfat|exfat|f2fs-android>: a partition made smaller or larger, its files
 # kept (ext4, f2fs) or formatted. Smaller: as a shrink of the partition planner (the room after it becomes free).
 # Larger: into the unallocated space right after it; its entry keeps its number, start, name, type and id.
+# An SD card or USB drive as phones and cameras format them: an MBR table, partitions without names. One of its (up to 4)
+# primary partitions gets another size: its entry's sector count, nothing else in the table but its type.
+byte() { $BB od -An -tu1 -j$2 -N1 "$1" | tr -d ' '; }
+put() { printf "$(printf '\\%03o' $3)" | $BB dd of="$1" bs=1 seek=$2 conv=notrunc 2>>$LOG; }   # file, offset, byte
+mbr_disk() { [ "$(byte $1 510)" = 85 ] && [ "$(byte $1 511)" = 170 ] && [ "$(byte $1 450)" != 238 ]; }   # 238: a GPT's stand-in
+op_resize_mbr() {   # device bytes fs|keep
+    d=$1; nfs=$3; b=$(basename $d); disk=$(disk_of $d); dk=/dev/block/$disk; own=$(sed -n 's/^DISK=//p' /rb/device.env | tr -d '"')
+    case $disk in mmcblk[0-9]|sd[a-z]) ;; loop[0-9]*) [ "$RB_TEST" = 1 ] || fail "unknown disk $disk" ;; *) fail "unknown disk $disk" ;; esac
+    [ "$(basename "$own")" != $disk ] || fail "this is the phone's own disk"
+    num=$(cat /sys/class/block/$b/partition); st=$(cat /sys/class/block/$b/start); sz=$(cat /sys/class/block/$b/size)
+    [ $num -le 4 ] || fail "$b is inside an extended partition: not handled"
+    at=$((446 + 16 * (num - 1))); m=/tmp/rb-mbr; $BB dd if=$dk of=$m bs=512 count=1 2>>$LOG
+    case $(byte $m $((at + 4))) in 5|15|133) fail "$b is an extended partition: not handled" ;; esac
+    [ "$(u32 $m $((at + 8)))" = $st ] && [ "$(u32 $m $((at + 12)))" = $sz ] || fail "the table on the card and the kernel's do not match: take the card out and put it in again"
+    newsec=$(( $2 / 512 / 2048 * 2048 ))
+    [ $newsec -ge 2048 ] || fail "1 MiB at least"
+    lim=$(cat /sys/class/block/$disk/size); [ $lim -le 4294967295 ] || lim=4294967295
+    for i in 0 1 2 3; do o=$(u32 $m $((446 + 16 * i + 8))); [ $o -gt $st ] && [ $o -lt $lim ] && lim=$o; done
+    [ $((st + newsec)) -le $lim ] || fail "only $(( (lim - st) / 2048 )) MiB fit there"
+    [ $newsec = $sz ] && fail "it is $((sz / 2048)) MiB already"
+    f=$(fs_of $d)
+    case $nfs in keep) [ "$f" = ext4 ] || fail "${f:-raw data}: its files cannot be kept; choose a filesystem to format it with" ;;
+        ext4) ty=131 ;; f2fs) ty=131 ;; vfat) ty=12 ;; exfat) ty=7 ;; *) fail "unknown filesystem $nfs" ;; esac
+    say "step Unmounting $b"
+    unmount_dev $d; grep -qE "^/dev/(block/)?$b " /proc/mounts && fail "it is still in use"
+    if [ $nfs = keep ]; then
+        say "step Checking its filesystem"; run $B/e2fsck -f -y $d; [ $? -le 1 ] || fail "e2fsck could not repair it: nothing changed"
+        [ $newsec -gt $sz ] || { say "step Moving its files together"; run $B/resize2fs $d $((newsec / 2))K || fail "its files do not fit in $((newsec / 2048)) MiB: nothing changed"; }
+    fi
+    say "step Writing the partition table"
+    mkdir -p /cache/robustboot/gpt; snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).mbr; cp $m $snap; cp $m $m.new
+    for i in 0 1 2 3; do put $m.new $((at + 12 + i)) $(( newsec >> (8 * i) & 255 )); done
+    put $m.new $((at + 5)) 254; put $m.new $((at + 6)) 255; put $m.new $((at + 7)) 255   # the old-style end: "see the count"
+    [ $nfs = keep ] || put $m.new $((at + 4)) $ty
+    [ "$(stat -c %s $m.new)" = 512 ] && [ "$(u32 $m.new $((at + 12)))" = $newsec ] && mbr_disk $m.new || fail "the new table is not right: nothing was written"
+    $BB dd if=$m.new of=$dk bs=512 count=1 conv=notrunc,fsync 2>>$LOG || fail "the table was not written (the one before: $snap)"
+    [ "$($BB dd if=$dk bs=512 count=1 2>/dev/null | sha256sum)" = "$(sha256sum < $m.new)" ] || fail "the table reads back differently (the one before: $snap)"
+    say "ok $((sz / 2048)) -> $((newsec / 2048)) MiB"
+    run $B/partx -u --nr $num $dk; [ "$(cat /sys/class/block/$b/size)" = $newsec ] || fail "the kernel still sees the old size: restart, then format it"
+    if [ $nfs = keep ]; then
+        [ $newsec -lt $sz ] || { say "step Filling the new space"; run $B/resize2fs $d || fail "resize2fs failed"; }
+        run $B/e2fsck -f -n $d || fail "it does not check clean"
+    else say "step Formatting as $nfs"; mkfs_on $d $nfs || fail "mkfs failed (see the log)"; check_mount $d $nfs || fail "the new filesystem does not mount"; fi
+    say "done $b is $((newsec / 2048)) MiB$([ $nfs = keep ] && echo ", files kept")"
+}
 op_resize_part() {
     pn=$1; want=$2; nfs=$3
     d=$(dev_of "$pn") || fail "no partition $pn"
+    case $pn in /dev/*) say "title Resize $(basename $d)"; mbr_disk /dev/block/$(disk_of $d) || fail "$(basename $d) has no name in its table: not handled"
+        op_resize_mbr $d "$want" "$nfs"; return ;; esac
     say "title Resize $pn"; self_part "$pn" table
     [ "$pn" = cache ] && fail "cache holds RobustBoot's systems list and settings: it stays as it is"
     [ "$(class_of $pn)" = other ] || fail "$pn is critical: the phone needs it as it is"
