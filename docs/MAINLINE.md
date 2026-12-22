@@ -7,8 +7,9 @@ Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh`
 | Seen working on santoni | Not working, or not tried |
 |---|---|
 | adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | /data unlock (no /dev/qseecom, "/data unlock" below) |
-| RobustBoot's screens on the bootloader's framebuffer, right colours, touch | Wi-Fi (switched off in this build) |
-| all 8 cores with speed control, cores off and on | brightness, volume keys, charging, USB host: not tried by hand |
+| RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
+| all 8 cores with speed control, cores off and on | charging, USB host: not tried |
+| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, install, wipe, flash on this kernel: not tried |
 | battery level, temperatures, cable detection | kexec; the watchdog; ugg |
 | ready 4 s after the kernel starts | |
 
@@ -16,11 +17,13 @@ Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh`
 - The bootloader leaves CPU cluster 0 (CPUs 1-4 here) on the 19.2 MHz crystal and its PLL without outputs. The clock
   drivers knew neither: a loop took 78 s there instead of 1. Two patches in the kernel branch; worth offering to msm89x7.
 - Tests 3 and 4 froze the phone: a mistake in the first version of that patch (it used the clock's name before the
-  clock was registered), not the PLL. Since then `oops=panic panic=10` and a watchdog started early.
+  clock was registered: `clk_hw_get_name` in the saved crash log), not the PLL. Since then `oops=panic panic=10` and a watchdog started early.
 - The kernel waited 10 s for suppliers without a driver: `deferred_probe_timeout=1`. Init may now run before the eMMC is
   found: rb-init.sh waits for it.
 - No computer saw the phone after some replugs: adbd reopens ep0, the kernel detaches the gadget, and rb-adbd.sh attached
   it only once. Not a mainline problem: the 4.19 releases have the same script.
+- Wi-Fi: rb-wifi.sh starts the remoteproc with the modem partition's firmware. The driver gets no MAC address from this
+  bootloader: rb-wifi.sh keeps the one 4.19 uses in /cache/robustboot/wifi/address, else makes one from the serial number.
 - Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery; `main` and releases stay on 4.19.
 
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
