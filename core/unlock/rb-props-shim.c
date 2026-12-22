@@ -2,6 +2,7 @@
  * Reads name=value lines from $RB_PROPS (default /tmp/rb-props); a set is kept in memory and in that file, so the
  * vendor's daemons see each other's (qseecomd sets vendor.sys.listeners.registered, the Keymaster library waits for
  * it). Only bionic's public property calls are replaced; nothing here talks to a real property service. */
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -38,29 +39,51 @@ static int lookup2(const char *name, char *value) {   /* the newest line for nam
     fclose(f);
     return got;
 }
+/* Props we don't define fall through to bionic's real property area (RTLD_NEXT), so the vendor's Keymaster/QSEE
+ * see ro.hardware, ro.boot.*, ro.vndk.version and the rest exactly as they do under a normal boot. Only the names
+ * present in $RB_PROPS are overridden here. prop_info handles we return point into found[]; a handle from the real
+ * find() does not, so the read hooks route by whether the pointer lies inside found[]. */
+static int ours(const prop_info *pi) { return pi >= found && pi < found + 64; }
+static void *real(const char *sym) { return dlsym(RTLD_NEXT, sym); }
+
 int __system_property_get(const char *name, char *value) {
     value[0] = 0;
-    if (!lookup(name, value)) return 0;
-    return (int)strlen(value);
+    if (lookup(name, value)) return (int)strlen(value);
+    int (*r)(const char *, char *) = real("__system_property_get");
+    return r ? r(name, value) : 0;
 }
 const prop_info *__system_property_find(const char *name) {
     char v[PROP_VALUE_MAX];
-    if (!lookup(name, v)) return NULL;
-    for (int i = 0; i < nfound; i++) if (!strcmp(found[i].name, name)) return &found[i];
-    if (nfound == 64) return NULL;
-    snprintf(found[nfound].name, sizeof found[nfound].name, "%s", name);
-    return &found[nfound++];
+    if (lookup(name, v)) {
+        for (int i = 0; i < nfound; i++) if (!strcmp(found[i].name, name)) return &found[i];
+        if (nfound == 64) return NULL;
+        snprintf(found[nfound].name, sizeof found[nfound].name, "%s", name);
+        return &found[nfound++];
+    }
+    const prop_info *(*r)(const char *) = real("__system_property_find");
+    return r ? r(name) : NULL;
 }
 void __system_property_read_callback(const prop_info *pi, void (*cb)(void *, const char *, const char *, uint32_t),
                                      void *cookie) {
-    char v[PROP_VALUE_MAX] = "";
-    lookup(pi->name, v);
-    cb(cookie, pi->name, v, 0);
+    if (ours(pi)) {
+        char v[PROP_VALUE_MAX] = "";
+        lookup(pi->name, v);
+        cb(cookie, pi->name, v, 0);
+        return;
+    }
+    void (*r)(const prop_info *, void (*)(void *, const char *, const char *, uint32_t), void *) =
+        real("__system_property_read_callback");
+    if (r) r(pi, cb, cookie);
 }
 int __system_property_read(const prop_info *pi, char *name, char *value) {
-    if (name) strcpy(name, pi->name);
-    lookup(pi->name, value);
-    return (int)strlen(value);
+    if (ours(pi)) {
+        if (name) strcpy(name, pi->name);
+        value[0] = 0;
+        lookup(pi->name, value);
+        return (int)strlen(value);
+    }
+    int (*r)(const prop_info *, char *, char *) = real("__system_property_read");
+    return r ? r(pi, name, value) : 0;
 }
 int __system_property_set(const char *name, const char *value) {
     int fd = open(file(), O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);

@@ -18,13 +18,15 @@ static lv_obj_t *build_unlock(void) {
     sscanf(rb_get("fsinfo", ""), "userdata|%15[^|]|%15[^|]", fs, enc);
     bool plain = fs[0] && !strcmp(enc, "none");   /* not encrypted: nothing to unlock, it only needs mounting */
     if (open)
-        snprintf(t, sizeof t, "Internal storage is available.");
+        snprintf(t, sizeof t, "%s", access("/data/unencrypted/key", F_OK) ? "Internal storage is available." :
+                 "The system's part of /data can be read. Internal storage and app data are protected by the screen "
+                 "lock: they stay encrypted, and their names look scrambled.");
     else if (plain)
         snprintf(t, sizeof t, "userdata is not encrypted (%s): it only needs mounting. A new system's first start "
                  "makes its own folders (and encrypts it, if it does that).", fs);
     else
-        snprintf(t, sizeof t, "Unlocks when %s has no screen lock. Started from boot (the menu), RobustBoot does not wait "
-                 "for it: Unlock now does it (a few seconds; do not touch the screen meanwhile).", data_os());
+        snprintf(t, sizeof t, "Unlock now opens /data with %s's own Keymaster (about 20 seconds). Recovery does it by itself "
+                 "at its start. What the screen lock protects stays encrypted.", data_os());
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (!open && plain)
         lv_obj_add_event_cb(button(s, LV_SYMBOL_DRIVE "  Mount /data", C_ACCENT, 0xffffff, 76), mount_data_cb,
@@ -33,7 +35,7 @@ static lv_obj_t *build_unlock(void) {
         lv_obj_t *br = row(s, 12);
         lv_obj_t *rs = button(br, LV_SYMBOL_EYE_OPEN "  Unlock now", C_ACCENT, 0xffffff, 76);
         lv_obj_set_flex_grow(rs, 1);
-        lv_obj_add_event_cb(rs, unlock_now_cb, LV_EVENT_CLICKED, NULL);   /* TWRP's decryption, run now */
+        lv_obj_add_event_cb(rs, unlock_now_cb, LV_EVENT_CLICKED, NULL);   /* rb-do.sh unlock-data */
         if (internal >= 0) {
             lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format data", C_CARD, C_RED, 76);
             lv_obj_set_flex_grow(f, 1);

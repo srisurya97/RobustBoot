@@ -96,6 +96,13 @@ if [ -n "$UP" ] && [ -e /dev/block/by-name/recovery ] && [ -f /rb/own-cmdline.tx
         else slog "could not put RobustBoot back into recovery: $(tail -1 /tmp/rb-op.status)"; fi
     fi
 fi
+# 3c. Recovery: /data's metadata encryption is opened in the background (rb-do.sh unlock-data). Not from boot: there
+#     the menu starts a system by kexec, which an unlock would turn into a restart.
+if [ -z "$UP" ] && [ -x /rb/unlock/rb-unlock-env.sh ] && ! grep -q " /data " /proc/mounts &&
+   [ -e /dev/block/by-name/userdata ] && [ -z "$($B/blkid -o value -s TYPE /dev/block/by-name/userdata)" ]; then
+    slog "unlocking /data in the background"
+    ( sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
+fi
 # 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
 #    If rb-ui ever exits (a crash), it is started again: at once the first times, then every 10 s (adb stays up
 #    meanwhile, for a look at /tmp/rb-ui.log).

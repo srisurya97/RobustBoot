@@ -3,13 +3,30 @@
 #   rb-unlock-env.sh up [utc-time]   chroot at /tmp/ku: system/vendor/odm/product/system_ext, the modem firmware,
 #                                    persist and /metadata, all read-only; binder; qseecomd started
 #   rb-unlock-env.sh down            qseecomd stopped, everything unmounted
-# RAM only: nothing is written to a partition. The order matters: the Keymaster app is loaded into TrustZone once
+#   rb-unlock-env.sh mount           all of it: the metadata key, its dm-default-key mapping (rbdata), /data mounted
+# RAM only: nothing is written to a partition (`mount` mounts /data itself read-write, as the OS does). The order matters: the Keymaster app is loaded into TrustZone once
 # per power cycle and never unloaded, so qseecomd must have its listeners registered before the first Keymaster
 # call (a first call without them left the app refusing every request with -24 until the next restart).
-B=/rb/bin/busybox; K=/tmp/ku
-BIN=${RB_KM_DIR:-/rb/unlock}   # rb-km and rb-props-shim.so (bionic, built with the NDK)
+# The decrypt module is SELF-CONTAINED: it uses only its own frozen busybox and tools under $UNLOCK (installed at
+# /rb/unlock), never /rb/bin (the rb-tools binaries, which are rebuilt/replaced independently). That keeps /data
+# decryption working unchanged across rb-tools churn. The module is version-pinned (VERSION) and self-verifying
+# (manifest.sha256). $UNLOCK/bin holds a busybox-applet symlink per command the script calls, so even bare commands
+# (mount, dd, grep, ...) resolve to the frozen busybox, not the rb-tools one.
+UNLOCK="$(CDPATH= cd -- "$(dirname -- "$0")" 2>/dev/null && pwd)"; [ -d "$UNLOCK" ] || UNLOCK=/rb/unlock
+B="$UNLOCK/busybox"; [ -x "$B" ] || B=/rb/bin/busybox          # /rb/bin fallback only for dev use outside the image
+case ":$PATH:" in *":$UNLOCK/bin:"*) ;; *) [ -d "$UNLOCK/bin" ] && PATH="$UNLOCK/bin:$PATH" ;; esac
+export PATH
+K=/tmp/ku
+BIN=${RB_KM_DIR:-$UNLOCK}   # rb-km, rb-ks and rb-props-shim.so (bionic, built with the NDK)
 log() { echo "rb-unlock-env: $*" >&2; }
 fail() { log "$*"; exit 1; }
+# Refuse to run a module whose frozen files do not match its pinned manifest (tamper / rb-tools drift / bad copy).
+verify() {
+    [ -f "$UNLOCK/manifest.sha256" ] || { log "no manifest.sha256 under $UNLOCK (dev mode) — skipping integrity check"; return 0; }
+    ( cd "$UNLOCK" && "$B" sha256sum -c manifest.sha256 >/dev/null 2>&1 ) \
+        || fail "decrypt module integrity check FAILED ($UNLOCK/manifest.sha256) — refusing to run"
+    log "decrypt module verified (version $(cat "$UNLOCK/VERSION" 2>/dev/null))"
+}
 mnt() {   # dev dir fstype opts
     grep -q " $2 " /proc/mounts && return 0
     mkdir -p "$2" 2>/dev/null
@@ -17,7 +34,7 @@ mnt() {   # dev dir fstype opts
 }
 running() {   # a process whose argv0 is exactly $1 (pgrep -f would also match our own shell)
     for p in /proc/[0-9]*; do
-        a0=$($B tr '\0' ' ' < "$p/cmdline" 2>/dev/null | $B awk '{print $1}')
+        a0=$({ $B tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null | $B awk '{print $1}')
         [ "$a0" = "$1" ] && return 0
     done
     return 1
@@ -49,6 +66,7 @@ km_selinux() {
 }
 
 up() {
+    verify
     [ -e /dev/block/mapper/system ] || fail "the installed Android's logical partitions are not mapped"
     mnt /dev/block/mapper/system $K erofs ro 2>/dev/null || mnt /dev/block/mapper/system $K ext4 ro,noload
     for p in vendor odm product system_ext; do
@@ -70,6 +88,19 @@ up() {
     # what the vendor's fstab mounts before qseecomd starts: the firmware (TrustZone apps) and persist
     mnt /dev/block/by-name/modem $K/vendor/firmware_mnt vfat ro,shortname=lower
     mnt /dev/block/by-name/persist $K/mnt/vendor/persist ext4 ro,noload
+    # librpmb finds the eMMC by readlink("/dev/block/bootdevice"): it must be a symlink to the controller, as Android's
+    # init makes it. As a plain directory the read fails ("Unable to read boot device (error no: 22)" in qseecomd.log),
+    # TrustZone gets no RPMB, and the first Keymaster call answers -8, every later one -24, until the next restart.
+    bd=$($B sed -n 's/.*androidboot\.boot_devices=\([^ ,]*\).*/\1/p' /proc/cmdline)
+    [ -n "$bd" ] || { bd=$($B sed -n 's/.*androidboot\.bootdevice=\([^ ]*\).*/\1/p' /proc/cmdline); [ -n "$bd" ] && bd=soc/$bd; }
+    if [ -n "$bd" ] && [ ! -L /dev/block/bootdevice ]; then
+        mkdir -p "/dev/block/platform/$bd"
+        [ -e "/dev/block/platform/$bd/by-name" ] || ln -s /dev/block/by-name "/dev/block/platform/$bd/by-name"
+        [ -L /dev/block/bootdevice/by-name ] && rm -f /dev/block/bootdevice/by-name
+        rmdir /dev/block/bootdevice 2>/dev/null
+        [ -e /dev/block/bootdevice ] || ln -s "/dev/block/platform/$bd" /dev/block/bootdevice
+    fi
+    [ -L /dev/block/bootdevice ] || fail "/dev/block/bootdevice is not a symlink: TrustZone would have no RPMB"
     # binder (binderfs), open to all as on Android; the devices qseecomd uses, given to system as ueventd does
     mkdir -p /dev/binderfs
     grep -q " /dev/binderfs " /proc/mounts || mount -t binder binder /dev/binderfs
@@ -81,8 +112,46 @@ up() {
     # the linker's namespaces (init has linkerconfig write them)
     [ -s $K/linkerconfig/ld.config.txt ] || chroot $K /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig 2>/dev/null
     # properties: the Android's own build properties (rb-props-shim.so reads them)
-    [ -s $K/tmp/rb-props ] || cat $K/system/build.prop $K/vendor/build.prop $K/product/etc/build.prop \
-        $K/odm/etc/build.prop 2>/dev/null | grep -E '^[a-z][^=]*=' > $K/tmp/rb-props
+    if [ ! -s $K/tmp/rb-props ]; then
+        cat $K/system/build.prop $K/vendor/build.prop $K/product/etc/build.prop \
+            $K/odm/etc/build.prop $K/system_ext/etc/build.prop 2>/dev/null | grep -E '^[a-z][^=]*=' > $K/tmp/rb-props
+        # the runtime props Android's init derives from the kernel cmdline: ro.boot.<x> for every androidboot.<x>,
+        # and ro.hardware from androidboot.hardware. The vendor Keymaster/QSEE read these (e.g. ro.boot.verifiedbootstate
+        # for the Root of Trust); without them the stock stack sees a half-built environment.
+        for kv in $(cat /proc/cmdline 2>/dev/null); do
+            case "$kv" in
+                androidboot.*=*) k=${kv#androidboot.}; echo "ro.boot.${k%%=*}=${k#*=}"
+                                 case "$kv" in androidboot.hardware=*) echo "ro.hardware=${kv#androidboot.hardware=}";; esac ;;
+            esac
+        done >> $K/tmp/rb-props
+    fi
+    # qseecomd runs as system (uid 1000) and sets vendor.sys.listeners.registered in this file: writable whatever the umask
+    chmod 666 $K/tmp/rb-props
+    # keymaster os_version/patchlevel: present FAR-FUTURE values, exactly as TWRP's prepdecrypt does (its
+    # osver_twrp=99.87.36 / patchlevel_twrp=2099-12-31 defaults, kept because the device has a recovery partition).
+    # KEY_NOT_YET_VALID (-24) is the TA refusing a key whose bound patchlevel is NEWER than the system's current one
+    # (system looks rolled back). The REAL EvoX vendor patch (2017-04-01) is older than the key's, so it triggered
+    # -24; a future patchlevel makes current >= key for every binding. Proven against live TWRP 2026-12-20. The shim
+    # keeps the LAST line for a name, so these override the real build.prop values appended above.
+    if ! grep -q '^# rb-patchlevel-override' $K/tmp/rb-props; then
+        cat >> $K/tmp/rb-props <<'EOF'
+# rb-patchlevel-override
+ro.build.version.release=99.87.36
+ro.build.version.release_or_codename=99.87.36
+ro.system.build.version.release=99.87.36
+ro.system.build.version.release_or_codename=99.87.36
+ro.vendor.build.version.release=99.87.36
+ro.vendor.build.version.release_or_codename=99.87.36
+ro.product.build.version.release=99.87.36
+ro.product.build.version.release_or_codename=99.87.36
+ro.odm.build.version.release=99.87.36
+ro.odm.build.version.release_or_codename=99.87.36
+ro.system_ext.build.version.release=99.87.36
+ro.system_ext.build.version.release_or_codename=99.87.36
+ro.build.version.security_patch=2099-12-31
+ro.vendor.build.security_patch=2099-12-31
+EOF
+    fi
     mkdir -p $K/data/nativetest64/vendor   # the linker's vendor namespace: it may load the vendor's libraries
     cp $BIN/rb-km $BIN/rb-props-shim.so $K/data/nativetest64/vendor/ && chmod 755 $K/data/nativetest64/vendor/rb-km
     # Linux clock: for file timestamps and as a hint only. The TrustZone secure clock is NOT taken from it
@@ -133,7 +202,7 @@ down() {
     for prog in /vendor/bin/hw/android.hardware.keymaster@3.0-service /system/bin/servicemanager \
                 /system/bin/hwservicemanager; do
         for p in /proc/[0-9]*; do
-            a0=$($B tr '\0' ' ' < "$p/cmdline" 2>/dev/null | $B awk '{print $1}')
+            a0=$({ $B tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null | $B awk '{print $1}')
             [ "$a0" = "$prog" ] && kill "$(basename "$p")" 2>/dev/null
         done
     done
@@ -142,9 +211,44 @@ down() {
     umount -l /tmp/md 2>/dev/null
     log "down"
 }
+# /data behind metadata encryption: unwrap its key, map userdata with it (rb-dmkey, as vold does) and mount /data with
+# the options of the OS's own fstab. Files protected by the screen lock (CE keys) stay encrypted: their names look
+# scrambled and they cannot be opened. The key is only ever in the chroot's tmpfs, for as long as this runs.
+mount_data() {
+    grep -q " /data " /proc/mounts && { log "/data is mounted already"; return 0; }
+    ud=/dev/block/by-name/userdata; key=$K/tmp/.mdkey
+    [ -e $ud ] || fail "no userdata partition"
+    [ -e /sys/class/block/dm-0 ] && "$UNLOCK/rb-dmkey" unmap rbdata 2>/dev/null
+    ( up ) || { down; fail "the installed Android's Keymaster did not start"; }
+    line=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk '$2=="/data" && /metadata_encryption=/ {print; exit}')
+    case "$line" in
+    "") down; fail "the installed Android has no metadata-encrypted /data" ;;
+    *wrappedkey*) down; fail "/data uses a hardware-wrapped key: not supported" ;;
+    *metadata_encryption=aes-256-xts*) ;;
+    *) down; fail "/data uses a cipher that is not supported" ;;
+    esac
+    rm -f $key
+    ( umask 077; km unwrap /tmp/md/vold/metadata_encryption/key /tmp/.mdkey ) >&2
+    [ "$(wc -c < $key 2>/dev/null)" = 64 ] || { rm -f $key; down; fail "Keymaster did not give the metadata key"; }
+    # an update's checkpoint Android has not committed yet: a read-write mount would settle it behind Android's back
+    ro=""; [ -e /tmp/md/vold/checkpoint ] && { ro=ro; log "Android has an unfinished checkpoint: /data read-only"; }
+    node=$("$UNLOCK/rb-dmkey" map rbdata $ud $key $ro); rm -f $key
+    [ -n "$node" ] || { down; fail "cannot map userdata"; }
+    i=0; while [ ! -b "$node" ] && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
+    t=$(blkid "$node" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')
+    opts=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk -v t="$t" '$2=="/data" && $3==t {print $4; exit}')
+    down
+    case "$t" in f2fs|ext4) ;; *) "$UNLOCK/rb-dmkey" unmap rbdata; fail "no file system behind the key (found: ${t:-none})" ;; esac
+    [ -n "$ro" ] && { opts=ro,inlinecrypt; [ $t = f2fs ] && opts=$opts,norecovery || opts=$opts,noload; }
+    mkdir -p /data
+    mount -t $t -o "${opts:-nosuid,nodev,noatime,inlinecrypt}" "$node" /data || { "$UNLOCK/rb-dmkey" unmap rbdata; fail "cannot mount /data"; }
+    log "/data is mounted ($t${ro:+, read-only})"
+}
 case "$1" in
+mount) mount_data ;;
 up) shift; up "$@" ;;
 km) shift; km "$@" ;;
+verify) verify ;;
 down) down ;;
-*) echo "usage: rb-unlock-env.sh up [utc-time] | km <probe|selftest|chars DIR|unwrap DIR OUT> | down" >&2; exit 2 ;;
+*) echo "usage: rb-unlock-env.sh up [utc-time] | km <probe|selftest|chars DIR|unwrap DIR OUT> | mount | verify | down" >&2; exit 2 ;;
 esac

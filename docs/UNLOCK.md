@@ -69,3 +69,50 @@ Multi-boot: both LineageOS items share TrustZone, so one driver stack unlocks bo
   pending checkpoint.
 - Is the keymaster service from vendor runnable without Android's servicemanager / hwservicemanager? (Likely needs
   a minimal hwservicemanager; or talk to the QSEE app directly through /dev/qseecom, as TWRP's keymaster 3 path does.)
+
+## Packaging: the frozen decrypt module (/rb/unlock)
+
+The decrypt step ships as a **self-contained, version-pinned module** at `/rb/unlock`, deliberately isolated from the
+`rb-tools` binaries (`/rb/bin/*`) so that rebuilding/replacing those — which happens continuously — can never change
+or break decryption.
+
+Contents (installed by `tools/host/make-image.sh`, section 3b):
+- `busybox` — a **separate frozen copy** of the rb-tools busybox. A distinct file, so a later replacement of
+  `/rb/bin/busybox` leaves it untouched. Pinned by `core/unlock/busybox.sha256`: if the rb-tools busybox differs at
+  build time the build **fails**, forcing a conscious re-validation of decryption against the new busybox and a
+  re-pin. Never updated as a side effect of rb-tools churn.
+- `bin/<applet>` — a busybox-applet symlink per command the bring-up runs (`mount`, `dd`, `grep`, …), all pointing at
+  the frozen `busybox`. `rb-unlock-env.sh` puts `/rb/unlock/bin` first on `PATH`, so even bare commands resolve to the
+  frozen busybox, not the rb-tools one.
+- `rb-props-shim.so` — the chroot's property-service substitute (LD_PRELOADed into qseecomd + the keymaster service).
+  It is required: without it chroot processes cannot set properties at all (recovery has no property-service socket,
+  and the bionic old-protocol direct write fails), so the stock stack cannot come up. It is RobustBoot's own tool, not
+  an rb-tools binary.
+- `rb-dmkey` — maps userdata with the unwrapped key (dm-default-key, the parameters vold uses). The key goes from a
+  tmpfs file to the kernel and is never printed.
+- `rb-km`, `rb-ks` — the keymaster/keystore2 clients (NDK/bionic builds from `core/unlock/*.cpp`).
+- `rb-unlock-env.sh` — the bring-up. Self-locating (`$UNLOCK`), uses only `/rb/unlock/*`, and **self-verifies**
+  `manifest.sha256` at start (`verify`), refusing to run if any frozen file has drifted.
+- `VERSION`, `manifest.sha256` — the module version and a sha256 of every frozen file, generated at build.
+
+Dependency audit (live, from `/proc/<keymaster-service>/maps`): the only non-OS file mapped into the decrypt crypto
+process is `rb-props-shim.so`; every other library (linker, libc, libcrypto, the keymaster HAL impl, the vendor TA
+module, keystore2) is the installed OS's own. No rb-tools binary is linked into the crypto path. Orchestration now
+uses the module's frozen busybox, so the whole flow is independent of rb-tools updates.
+
+## Status (2026-12-22, santoni, Android 17 GSI on keymaster 3.0)
+
+`rb-unlock-env.sh mount` (the Unlock button, and recovery's start) unwraps the metadata key, maps userdata and mounts
+/data read-write. **Not done**: the DE and CE keys (steps 5 and 6), so internal storage and app data stay encrypted.
+
+**`/dev/block/bootdevice` must be a symlink.** Qualcomm's librpmb (inside qseecomd) finds the eMMC with
+`readlink("/dev/block/bootdevice")`; Android's init links it to `/dev/block/platform/<androidboot.boot_devices>`. When
+it is a plain directory, `qseecomd.log` has `[E rpmb] Unable to read boot device (error no: 22)`, TrustZone has no RPMB,
+the first Keymaster call answers -8 (INCOMPATIBLE_BLOCK_MODE) and every later one -24 until the next restart.
+`rb-unlock-env.sh` makes the link before it starts qseecomd.
+
+What does not matter here (each tested on a fresh start): the kernel, the OS version in the boot image header, the
+Linux clock, and a writable persist (it is mounted read-only). Keymaster's version is below 2.15, so the vendor module
+sends it a constant "set version" and never the OS version or patch level.
+
+Only the first Keymaster call after a restart says anything: after a failed one, restart before testing again.

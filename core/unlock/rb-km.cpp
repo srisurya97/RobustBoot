@@ -379,11 +379,75 @@ static int cmd_unwrap(const char* keydir, const char* outfile) {
     return 0;
 }
 
+// Decrypt the metadata key using an ALREADY-LOADED blob (kmblob stripped) + appId + nonce/bodyAndMac.
+static int do_decrypt(sp<IKeymasterDevice>& km, const std::string& kmblob, const std::string& appId,
+                      const std::string& nonce, const std::string& bodyAndMac, const char* outfile) {
+    std::vector<KeyParameter> params;
+    params.push_back(enumParam(Tag::BLOCK_MODE, (uint32_t)BlockMode::GCM));
+    params.push_back(enumParam(Tag::PADDING, (uint32_t)PaddingMode::NONE));
+    params.push_back(enumParam(Tag::MAC_LENGTH, GCM_MAC_BYTES * 8));
+    params.push_back(blobParam(Tag::APPLICATION_ID, appId));
+    params.push_back(blobParam(Tag::NONCE, nonce));
+    ErrorCode beginErr = ErrorCode::UNKNOWN_ERROR; uint64_t handle = 0; bool got = false;
+    hidl_vec<uint8_t> keyv((const uint8_t*)kmblob.data(), (const uint8_t*)kmblob.data()+kmblob.size());
+    auto ret = km->begin(KeyPurpose::DECRYPT, keyv, hidl_vec<KeyParameter>(params),
+        [&](ErrorCode e, const hidl_vec<KeyParameter>&, uint64_t h) { beginErr = e; handle = h; got = true; });
+    if (!ret.isOk()) { fprintf(stderr, "rb-km: begin transport error: %s\n", ret.description().c_str()); return 2; }
+    if (!got || beginErr != ErrorCode::OK) { fprintf(stderr, "rb-km: begin error %d\n", (int32_t)beginErr); return 1; }
+    std::string plain;
+    if (!updateAll(km, handle, bodyAndMac, &plain)) return 1;
+    ErrorCode finErr = ErrorCode::UNKNOWN_ERROR; bool fgot = false;
+    auto fret = km->finish(handle, hidl_vec<KeyParameter>(), hidl_vec<uint8_t>(), hidl_vec<uint8_t>(),
+        [&](ErrorCode e, const hidl_vec<KeyParameter>&, const hidl_vec<uint8_t>& o) {
+            finErr = e; plain.append((const char*)o.data(), o.size()); fgot = true; });
+    if (!fret.isOk()) { fprintf(stderr, "rb-km: finish transport error\n"); return 2; }
+    if (!fgot || finErr != ErrorCode::OK) { fprintf(stderr, "rb-km: finish error %d\n", (int32_t)finErr); return 1; }
+    umask(077);
+    int fd = open(outfile, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) { fprintf(stderr, "rb-km: cannot write %s\n", outfile); return 2; }
+    const char* p = plain.data(); size_t left = plain.size();
+    while (left) { ssize_t w = write(fd, p, left); if (w <= 0) { close(fd); return 2; } p += w; left -= w; }
+    close(fd);
+    fprintf(stderr, "rb-km: wrote %zu-byte key to %s\n", plain.size(), outfile);
+    return 0;
+}
+
+// Test TWRP's success path: upgradeKey(blob, APPLICATION_ID) -> re-wrapped blob -> decrypt that.
+static int cmd_upgrade(const char* keydir, const char* outfile) {
+    std::string dir = keydir;
+    std::string version, secdiscardable, encrypted, kmblob;
+    if (!slurp(dir + "/version", &version)) return 2;
+    if (!slurp(dir + "/secdiscardable", &secdiscardable)) return 2;
+    if (!slurp(dir + "/encrypted_key", &encrypted)) return 2;
+    if (!slurp(dir + "/keymaster_key_blob", &kmblob)) return 2;
+    std::string appId = hashWithPrefix(kHashPrefix_secdiscardable, secdiscardable);
+    if (kmblob.size() >= sizeof(kPkmBlob) && memcmp(kmblob.data(), kPkmBlob, sizeof(kPkmBlob)) == 0)
+        kmblob.erase(0, sizeof(kPkmBlob));
+    std::string nonce = encrypted.substr(0, GCM_NONCE_BYTES);
+    std::string bodyAndMac = encrypted.substr(GCM_NONCE_BYTES);
+
+    sp<IKeymasterDevice> km = IKeymasterDevice::getService();
+    if (km == nullptr) { fprintf(stderr, "rb-km: getService null\n"); return 2; }
+
+    std::vector<KeyParameter> up;
+    up.push_back(blobParam(Tag::APPLICATION_ID, appId));
+    ErrorCode upErr = ErrorCode::UNKNOWN_ERROR; std::string newBlob; bool ugot = false;
+    hidl_vec<uint8_t> keyv((const uint8_t*)kmblob.data(), (const uint8_t*)kmblob.data()+kmblob.size());
+    auto ret = km->upgradeKey(keyv, hidl_vec<KeyParameter>(up),
+        [&](ErrorCode e, const hidl_vec<uint8_t>& nb) { upErr = e; newBlob.assign((const char*)nb.data(), nb.size()); ugot = true; });
+    if (!ret.isOk()) { fprintf(stderr, "rb-km: upgradeKey transport error: %s\n", ret.description().c_str()); return 2; }
+    fprintf(stderr, "rb-km: upgradeKey -> err=%d newBlob=%zu bytes\n", (int32_t)upErr, newBlob.size());
+    if (!ugot || upErr != ErrorCode::OK || newBlob.empty()) return 1;
+    // Decrypt with the upgraded blob.
+    return do_decrypt(km, newBlob, appId, nonce, bodyAndMac, outfile);
+}
+
 int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "probe") == 0) return cmd_probe();
     if (argc >= 2 && strcmp(argv[1], "selftest") == 0) return cmd_selftest();
     if (argc == 3 && strcmp(argv[1], "chars") == 0) return cmd_chars(argv[2]);
     if (argc == 4 && strcmp(argv[1], "unwrap") == 0) return cmd_unwrap(argv[2], argv[3]);
-    fprintf(stderr, "usage: rb-km probe | selftest | chars <keydir> | unwrap <keydir> <outfile>\n");
+    if (argc == 4 && strcmp(argv[1], "upgrade") == 0) return cmd_upgrade(argv[2], argv[3]);
+    fprintf(stderr, "usage: rb-km probe | selftest | chars <keydir> | unwrap <keydir> <outfile> | upgrade <keydir> <outfile>\n");
     return 2;
 }

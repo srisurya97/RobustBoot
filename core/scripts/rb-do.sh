@@ -133,7 +133,9 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
     for h in /sys/class/block/$(basename $1)/holders/*; do
         [ -e "$h" ] || continue
         hd=/dev/block/$(basename $h)
-        for m in $(awk -v d="$hd" '$1==d {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+        for m in $(awk -v d="$hd" -v e="/dev/$(basename $h)" '$1==d || $1==e {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+        # the unlocked /data's mapping keeps the partition busy: gone with its mount
+        [ "$(cat $h/dm/name 2>/dev/null)" = rbdata ] && run /rb/unlock/rb-dmkey unmap rbdata
     done
 }
 sha_of_dev() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
@@ -1835,38 +1837,19 @@ op_delete_file() {
     sync; say "done deleted"
 }
 
-# unlock-data: /data unlocked now, by the TWRP base's own decryption (it runs as TWRP starts): its backend is started,
-# and stopped again once it is done. Needed when RobustBoot started from boot (power-up), where it does not wait for
-# that. TWRP writes "boot-recovery" into misc as it starts: cleared again (every start would go to recovery).
+# unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/UNLOCK.md)
+# and mounted at /data. What the screen lock protects (internal storage, app data) stays encrypted.
 op_unlock_data() {
     say "title Unlock data"
-    grep -q " /data " /proc/mounts && { say "done /data is unlocked already"; return; }
-    # TWRP's decryption runs only on the TWRP-based image; RobustBoot's own base unlocks with the installed Android's
-    # Keymaster (a later step)
-    [ -x /system/bin/recovery ] || fail "this build does not unlock /data yet: use RobustBoot 0.2.1 (TWRP-based) for that"
-    say "step Unlocking (do not touch the screen)"
-    # From here TrustZone's Keymaster has been told this image's OS version and patch level, and it keeps them until
-    # the phone restarts: a kexec start now would hand them to the next system (docs/UNLOCK.md). rb-kexec-boot.sh
-    # refuses while this file exists (/tmp: gone at the next restart, as the Keymaster setting is).
+    grep -q " /data " /proc/mounts && { say "done /data is mounted already"; return; }
+    [ -x /rb/unlock/rb-unlock-env.sh ] || fail "this build has no unlock module"
+    say "step Unlocking with the installed Android's Keymaster"
+    # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
     echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
-    _un=$(wc -l < /tmp/recovery.log 2>/dev/null || echo 0)
-    setprop ctl.start recovery
-    _ui=0
-    while [ $_ui -lt 60 ]; do
-        [ "$(getprop twrp.decrypt.done)" = true ] && grep -q " /data " /proc/mounts && break
-        tail -n +$((_un + 1)) /tmp/recovery.log 2>/dev/null | grep -q "Loading package: TWRP" && break
-        sleep 1; _ui=$((_ui + 1))
-    done
-    sleep 2
-    setprop ctl.stop recovery
-    _um=$BYNAME/misc
-    if [ -b $_um ] && [ "$($BB dd if=$_um bs=13 count=1 2>/dev/null)" = "boot-recovery" ]; then
-        $BB dd if=/dev/zero of=$_um bs=32 count=1 conv=notrunc,fsync 2>/dev/null
-        $BB dd if=/dev/zero of=$_um bs=64 seek=1 count=12 conv=notrunc,fsync 2>/dev/null
-    fi
-    tail -n +$((_un + 1)) /tmp/recovery.log >> $LOG 2>/dev/null
-    grep -q " /data " /proc/mounts || fail "not unlocked: $(tail -n +$((_un + 1)) /tmp/recovery.log | grep -E "^E:|ailed to decrypt|nable to decrypt|Unable to mount '/data'" | tail -1)"
-    say "done /data is unlocked"
+    sh /rb/unlock/rb-unlock-env.sh mount > /tmp/rb-unlock.log 2>&1; _ur=$?
+    cat /tmp/rb-unlock.log >> $LOG
+    [ $_ur = 0 ] && grep -q " /data " /proc/mounts || fail "not unlocked: $(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
+    say "done /data is mounted; files behind the screen lock stay encrypted"
 }
 
 # launch-image <boot image> <out>: the image the boot menu puts in the launch slot (recovery). Its ramdisk gets two
