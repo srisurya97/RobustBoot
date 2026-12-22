@@ -120,3 +120,7 @@ the key those files are encrypted with (`WIPE_KEEP` in rb-do.sh): vold's keys, L
 keystore. So Android's screen lock stays. It refuses, before removing anything, when one of these is missing or when
 Android has more than one user. Advanced wipe's "internal storage" removes everything in
 /data (files, apps, settings), with a new encryption key; it also works when /data does not open.
+
+## Not planned: A/B and Virtual A/B
+Every phone RobustBoot supports is A-only with dynamic partitions (owner's decision, 2026-12-22). A ROM zip with only a
+payload.bin is refused with that reason.

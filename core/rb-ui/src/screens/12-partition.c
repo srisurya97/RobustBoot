@@ -184,6 +184,20 @@ static void part_delete_go(void) {
     pdel_open = 0;
     op_run(SCR_PARTS, "part-delete", M->parts[sel_part].name, NULL);
 }
+/* boot and recovery on the sheet: what was asked for, waiting for its slide */
+enum { PSELF_WIPE = 1, PSELF_FMT = 2 };   /* PSELF_FMT: a format, which one not chosen yet; +1.. SELF_FS */
+static const char *const SELF_FS[4] = {"ext4", "f2fs", "vfat", "exfat"};
+static int pself;
+static void pself_go(void) {
+    if (sel_part < 0 || sel_part >= M->nparts) return;
+    char cmd[200];
+    const char *n = M->parts[sel_part].name;   /* "boot" or "recovery" */
+    if (pself == PSELF_WIPE) snprintf(cmd, sizeof cmd, "RB_SELF_OK=1 sh /system/bin/rb-do.sh wipe-part '%s'", n);
+    else if (pself > PSELF_FMT) snprintf(cmd, sizeof cmd, "RB_SELF_OK=1 sh /system/bin/rb-do.sh format '%s' %s", n, SELF_FS[pself - PSELF_FMT - 1]);
+    else return;
+    pself = 0;
+    op_start(SCR_PARTS, cmd);
+}
 static lv_obj_t *build_part_sheet(void) {
     lv_obj_t *s = build_parts();
     if (sel_part >= 0 && sel_part < M->nparts && rb_hidden(M->parts[sel_part].name)) sel_part = -1;
@@ -191,7 +205,7 @@ static lv_obj_t *build_part_sheet(void) {
         for (int i = 0; i < M->nparts && sel_part < 0; i++) if (!strcmp(M->parts[i].name, "cache")) sel_part = i;
     if (sel_part < 0) return s;
     static int last = -1;   /* another partition: Delete starts unarmed */
-    if (sel_part != last) { pdel_open = 0; last = sel_part; }
+    if (sel_part != last) { pdel_open = 0; pself = 0; last = sel_part; }
     const rb_part *p = &M->parts[sel_part];
     rb_part_info pi;
     bool known = live && rb_part_probe(rb_get("byname", "/dev/block/by-name"), p->name, &pi) == 0;
@@ -218,10 +232,46 @@ static lv_obj_t *build_part_sheet(void) {
     wrap_text(d, t, &lv_font_montserrat_20, C_MUTED);
 
     bool self = !strcmp(p->name, "boot") || !strcmp(p->name, "recovery");
-    if (self) {
-        wrap_text(d, !strcmp(p->name, "boot") ? LV_SYMBOL_EYE_CLOSE "  RobustBoot itself: never wiped, formatted or "
-                  "deleted. Update it from Systems." : LV_SYMBOL_EYE_CLOSE "  The launch slot: RobustBoot copies the "
-                  "system it starts here. Never wiped, formatted or deleted.", &lv_font_montserrat_20, C_AMBER);
+    if (self) {   /* what starts the phone: the same jobs as any other, but a wipe or format says what it means and takes a slide */
+        lv_obj_t *r1 = row(d, 12);
+        lv_obj_t *bb = button(r1, LV_SYMBOL_SAVE " Back up", C_CARD, C_TEXT, 68);
+        lv_obj_add_event_cb(bb, part_backup_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_t *fl = button(r1, LV_SYMBOL_DRIVE " Flash", C_CARD, C_TEXT, 68);
+        on_tap(fl, SCR_FILES);
+        lv_obj_t *r2 = row(d, 12);
+        lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " Format as", C_CARD, C_TEXT, 68);
+        on_pick(fb, SCR_PART_SHEET, &pself, pself >= PSELF_FMT ? 0 : PSELF_FMT);
+        lv_obj_t *wb = button(r2, LV_SYMBOL_TRASH " Wipe", C_CARD, C_RED, 68);
+        on_pick(wb, SCR_PART_SHEET, &pself, pself == PSELF_WIPE ? 0 : PSELF_WIPE);
+        lv_obj_t *all[4] = {bb, fl, fb, wb};
+        for (int i = 0; i < 4; i++) { lv_obj_set_flex_grow(all[i], 1); lv_obj_set_width(all[i], 1); }
+        if (pself >= PSELF_FMT) {
+            lv_obj_t *r3 = row(d, 10);
+            for (int k = 0; k < 4; k++) {
+                bool on = pself == PSELF_FMT + 1 + k;
+                lv_obj_t *b = small_button(r3, SELF_FS[k], on ? C_TEXT : C_ACCENT);
+                if (on) { lv_obj_set_style_border_width(b, 3, 0); lv_obj_set_style_border_color(b, lv_color_hex(C_ACCENT), 0); }
+                lv_obj_set_flex_grow(b, 1);
+                on_pick(b, SCR_PART_SHEET, &pself, PSELF_FMT + 1 + k);
+            }
+        }
+        bool boot = !strcmp(p->name, "boot"), ours = boot ? rb_in_boot() : rb_get("recovery_label", NULL) != NULL;
+        if (ours) wrap_text(d, boot ? LV_SYMBOL_WARNING "  RobustBoot is installed here."
+                                    : LV_SYMBOL_WARNING "  RobustBoot's recovery is here.", &lv_font_montserrat_24, C_AMBER);
+        if (pself == PSELF_WIPE || pself > PSELF_FMT) {
+            if (boot && rb_get("recovery_label", NULL))
+                snprintf(t, sizeof t, "Afterwards the phone does not start by itself: no boot menu, no %s. Hold Volume Up + Power for "
+                         "RobustBoot in recovery, then install it to boot again.", data_os());
+            else if (boot) snprintf(t, sizeof t, "Recovery does not hold RobustBoot: afterwards nothing on the phone starts, only fastboot is left.");
+            else if (rb_in_boot()) snprintf(t, sizeof t, "Afterwards Volume Up + Power starts nothing. RobustBoot stays in boot and puts itself back "
+                                            "here at the next power-up.");
+            else snprintf(t, sizeof t, "Afterwards RobustBoot is gone from the phone. Only fastboot can put it back.");
+            wrap_text(d, t, &lv_font_montserrat_20, C_RED);
+            char sl[64];
+            if (pself == PSELF_WIPE) snprintf(sl, sizeof sl, "Slide to wipe %s", p->name);
+            else snprintf(sl, sizeof sl, "Slide to format %s as %s", p->name, SELF_FS[pself - PSELF_FMT - 1]);
+            slide_do(slide_to(d, sl), pself_go);
+        }
     } else if (p->cls == RB_PART_PROTECTED) {
         wrap_text(d, "Never written (write guard).", &lv_font_montserrat_20, C_RED);
     } else if (p->cls == RB_PART_IDENTITY) {

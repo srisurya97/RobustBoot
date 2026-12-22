@@ -1705,6 +1705,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         lv_obj_set_style_pad_all(r, 12, 0);
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         lv_obj_t *cb = lv_checkbox_create(r);
+        row_taps(r, cb);
         lv_checkbox_set_text(cb, "");
         if (w->logical) zw_off[i] = false;   /* inside super: the zip writes them together, none can be left out */
         if (w->never) zw_off[i] = true;      /* before RobustBoot in the chain (its recovery): never written */

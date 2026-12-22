@@ -38,6 +38,7 @@ static lv_obj_t *part_row(lv_obj_t *list, const rb_part *p, int check, const cha
     char sz[32];
     rb_human_size(p->bytes, sz, sizeof sz);
     text(r, right_override ? right_override : sz, &lv_font_montserrat_20, right_override ? right_color : C_MUTED);
+    if (cb) row_taps(r, cb);
     return cb;
 }
 

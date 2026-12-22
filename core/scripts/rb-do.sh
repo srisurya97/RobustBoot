@@ -252,8 +252,11 @@ check_mount() {   # device fs: mount it, write and read a file, unmount (proves 
     rm -f $m/.rb-check; run umount $m; rmdir $m
     return $r
 }
-self_part() {   # boot and recovery hold RobustBoot (boot) and the launch slot (recovery): never wiped, formatted or deleted
-    case $1 in boot|recovery) fail "$1 holds RobustBoot: it is never wiped, formatted or deleted (update it from Systems)" ;; esac
+self_part() {   # boot and recovery start the phone: wiped or formatted only after the screen's warning (RB_SELF_OK=1); never
+    # deleted or resized ("table"): the bootloader looks for them, and a hole in the table bricked a phone
+    case $1 in boot|recovery) ;; *) return 0 ;; esac
+    [ "$2" = table ] && fail "$1 cannot be deleted or resized: the phone's bootloader needs it, and could not start without it"
+    [ "$RB_SELF_OK" = 1 ] || fail "$1 is what starts the phone: confirm it on the screen (or set RB_SELF_OK=1)"
 }
 op_format() {
     p=$1; fs=$2; l=$3
@@ -391,6 +394,8 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
         say "ok a new key is made at the next Android start"
     fi
     say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
+    say "step Mounting the new /data"
+    mount_plain_data $d && say "ok /data is mounted, empty" || say "ok /data could not be mounted now (see the log)"
     say "done data wiped: Android starts with its setup"
 }
 
@@ -470,6 +475,30 @@ op_restore() {
     say "done $# partitions restored"
 }
 
+# The phone's own logical partitions during an install, as in TWRP: mapped writable and used by nobody, so that a ROM's
+# installer can remove them and make its own, and a GApps zip can mount and fill them. Afterwards they are mapped again from
+# what the zip left, read-only. An unlocked /data (rbdata...) stays as it is.
+super_part() { sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env | tr -d '"'; }
+super_unmap() {
+    for n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
+        dn=dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
+        for m in $(awk -v d="/$dn" 'substr($1, length($1) - length(d) + 1) == d {print $2}' /proc/mounts | sort -r); do
+            run umount "$m" || run umount -l "$m"
+        done
+        run $RBLP dm-remove $n || { sleep 1; run $RBLP dm-remove $n; } || say "ok note: $n stays mapped (in use)"
+    done
+}
+super_open() {
+    sm=$(super_part); [ -n "$sm" ] && sd_=$(dev_of $sm) || return 0
+    say "step Letting go of the system partitions"
+    super_unmap; : > /tmp/rb-super-open
+    run $RBLP map $sd_ "" rw || say "ok note: $sm holds no layout yet: the zip has to make it"
+    say "ok they are free for the installer"
+}
+super_back() {
+    [ -f /tmp/rb-super-open ] || return 0
+    rm -f /tmp/rb-super-open; super_unmap; run $RBLP map $(dev_of $(super_part)) || say "ok note: the system partitions could not be mapped again"
+}
 boot_back() {   # RobustBoot in boot again after an installer had the system's image there (also when rb-do ends early)
     [ -f /tmp/rb-lent ] && [ -s /tmp/rb-keep-boot.img ] || return 0
     rm -f /tmp/rb-lent; b=$(dev_of boot)
@@ -482,13 +511,20 @@ op_sideload() {   # the zip on the computer, as a file (core/rb-sideload), with 
     RB_WIPE_CACHE=$(sed -n 's/^wipe=//p' /tmp/rb-sideload.on 2>/dev/null); rm -f /tmp/rb-sideload.on   # once
     TITLE="Sideload"; op_install "$1"
 }
+zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and more), which busybox cannot read
+    if $BB unzip -l "$1" 2>/dev/null | grep -qF " $2" && $BB unzip -p "$1" "$2" 2>/dev/null > /tmp/rb-zx.$$ && [ -s /tmp/rb-zx.$$ ]; then cat /tmp/rb-zx.$$
+    else $B/bsdtar -xOf "$1" "$2" 2>>$LOG; fi
+    rm -f /tmp/rb-zx.$$
+}
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
     say "title ${TITLE:-Install $(basename "$z")}"
     [ -r "$z" ] || fail "cannot read $z"
     w=/tmp/rb-install; rm -rf $w; mkdir -p $w
     say "step Reading the installer"
-    $B/busybox unzip -p "$z" META-INF/com/google/android/update-binary > $w/update-binary 2>>$LOG
+    zx "$z" META-INF/com/google/android/update-binary > $w/update-binary
+    [ -s $w/update-binary ] || ! $BB unzip -l "$z" 2>/dev/null | grep -q ' payload\.bin$' ||
+        fail "this ROM is made for phones with A/B slots (payload.bin); this phone has none. Look for the A-only version of it"
     [ -s $w/update-binary ] || fail "not an installer zip (no update-binary)"
     chmod 755 $w/update-binary
     say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
@@ -516,10 +552,12 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         for n in $RB_SKIP; do ln -sf /dev/null $f/$n; done
         say "ok not written: $RB_SKIP"
     fi
+    super_open
     # a sideload can be stopped: rb-sideload then stops handing out the zip. CANCEL stays 0: no write of ours is ever cut
     [ -z "$TITLE" ] || echo "cancel 2" >> $ST
     run_updater "$z" $f; r=$?
     [ -z "$TITLE" ] || echo "cancel 0" >> $ST
+    super_back
     [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     run_extras "$f" || fail "a queued zip stopped (see the log); the main one was installed"
@@ -631,7 +669,7 @@ run_extras() {
         [ -n "$x" ] || continue
         say "step Installing $(basename "$x") (queued)"
         [ -r "$x" ] || { say "fail cannot read $x"; _e=1; break; }
-        $BB unzip -p "$x" META-INF/com/google/android/update-binary > $w/update-binary 2>>$LOG
+        zx "$x" META-INF/com/google/android/update-binary > $w/update-binary
         [ -s $w/update-binary ] || { say "fail $(basename "$x") is not an installer zip"; _e=1; break; }
         chmod 755 $w/update-binary
         run_updater "$x" $1; _e=$?
@@ -722,7 +760,10 @@ op_rb_install_boot() {
     b=$(dev_of boot) || fail "no boot partition"
     guard $b
     is_rb_boot $b && fail "RobustBoot is already in boot"
-    [ "$($BB dd if=$b bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "boot holds no boot image: nothing to keep"
+    if [ "$($BB dd if=$b bs=8 count=1 2>/dev/null | tr -d '\000')" != "ANDROID!" ]; then   # wiped, or never held a system
+        id=$(get_setting boot_default); os=$(sed -n 's/^name=//p' $ITEMS/$id/item 2>/dev/null)
+        say "ok boot is empty: nothing to keep${os:+ ($os is in the menu already)}"
+    else
     say "step Keeping what boot holds as a boot item"
     # an item with this very image is there already (RobustBoot was uninstalled from boot before): that one is used
     id=""; bn=$(img_bytes $b); h=$(sha_of_dev $b $bn)
@@ -747,6 +788,7 @@ op_rb_install_boot() {
         sync
         say "ok $os kept: $(( $(stat -c %s $d/boot.img) / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
     fi
+    fi
     say "step Preparing RobustBoot's image"
     rb_self_image
     [ "$(stat -c %s /tmp/rb-self.img)" -le "$(size_of $b)" ] || fail "RobustBoot is bigger than boot: nothing written"
@@ -754,7 +796,7 @@ op_rb_install_boot() {
     say "step Writing boot"
     write_verify /tmp/rb-self.img $b
     say "ok written and read back"
-    say "done RobustBoot is in boot: at power-up it starts $os (or shows the menu)"
+    say "done RobustBoot is in boot: at power-up it ${os:+starts $os or }shows the menu"
 }
 hdr_id() { $BB dd if=$1 bs=4 skip=144 count=5 2>/dev/null | $BB od -An -tx1 | tr -d ' \n'; }   # see rb-model.sh
 hdr_label() { l=$($BB dd if=$1 bs=16 skip=3 count=1 2>/dev/null | tr -d '\000'); echo "${l:-an older build}"; }
@@ -1145,7 +1187,7 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
     # Not a critical or identity one, not one a system uses, and on a disk with the phone's own partitions (the
     # internal eMMC: the bootloader knows them by name) only one RobustBoot made.
     pn=$1; d=$(dev_of $pn) || fail "no partition $pn"
-    say "title Delete partition $pn"; self_part "$pn"
+    say "title Delete partition $pn"; self_part "$pn" table
     [ "$pn" = cache ] && fail "cache holds RobustBoot's systems list and settings: it stays"
     [ "$(class_of $pn)" = other ] || fail "$pn is critical: the phone needs it"
     for it in $ITEMS/*/item; do
@@ -1825,7 +1867,7 @@ op_mount() {
     f=$(fs_of $d)
     [ -n "$f" ] || { why=$(encrypted_by $1); fail "${why:-$1 holds no filesystem}"; }
     # where the fstab mounts this partition (userdata is /data there), else /mnt/rb/<name>
-    mp=$(awk -v n="/$1" -v b="/by-name/$1" '$2==n || $1 ~ b"$" {print $2; exit}' /etc/fstab /etc/recovery.fstab 2>/dev/null)
+    mp=$(awk -v n="/$1" -v b="/by-name/$1" '$2==n || $1 ~ b"$" {print $2; exit}' $(ls /etc/fstab /etc/recovery.fstab 2>/dev/null) /dev/null)   # awk stops at a file that is missing
     mp=${mp:-/mnt/rb/$1}
     # a partition the write guard keeps read-only in the kernel (protected, identity, unknown: rb-part-class.sh) is
     # mounted read-only; ext4 also with noload, so its journal is not replayed (that would be a write, refused)
@@ -1902,7 +1944,7 @@ f2fs_grow() {
 op_resize_part() {
     pn=$1; want=$2; nfs=$3
     d=$(dev_of "$pn") || fail "no partition $pn"
-    say "title Resize $pn"; self_part "$pn"
+    say "title Resize $pn"; self_part "$pn" table
     [ "$pn" = cache ] && fail "cache holds RobustBoot's systems list and settings: it stays as it is"
     [ "$(class_of $pn)" = other ] || fail "$pn is critical: the phone needs it as it is"
     grep -E "^keep[[:space:]]" $PCONF | tr ' \t' '\n\n' | grep -qx "$pn" && fail "$pn holds firmware the phone needs to run"
@@ -2069,13 +2111,21 @@ other_androids() {   # boot items with an encrypted /data of their own: "<data> 
 }
 unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
 unlock_why() { sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1; }
+mount_plain_data() {   # device
+    [ "$(mnt_of $1)" = /mnt/rb/userdata ] && run umount /mnt/rb/userdata
+    mkdir -p /data; run mount -t $(fs_of $1) -o nosuid,nodev,noatime $1 /data
+}
 op_unlock_data() {
     say "title Unlock data"
     [ -x /rb/unlock/rb-unlock-env.sh ] || fail "this build has no unlock module"
     # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
     echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
     bad=""; end="/data is mounted already"
-    if ! grep -q " /data " /proc/mounts; then
+    # a wiped /data that no Android has encrypted yet is mounted as it is
+    if ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
+        say "step Mounting the new, empty /data"
+        if mount_plain_data $ud; then end="/data is mounted (new and not encrypted yet)"; else bad="the new /data does not mount (see the log)"; fi
+    elif ! grep -q " /data " /proc/mounts; then
         say "step Unlocking with the installed Android's Keymaster"
         if unlock_env mount && grep -q " /data " /proc/mounts; then
             if [ ! -s /tmp/rb-data-locked ]; then end="/data and its files are unlocked"
@@ -2273,7 +2323,7 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    trap '[ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    trap 'super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh all ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile

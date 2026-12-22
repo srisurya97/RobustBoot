@@ -24,6 +24,7 @@ static lv_obj_t *toggle_row(lv_obj_t *parent, const char *title, const char *sub
     lv_obj_set_ext_click_area(sw, 10);
     if (on) lv_obj_set_checked(sw, true);
     lv_obj_set_style_bg_color(sw, lv_color_hex(C_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    row_taps(r, sw);
     return r;
 }
 

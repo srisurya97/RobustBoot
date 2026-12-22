@@ -39,6 +39,19 @@ static void scrolls_here(lv_obj_t *o) {
     lv_obj_set_clickable(o, true);
 }
 
+/* A row with a tick box or a switch: a tap anywhere on it is a tap on the box */
+static bool stray_tap(void);
+static void row_box_cb(lv_event_t *e) {
+    lv_obj_t *b = lv_event_get_user_data(e);
+    if (stray_tap() || lv_obj_has_state(b, LV_STATE_DISABLED)) return;
+    lv_obj_set_checked(b, !lv_obj_has_state(b, LV_STATE_CHECKED));
+    lv_obj_send_event(b, LV_EVENT_VALUE_CHANGED, NULL);
+}
+static void row_taps(lv_obj_t *r, lv_obj_t *box_) {
+    lv_obj_set_clickable(r, true);
+    lv_obj_add_event_cb(r, row_box_cb, LV_EVENT_CLICKED, box_);
+}
+
 static lv_obj_t *column(lv_obj_t *o, int gap) {
     lv_obj_set_flex_flow(o, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(o, gap, 0);

@@ -53,6 +53,7 @@ static void wipe_adv_row(lv_obj_t *c, int i, const char *name, const char *sub, 
     lv_obj_set_flex_grow(l, 1);
     text_as_is(l, name, &lv_font_montserrat_24, can ? C_TEXT : C_MUTED);
     wrap_text_as_is(l, sub, &lv_font_montserrat_20, C_MUTED);
+    row_taps(r, cb);
 }
 static lv_obj_t *build_wipe_adv(void) {
     lv_obj_t *s = scroll_screen("Advanced wipe", SCR_WIPE);

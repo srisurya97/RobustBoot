@@ -2,6 +2,8 @@
 # The kernel's uevent helper (/proc/sys/kernel/hotplug), and rb-init.sh's coldplug: Android-style links for block
 # devices, which the scripts and zip installers use. devtmpfs makes the nodes (/dev/mmcblk0p20); this adds
 #   /dev/block/<name>               every block device (partitions, dm-N, loop, SD card, USB drives)
+#   /dev/block/mapper/<name>, mapper/by-uuid/<uuid>   device-mapper devices, as Android's ueventd: a ROM's installer makes
+#                                   its logical partitions and waits for the by-uuid link (libdm)
 #   /dev/block/by-name/<GPT name>   the partitions of the phone's own disk (DISK in device.env), as Android has them
 # Also answers drivers' firmware requests (SUBSYSTEM=firmware).
 # Environment from the kernel: ACTION, SUBSYSTEM, DEVNAME, PARTNAME (block); DEVPATH, FIRMWARE (firmware).
@@ -24,6 +26,12 @@ disk=$(cat /rb/disk 2>/dev/null)
 case $ACTION in
 add|change)
     [ -e /dev/block/$n ] || $B ln -sf /dev/$DEVNAME /dev/block/$n
+    case $n in dm-*)
+        dn=$(cat /sys/class/block/$n/dm/name 2>/dev/null); du=$(cat /sys/class/block/$n/dm/uuid 2>/dev/null)
+        $B mkdir -p /dev/block/mapper/by-uuid
+        [ -n "$dn" ] && $B ln -sfn /dev/block/$n "/dev/block/mapper/$dn"
+        [ -n "$du" ] && $B ln -sfn /dev/block/$n "/dev/block/mapper/by-uuid/$du" ;;
+    esac
     if [ -n "$PARTNAME" ] && [ -n "$disk" ] && [ "${n#${disk}p}" != "$n" ]; then
         $B ln -sf /dev/block/$n "/dev/block/by-name/$PARTNAME"
         # a new partition of the phone's own disk is writable until classed: the kernel write guard for it
@@ -31,7 +39,7 @@ add|change)
         [ -z "$RB_COLDPLUG" ] && [ -x /system/bin/rb-part-class.sh ] && $B sh /system/bin/rb-part-class.sh --apply "$PARTNAME" >/dev/null 2>&1
     fi ;;
 remove)
-    for l in /dev/block/by-name/*; do [ "$($B readlink "$l")" = /dev/block/$n ] && $B rm -f "$l"; done
+    for l in /dev/block/by-name/* /dev/block/mapper/* /dev/block/mapper/by-uuid/*; do [ "$($B readlink "$l")" = /dev/block/$n ] && $B rm -f "$l"; done
     $B rm -f /dev/block/$n ;;
 esac
 exit 0
