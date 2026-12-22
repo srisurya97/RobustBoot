@@ -187,7 +187,7 @@ static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
     lv_obj_set_ignore_layout(dim, true);
     lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
     lv_obj_set_size(dim, W, H);
-    lv_obj_set_pos(dim, -PAD, -12);
+    lv_obj_set_pos(dim, -PAD, -lv_obj_get_style_pad_top(s, 0));   /* a scrolling screen has more room at its top */
     on_tap(dim, close_to);
     lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
     lv_obj_set_size(d, W, LV_SIZE_CONTENT);
