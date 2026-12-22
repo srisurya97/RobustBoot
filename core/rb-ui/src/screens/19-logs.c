@@ -63,7 +63,7 @@ static lv_obj_t *build_logs(void) {
         }
         if (kd) closedir(kd);
         char kt[120];
-        snprintf(kt, sizeof kt, "kernel logs kept: %d stopped by themselves, %d restarted", crashed, ended);
+        snprintf(kt, sizeof kt, "kernel logs kept: %d failed, %d restarted normally", crashed, ended);
         if (crashed + ended) wrap_text(p, kt, &lv_font_montserrat_20, crashed ? C_AMBER : C_MUTED);
     }
     if (ps) on_pick(small_button(pr, log_pstore_i ? "Kernel log" : "View", C_ACCENT), SCR_LOGS, &log_pstore_i,
