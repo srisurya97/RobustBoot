@@ -5,6 +5,7 @@ export PATH=/rb/bin:/system/bin
 $B mount -t proc proc /proc
 $B mount -t sysfs sysfs /sys
 $B mount -t devtmpfs devtmpfs /dev
+$B ln -s /dev/mapper/control /dev/device-mapper   # Android's name for it: a ROM's installer opens this one (libdm)
 $B mkdir -p /dev/pts /dev/block/by-name /dev/block/mapper /dev/block/bootdevice /dev/graphics /dev/usb-ffs/adb
 $B mount -t devpts devpts /dev/pts
 $B mount -t tmpfs -o mode=0755 tmpfs /tmp

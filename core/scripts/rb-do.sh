@@ -478,11 +478,46 @@ op_restore() {
 # The phone's own logical partitions during an install, as in TWRP: mapped writable and used by nobody, so that a ROM's
 # installer can remove them and make its own, and a GApps zip can mount and fill them. Afterwards they are mapped again from
 # what the zip left, read-only. An unlocked /data (rbdata...) stays as it is.
+# What an installer must not write, locked in the kernel while it runs: read-only for every program, whatever its scripts do
+# (a LineageOS zip unmounted the stand-ins it was given and wrote the phone's own system partition, santoni 2026-12-22).
+# Mounted ones are left out. unlock_parts: every partition as its class says again (also when rb-do ends).
+lock_parts() {
+    for n_ in "$@"; do
+        d_=$(dev_of $n_) || continue
+        grep -qE "^/dev/(block/)?$(basename $d_) " /proc/mounts && continue
+        $BB blockdev --setro $d_ && [ "$($BB blockdev --getro $d_)" = 1 ] || fail "cannot protect $n_: nothing was installed"
+    done
+}
+lock_others() {   # the partitions the system being installed gets: everything else that starts or belongs to a system is locked
+    gets=" $* "; ot_=""
+    for n_ in boot recovery $({ sed -n 's/^OS_PARTS=//p' /rb/device.env | tr -d '"'; cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p'; } |
+              tr ',' '\n' | awk -F: '$2 != "cache" && $2 != "fw" && $1 != "" && !s[$1]++ {print $1}'); do
+        case "$gets" in *" $n_ "*) ;; *) ot_="$ot_ $n_" ;; esac
+    done
+    lock_parts $ot_
+    say "ok protected:$ot_"
+}
+unlock_parts() { sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; }
+# Stand-ins ($w/by-name) in place of the phone's links, for every program: nothing a script can unmount
+links_swap() {   # folder with the links as the installer shall see them
+    : > /tmp/rb-links
+    for l_ in $1/*; do
+        n_=$(basename $l_); a_=$($BB readlink $BYNAME/$n_); b_=$($BB readlink $l_)
+        [ "$($BB readlink -f $BYNAME/$n_)" = "$($BB readlink -f $l_)" ] && continue
+        echo "$n_ ${a_:--}" >> /tmp/rb-links
+        ln -sfn $b_ $BYNAME/$n_
+    done
+}
+links_back() {
+    [ -f /tmp/rb-links ] || return 0
+    while read -r n_ a_; do [ "$a_" = - ] && rm -f $BYNAME/$n_ || ln -sfn $a_ $BYNAME/$n_; done < /tmp/rb-links
+    rm -f /tmp/rb-links
+}
 super_part() { sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env | tr -d '"'; }
 super_unmap() {
     for n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
         dn=dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
-        for m in $(awk -v d="/$dn" 'substr($1, length($1) - length(d) + 1) == d {print $2}' /proc/mounts | sort -r); do
+        for m in $(awk -v d="/$dn" -v e="/dev/block/mapper/$n" '$1 == e || substr($1, length($1) - length(d) + 1) == d {print $2}' /proc/mounts | sort -r); do
             run umount "$m" || run umount -l "$m"
         done
         run $RBLP dm-remove $n || { sleep 1; run $RBLP dm-remove $n; } || say "ok note: $n stays mapped (in use)"
@@ -550,6 +585,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     if [ -n "$RB_SKIP" ]; then   # unticked partitions: the installer sees /dev/null under their names
         fake_byname
         for n in $RB_SKIP; do ln -sf /dev/null $f/$n; done
+        lock_parts $RB_SKIP
         say "ok not written: $RB_SKIP"
     fi
     super_open
@@ -557,7 +593,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ -z "$TITLE" ] || echo "cancel 2" >> $ST
     run_updater "$z" $f; r=$?
     [ -z "$TITLE" ] || echo "cancel 0" >> $ST
-    super_back
+    unlock_parts; super_back
     [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     run_extras "$f" || fail "a queued zip stopped (see the log); the main one was installed"
@@ -627,10 +663,10 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
     updater_reader $w/pipe &
     reader=$!
     if [ -n "$2" ]; then
-        binds="$BB mount --bind $2 $BYNAME"
         for bd in /dev/block/bootdevice/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name; do
-            [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && binds="$binds && $BB mount --bind $2 $(readlink -f $bd)"
+            [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && fail "$bd is a folder of its own: the installer would see the real partitions"
         done
+        links_swap $2; binds=true
         # Installers built before Android 8 read properties through /property_contexts (prefix and area, two fields):
         # made from this system's contexts, shown only inside the installer's namespace
         pc=""
@@ -650,6 +686,7 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && ./update-binary 3 3 '$1'" \
             3>$w/pipe >> $LOG 2>&1; _r=$?
         [ -n "$pc" ] && rm -f /property_contexts
+        links_back
     else
         ( cd $w && ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
     fi
@@ -1393,11 +1430,13 @@ op_install_item() {
     ln -sf $L0 $f/system; [ -n "$L1" ] && ln -sf $L1 $f/$b1; ln -sf $w/boot.out $f/boot
     say "ok windows: system = $L0 ($((s0 / 1048576)) MiB)${L1:+, $b1 = $L1 ($((s1 / 1048576)) MiB at $((s0 / 1048576)) MiB)}"
 
+    lock_others "$sp" "$dp" "$mp"
     say "step Running the zip's installer"
     say "watch $(disk_of $sd)"
     run_updater "$z" $f; r=$?
     [ $r = 0 ] && { run_extras $f || r=$?; }
     sync
+    unlock_parts
     # whatever the result: the installer's mappings and the windows go, the phone's own super is mapped again
     for n in $($RBLP dm-list | awk '{print $1}'); do run $RBLP dm-remove $n; done
     losetup -d $L0; [ -n "$L1" ] && losetup -d $L1
@@ -1606,7 +1645,9 @@ op_install_zip() {
 
     say "step Running the zip's installer"
     say "watch $(disk_of $(dev_of $(awk '$2 != "@skip" {print $2; exit}' $w/maps)))"
+    lock_others $(awk '$2 != "@skip" {print $2}' $w/maps)
     run_updater "$z" $f; r=$?
+    unlock_parts
     sync
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     run_extras $f || fail "a queued zip stopped (see the log)"
@@ -2370,7 +2411,7 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    trap 'super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    trap 'links_back; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh all ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
