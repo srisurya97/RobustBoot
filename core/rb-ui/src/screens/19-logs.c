@@ -54,6 +54,18 @@ static lv_obj_t *build_logs(void) {
     text(pc, "Last boot", &lv_font_montserrat_28, C_TEXT);
     text(pc, ps ? (live ? "Its console was saved (pstore)" : rb_get("pstore", "Nothing saved")) : "Nothing saved",
          &lv_font_montserrat_20, C_MUTED);
+    {   /* rb-crashlog.sh keeps the logs of the kernels that ran before, over restarts */
+        int crashed = 0, ended = 0;
+        DIR *kd = live ? opendir("/cache/robustboot/kernel-logs") : NULL;
+        for (struct dirent *e; kd && (e = readdir(kd));) {
+            if (!strstr(e->d_name, ".txt.gz")) continue;
+            if (strstr(e->d_name, "-restart.")) ended++; else crashed++;
+        }
+        if (kd) closedir(kd);
+        char kt[120];
+        snprintf(kt, sizeof kt, "kernel logs kept: %d stopped by themselves, %d restarted", crashed, ended);
+        if (crashed + ended) wrap_text(p, kt, &lv_font_montserrat_20, crashed ? C_AMBER : C_MUTED);
+    }
     if (ps) on_pick(small_button(pr, log_pstore_i ? "Kernel log" : "View", C_ACCENT), SCR_LOGS, &log_pstore_i,
                     !log_pstore_i);
 
@@ -87,7 +99,7 @@ static lv_obj_t *build_logs(void) {
     flag_switch(c, "RobustBoot log", NULL, &lg_rb);
     flag_switch(c, "Kernel log", NULL, &lg_kernel);
     flag_switch(c, "Android log (logcat)", NULL, &lg_logcat);
-    flag_switch(c, "Last boot (pstore)", NULL, &lg_pstore);
+    flag_switch(c, "Last boot and kept kernel logs", NULL, &lg_pstore);
     if (dk >= 0) {
         lv_obj_add_event_cb(button(c, LV_SYMBOL_SAVE "  Save logs", C_ACCENT, 0xffffff, 76), logs_save_cb,
                             LV_EVENT_CLICKED, NULL);

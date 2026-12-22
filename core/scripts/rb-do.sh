@@ -154,11 +154,6 @@ item_boot_set() {   # boot image, item id: checked, then in place of the old one
     head -c $n "$1" > $d_/boot.img.new && sync || { rm -f $d_/boot.img.new; fail "cannot keep the boot image (is /cache full?)"; }
     h=$(sha256sum $d_/boot.img.new | cut -d' ' -f1)
     [ "$(head -c $n "$1" | sha256sum | cut -d' ' -f1)" = "$h" ] || { rm -f $d_/boot.img.new; fail "the copy differs"; }
-    # the one before stays as boot.prev.img: a kernel that does not start is undone from Systems
-    if [ "$(sed -n 's/^sha256=//p' $d_/item)" != "$h" ] && [ -s $d_/boot.img ]; then
-        pk=$(sed -n 's/^kernel=//p' $d_/item); mv $d_/boot.img $d_/boot.prev.img
-        sed -i '/^prev_kernel=/d' $d_/item; echo "prev_kernel=$pk" >> $d_/item
-    fi
     sed "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d_/boot.img.new)/" $d_/item > $d_/item.new
     mv $d_/boot.img.new $d_/boot.img && mv $d_/item.new $d_/item && sync
     say "ok kept: $((n / 1048576)) MiB, kernel $(sed -n 's/^kernel=//p' $d_/item), sha256 ${h%${h#????????????}}"
@@ -373,16 +368,6 @@ boot_back() {   # RobustBoot in boot again after an installer had the system's i
     write_verify /tmp/rb-keep-boot.img $b
     say "ok RobustBoot is in boot again, read back and compared"
     rm -f /tmp/rb-keep-boot.img
-}
-op_previous_kernel() {   # boot item: back to the boot image it had before the last change (and the other way again)
-    [ -f $ITEMS/$1/item ] || fail "no boot item $1"
-    nm=$(sed -n 's/^name=//p' $ITEMS/$1/item)
-    say "title Previous kernel of $nm"
-    [ -s $ITEMS/$1/boot.prev.img ] || fail "$nm has no earlier boot image"
-    say "step Putting it back"
-    mv $ITEMS/$1/boot.prev.img /cache/robustboot/.prev.img
-    item_boot_set /cache/robustboot/.prev.img $1; rm -f /cache/robustboot/.prev.img; sync
-    say "done $nm starts with $(sed -n 's/^kernel=//p' $ITEMS/$1/item) again"
 }
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
@@ -1896,7 +1881,8 @@ op_save_logs() {
         rb) cp /tmp/rb-op.log /tmp/rb-ui.log /tmp/rb-model.err /tmp/recovery.log "$dir/" 2>/dev/null; say "ok RobustBoot" ;;
         kernel) dmesg > "$dir/kernel.txt"; say "ok kernel" ;;
         logcat) logcat -d > "$dir/logcat.txt" 2>/dev/null; say "ok logcat" ;;
-        pstore) cp /sys/fs/pstore/* "$dir/" 2>/dev/null && say "ok last boot (pstore)" || say "ok no pstore saved" ;;
+        pstore) cp /cache/robustboot/kernel-logs/*.gz "$dir/" 2>/dev/null && say "ok kept kernel logs: $(ls "$dir"/*.txt.gz | wc -l)"
+                cp /sys/fs/pstore/* "$dir/" 2>/dev/null && say "ok last boot (pstore)" || say "ok no pstore saved" ;;
         esac
     done
     sync; say "done saved in $dir"
@@ -2160,7 +2146,6 @@ copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_c
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
 unlock-files) op_unlock_files ;;
-previous-kernel) [ $# = 1 ] || fail "usage: previous-kernel <item>"; op_previous_kernel "$1" ;;
 launch-image) [ $# = 2 ] || fail "usage: launch-image <boot image> <out>"; op_launch_image "$1" "$2" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;

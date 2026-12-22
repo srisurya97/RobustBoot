@@ -104,8 +104,6 @@ static void recovery_card(lv_obj_t *s) {
                         rb_install_rec_cb, LV_EVENT_CLICKED, NULL);
 }
 
-/* a kernel flashed since does not start: the boot image from before is put back (rb-do.sh previous-kernel) */
-static void prev_kernel_cb(lv_event_t *e) { op_run(SCR_BOOT, "previous-kernel", BOOTS[(intptr_t)lv_event_get_user_data(e)].id, NULL); }
 static lv_obj_t *build_boot(void) {
     lv_obj_t *s = scroll_screen("Systems", SCR_HOME);
     load_boots();
@@ -155,21 +153,6 @@ static lv_obj_t *build_boot(void) {
         boot_row(m, i, false, SCR_BOOTING);
         on_pick(small_button(lv_obj_get_child(m, -1), LV_SYMBOL_EDIT, C_TEXT), SCR_ITEM_NAME, &sel_boot, i);
         on_pick(small_button(lv_obj_get_child(m, -1), LV_SYMBOL_TRASH, C_RED), SCR_BI_DELETE, &sel_boot, i);
-        char pv[160], pk[80] = "";
-        snprintf(pv, sizeof pv, "/cache/robustboot/items/%s/boot.prev.img", BOOTS[i].id);
-        if (live && access(pv, F_OK) == 0) {
-            snprintf(pv, sizeof pv, "/cache/robustboot/items/%s/item", BOOTS[i].id);
-            FILE *pf = fopen(pv, "r");
-            while (pf && fgets(pv, sizeof pv, pf)) if (sscanf(pv, "prev_kernel=%79[^\n]", pk) == 1) break;
-            if (pf) fclose(pf);
-            lv_obj_t *pr = row(m, 12);
-            lv_obj_t *pl = text_as_is(pr, pk[0] ? pk : "?", &lv_font_montserrat_20, C_MUTED);
-            lv_obj_set_flex_grow(pl, 1);
-            lv_obj_set_size(pl, 1, lv_font_get_line_height(&lv_font_montserrat_20));
-            lv_label_set_long_mode(pl, LV_LABEL_LONG_DOT);
-            lv_obj_add_event_cb(small_button(pr, LV_SYMBOL_REFRESH " previous kernel", C_AMBER), prev_kernel_cb, LV_EVENT_CLICKED,
-                                (void *)(intptr_t)i);
-        }
     }
     if (!nboots) wrap_text(m, "None yet: add one.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *ar = row(m, 12);
