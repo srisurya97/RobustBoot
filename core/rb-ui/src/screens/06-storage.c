@@ -80,7 +80,7 @@ static lv_obj_t *build_storage(void) {
         lv_obj_t *col = column(box(r, C_CARD, 0), 2);
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
-        text(col, st->name, &lv_font_montserrat_28, C_TEXT);
+        text(col, th_lower(st->name), &lv_font_montserrat_28, C_TEXT);
         snprintf(t, sizeof t, "%s", st->path);
         text(col, t, &lv_font_montserrat_20, C_MUTED);
         bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
@@ -108,7 +108,7 @@ static lv_obj_t *build_storage(void) {
                 on_tap(button(c, t, C_ACCENT, 0xffffff, 68), SCR_UNLOCK_FILES);
             }
         } else {
-            wrap_text(c, storage_reason(st), &lv_font_montserrat_20, C_MUTED);
+            wrap_text(c, th_lower(storage_reason(st)), &lv_font_montserrat_20, C_MUTED);
             if (gone) on_tap(button(c, LV_SYMBOL_LIST "  Partitions", C_CARD2, C_TEXT, 64), SCR_PARTS);
             if (!strcmp(st->kind, "sd") || !strcmp(st->kind, "usb")) {
                 lv_obj_t *mb = button(c, LV_SYMBOL_REFRESH "  Mount", C_CARD2, C_ACCENT, 64);
@@ -246,7 +246,7 @@ static lv_obj_t *build_files(void) {
         lv_obj_add_event_cb(xb, clip_cancel_cb, LV_EVENT_CLICKED, NULL);
     }
 
-    lv_obj_t *pb = row_box(s, C_CARD, 16, 12);
+    lv_obj_t *pb = row_box(s, C_CARD, R_IN, 12);
     lv_obj_set_style_pad_all(pb, 16, 0);
     text(pb, storage_symbol(st->kind), &lv_font_montserrat_28, C_ACCENT);
     char t[600];
@@ -335,7 +335,7 @@ static lv_obj_t *build_file(void) {
     lv_obj_set_pos(dim, -PAD, -12);
     on_tap(dim, SCR_FILES);   /* tapping outside the sheet closes it */
 
-    lv_obj_t *d = column(box(dim, C_CARD2, 26), 14);
+    lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
     lv_obj_set_size(d, W, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(d, 28, 0);
     lv_obj_set_style_pad_bottom(d, 40, 0);
@@ -481,7 +481,7 @@ static lv_obj_t *build_flash(void) {
         const rb_part *p = &M->parts[i];
         if (p->cls != RB_PART_NORMAL || rb_hidden(p->name)) continue;
         bool fits = p->bytes >= e->size;
-        lv_obj_t *r = row_box(list, i == target ? C_CARD2 : C_CARD, 14, 12);
+        lv_obj_t *r = row_box(list, i == target ? C_CARD2 : C_CARD, R_IN, 12);
         lv_obj_set_style_pad_all(r, 12, 0);
         text(r, i == target ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
         text(r, p->name, &lv_font_montserrat_24, fits ? C_TEXT : C_MUTED);
@@ -528,7 +528,7 @@ static lv_obj_t *build_format(void) {
     lv_obj_t *col = column(box(hr, C_CARD, 0), 2);
     lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(col, 1);
-    text(col, st->name, &lv_font_montserrat_28, C_TEXT);
+    text(col, th_lower(st->name), &lv_font_montserrat_28, C_TEXT);
     rb_human_size(st->total, tot, sizeof tot);
     if (st->mounted) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", st->dev, st->fs, tot);
     else snprintf(t, sizeof t, "%s", internal ? "userdata partition (locked)" : "not mounted");
@@ -552,7 +552,7 @@ static lv_obj_t *build_format(void) {
     for (int k = 0; k < nopt; k++) {
         const char *const *o = internal ? int_fs[k] : sd_fs[k];
         bool on = k == fmt_choice;
-        lv_obj_t *r = row_box(c, on ? C_CARD2 : C_CARD, 14, 14);
+        lv_obj_t *r = row_box(c, on ? C_CARD2 : C_CARD, 14, R_IN);
         lv_obj_set_style_pad_all(r, 14, 0);
         text(r, on ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
         lv_obj_t *oc = column(box(r, on ? C_CARD2 : C_CARD, 0), 0);

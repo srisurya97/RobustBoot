@@ -14,8 +14,8 @@ L=$SRC/lvgl-$VER
 
 CFLAGS="-march=${RB_TOOLS_MARCH:-armv8-a} -ffunction-sections -fdata-sections -DLV_CONF_INCLUDE_SIMPLE -I$HERE -I$L -I$HERE/src"
 # Compile LVGL once per config (objects cached in the work volume), then our sources every time
-# LVGL at -O2: it draws every pixel in software (scrolling); our own code at -Os
-LVOPT=-O2
+# LVGL at -O3: it draws every pixel in software (scrolling); our own code at -Os
+LVOPT=-O3
 STAMP=$OBJ/.stamp-$VER-$( (cat "$HERE/lv_conf.h"; echo "$CFLAGS $LVOPT") | sha256sum | cut -c1-12)
 if [ ! -f "$STAMP" ]; then
   rm -rf "$OBJ"; mkdir -p "$OBJ"

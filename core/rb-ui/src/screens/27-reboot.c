@@ -12,7 +12,7 @@ static void reboot_cb(lv_event_t *e) {
 }
 
 static lv_obj_t *reboot_item(lv_obj_t *parent, const char *sym, const char *title, const char *sub, uint32_t color) {
-    lv_obj_t *b = box(parent, C_CARD, 20);
+    lv_obj_t *b = box(parent, C_CARD, R_TILE);
     lv_obj_set_size(b, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(b, 22, 0);
     lv_obj_set_clickable(b, true);

@@ -2,7 +2,7 @@
 /* ---------- Home ---------- */
 
 static lv_obj_t *tile_base(lv_obj_t *grid, int w, int h, int target) {
-    lv_obj_t *t = column(box(grid, C_CARD, 22), 6);
+    lv_obj_t *t = column(box(grid, C_CARD, R_TILE), 6);
     lv_obj_set_size(t, w, h);
     lv_obj_set_style_pad_all(t, 20, 0);
     lv_obj_set_clickable(t, true);
@@ -14,8 +14,8 @@ static void tile(lv_obj_t *grid, const char *sym, const char *title, const char 
     lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 172, target);
     text(t, sym, &lv_font_montserrat_36, sym_color);
     spacer(t);
-    wrap_text(t, title, &lv_font_montserrat_28, C_TEXT);
-    lv_obj_t *l = text(t, sub, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(t, th_lower(title), &lv_font_montserrat_28, C_TEXT);
+    lv_obj_t *l = text(t, th_lower(sub), &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(l, LV_PCT(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
 }
@@ -31,19 +31,19 @@ static void wide_tile(lv_obj_t *grid, const char *sym, const char *title, const 
     lv_obj_t *c = column(box(t, C_CARD, 0), 4);
     lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(c, 1);
-    text(c, title, &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    text(c, th_lower(title), &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, th_lower(sub), &lv_font_montserrat_20, C_MUTED);
     text(t, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
 }
 
 /* Tools used now and then: a slim strip under the main tiles */
 static void tool_button(lv_obj_t *strip, const char *sym, const char *label, uint32_t color, int target) {
-    lv_obj_t *b = column(box(strip, C_CARD, 18), 6);
+    lv_obj_t *b = column(box(strip, C_CARD, R_IN), 6);
     lv_obj_set_size(b, 1, 112);   /* the strip's buttons share its width */
     lv_obj_set_flex_grow(b, 1);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     text(b, sym, &lv_font_montserrat_28, color);
-    text(b, label, &lv_font_montserrat_20, C_TEXT);
+    text(b, th_lower(label), &lv_font_montserrat_20, C_TEXT);
     on_tap(b, target);
 }
 

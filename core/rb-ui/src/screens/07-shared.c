@@ -2,7 +2,11 @@
 /* ---------- shared pieces for the screens below ---------- */
 
 static lv_obj_t *section(lv_obj_t *parent, const char *t) {
-    lv_obj_t *l = text(parent, t, &lv_font_montserrat_20, C_ACCENT);
+    char low[64];
+    size_t i = 0;
+    for (; t[i] && i < sizeof low - 1; i++) low[i] = (char)tolower((unsigned char)t[i]);
+    low[i] = 0;
+    lv_obj_t *l = text(parent, low, &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_style_pad_top(l, 6, 0);
     return l;
 }
@@ -37,11 +41,12 @@ static lv_obj_t *value_row(lv_obj_t *parent, const char *title, const char *valu
 static void set_switch_cb(lv_event_t *e) {
     rb_setting_set_int(lv_event_get_user_data(e), lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED));
 }
-static lv_obj_t *setting_switch(lv_obj_t *p, const char *title, const char *sub, const char *key, int def) {
+static lv_obj_t *setting_switch_as_is(lv_obj_t *p, const char *title, const char *sub, const char *key, int def) {
     lv_obj_t *r = toggle_row(p, title, sub, rb_setting_int(key, rb_get_int(key, def)));
     lv_obj_add_event_cb(lv_obj_get_child(r, -1), set_switch_cb, LV_EVENT_VALUE_CHANGED, (void *)key);
     return r;
 }
+#define setting_switch(p, title, sub, key, def) setting_switch_as_is(p, OWN(title), OWN(sub), key, def)
 /* A switch for a choice that lasts while RobustBoot runs (one install's options) */
 static void flag_switch_cb(lv_event_t *e) {
     *(bool *)lv_event_get_user_data(e) = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
@@ -64,13 +69,14 @@ static void cycle_cb(lv_event_t *e) {
     rb_setting_set_str(c->key, c->vals[(cycle_index(c) + 1) % c->n]);
     lv_async_call(go_now, (void *)(intptr_t)current);
 }
-static lv_obj_t *cycle_row(lv_obj_t *p, const char *title, const cycle_def *c) {
+static lv_obj_t *cycle_row_as_is(lv_obj_t *p, const char *title, const cycle_def *c) {
     lv_obj_t *r = value_row(p, title, c->labels[cycle_index(c)]);
     lv_obj_set_clickable(r, true);
     mark_control(r);
     lv_obj_add_event_cb(r, cycle_cb, LV_EVENT_CLICKED, (void *)c);
     return r;
 }
+#define cycle_row(p, title, c) cycle_row_as_is(p, OWN(title), c)
 
 /* A long screen scrolls under its title bar: the bar is FLOATING (out of the layout, does not scroll), painted with
  * the background, and kept on top (rb_ui_build raises it once the screen is built), so Back is always reachable. */
@@ -123,7 +129,7 @@ static bool scr_has_navbar(lv_obj_t *s, int scr) {
 }
 
 static lv_obj_t *nav_button(lv_obj_t *bar, const char *sym, const char *label, lv_event_cb_t cb) {
-    lv_obj_t *b = box(bar, C_CARD2, 16);
+    lv_obj_t *b = box(bar, C_CARD2, R_IN);
     lv_obj_set_size(b, 300, 64);
     lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -152,12 +158,12 @@ static void add_nav_bar(lv_obj_t *s, int scr) {
     lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    nav_button(bar, LV_SYMBOL_LEFT, "Back", nav_back_cb);
-    nav_button(bar, LV_SYMBOL_HOME, "Home", nav_home_cb);
+    nav_button(bar, LV_SYMBOL_LEFT, "back", nav_back_cb);
+    nav_button(bar, LV_SYMBOL_HOME, "home", nav_home_cb);
     lv_obj_move_foreground(bar);
 }
 
-static lv_obj_t *action_row(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
+static lv_obj_t *action_row_as_is(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
                             const char *btn, uint32_t btn_color, int target) {
     lv_obj_t *r = row(parent, 14);
     lv_obj_set_style_pad_ver(r, 6, 0);
@@ -171,6 +177,7 @@ static lv_obj_t *action_row(lv_obj_t *parent, const char *sym, uint32_t color, c
     if (target >= 0) on_tap(b, target);
     return b;
 }
+#define action_row(parent, sym, color, title, sub, btn, btn_color, target) action_row_as_is(parent, sym, color, OWN(title), OWN(sub), OWN(btn), btn_color, target)
 
 /* A sheet rising from the bottom over a dimmed screen; tapping outside goes to close_to */
 static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
@@ -180,7 +187,7 @@ static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
     lv_obj_set_size(dim, W, H);
     lv_obj_set_pos(dim, -PAD, -12);
     on_tap(dim, close_to);
-    lv_obj_t *d = column(box(dim, C_CARD2, 26), 14);
+    lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
     lv_obj_set_size(d, W, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(d, 28, 0);
     lv_obj_set_style_pad_bottom(d, 40, 0);

@@ -56,7 +56,7 @@ static const cycle_def BM_WAIT = {"bootmenu_wait", BM_WAIT_V, BM_WAIT_L, 5};
 static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
     const boot_entry *b = &BOOTS[i];
     bool def = i == default_boot();
-    lv_obj_t *r = row_box(parent, big ? C_CARD : C_CARD, 18, 16);
+    lv_obj_t *r = row_box(parent, big ? C_CARD : C_CARD, 18, R_IN);
     lv_obj_set_style_pad_all(r, big ? 22 : 12, 0);
     if (big && i == sel_boot) {
         lv_obj_set_style_border_width(r, 3, 0);

@@ -9,6 +9,7 @@
 /* Drawing on both cores (recovery keeps 2 online): LVGL's own draw threads; rb-ui calls LVGL from one thread only */
 #define LV_USE_OS LV_OS_PTHREAD
 #define LV_DRAW_SW_DRAW_UNIT_CNT 2
+#define LV_USE_DRAW_SW_ASM LV_DRAW_SW_ASM_NEON   /* arm64 always has it: fills, blends and text in vector code */
 #define LV_DPI_DEF 294                         /* a 5" 720p phone; layout sizes in rb-ui are in pixels anyway */
 #define LV_USE_LOG 0
 

@@ -6,9 +6,9 @@
 #ifndef RB_BUILD
 #define RB_BUILD "local build"
 #endif
-/* RobustBoot's brand: the app's plain dark background, thin steel-blue name, Roboto and Roboto Mono
+/* RobustBoot's brand: the app's plain dark background, thin name in the accent, Roboto and Roboto Mono
  * (tools/ui/make-assets.py). About and the splash share it. */
-#define B_NAME  0x3d6a8c   /* the name, the markers */
+#define B_NAME  C_ACCENT   /* the name, the markers: the accent chosen in Settings */
 #define B_LABEL 0x7a8590
 #define B_MONO  0xaab3bb
 #define B_FAINT 0x3a434b
@@ -48,9 +48,9 @@ static void about_row(lv_obj_t *c, const char *k, const char *v) {
 }
 static lv_obj_t *build_about(void) {
     lv_obj_t *s = scroll_screen("About", SCR_SETTINGS);
-    lv_obj_t *hc = row_box(s, C_CARD, 20, 18);   /* as the About row in Settings, larger */
+    lv_obj_t *hc = row_box(s, C_CARD, 20, R_IN);   /* as the About row in Settings, larger */
     lv_obj_set_style_pad_all(hc, 24, 0);
-    lv_obj_t *lg = box(hc, C_ACCENT, 18);
+    lv_obj_t *lg = box(hc, C_ACCENT, R_IN);
     lv_obj_set_size(lg, 84, 84);
     lv_obj_center(text(lg, "RB", &lv_font_montserrat_28, 0xffffff));
     lv_obj_t *ac = column(box(hc, C_CARD, 0), 4);
@@ -117,12 +117,7 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_flex_flow(st, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(st, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(st, 16, 0);
-    lv_obj_t *sq = lv_obj_create(st);
-    lv_obj_remove_style_all(sq);
-    lv_obj_set_size(sq, 10, 10);
-    lv_obj_set_style_bg_color(sq, lv_color_hex(B_NAME), 0);
-    lv_obj_set_style_bg_opa(sq, LV_OPA_COVER, 0);
-    splash_status = btext(st, "starting", &rb_font_mono_24, B_MONO, false);
+    splash_status = btext(st, "starting", &rb_font_reg_28, th_mix(C_BG, C_TEXT, 75), false);
     lv_obj_t *br = lv_obj_create(mid);   /* the progress: a thin bar and the percent */
     lv_obj_remove_style_all(br);
     lv_obj_set_size(br, W * 3 / 5, LV_SIZE_CONTENT);
@@ -130,16 +125,16 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_flex_align(br, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(br, 16, 0);
     splash_bar = lv_bar_create(br);
-    lv_obj_set_height(splash_bar, 4);
+    lv_obj_set_height(splash_bar, 8);
     lv_obj_set_flex_grow(splash_bar, 1);
-    lv_obj_set_style_bg_color(splash_bar, lv_color_hex(0x1a2630), 0);
+    lv_obj_set_style_bg_color(splash_bar, lv_color_hex(C_CARD2), 0);
     lv_obj_set_style_bg_opa(splash_bar, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(splash_bar, lv_color_hex(B_NAME), LV_PART_INDICATOR);
-    lv_obj_set_style_radius(splash_bar, 2, 0);
-    lv_obj_set_style_radius(splash_bar, 2, LV_PART_INDICATOR);
-    lv_obj_set_style_anim_duration(splash_bar, 600, 0);
+    lv_obj_set_style_radius(splash_bar, 4, 0);
+    lv_obj_set_style_radius(splash_bar, 4, LV_PART_INDICATOR);
+    lv_obj_set_style_anim_duration(splash_bar, 280, 0);
     lv_bar_set_value(splash_bar, 5, LV_ANIM_OFF);
-    splash_pct = btext(br, "5%", &rb_font_mono_18, B_LABEL, false);
+    splash_pct = btext(br, "5%", &rb_font_mono_18, C_MUTED, false);
     lv_obj_set_width(splash_pct, 56);
     lv_obj_set_style_text_align(splash_pct, LV_TEXT_ALIGN_RIGHT, 0);
 
@@ -152,11 +147,11 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_flex_flow(vb, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(vb, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     char ver[48]; snprintf(ver, sizeof ver, "version %s", rb_version());
-    btext(vb, ver, &rb_font_reg_28, B_LABEL, false);
-    btext(vb, "built by srisurya", &rb_font_reg_28, B_LABEL, false);
+    btext(vb, ver, &rb_font_reg_28, th_mix(C_BG, C_TEXT, 40), false);
+    btext(vb, "built by srisurya", &rb_font_reg_28, th_mix(C_BG, C_TEXT, 40), false);
     /* the start log: what is being done, the newest lines (above the footer) */
     /* empty in the preview: its picture is TWRP's splash, shown before anything has been logged */
-    splash_log = btext(foot, "", &rb_font_mono_18, 0x4a5560, false);
+    splash_log = btext(foot, "", &rb_font_mono_18, th_mix(C_BG, C_TEXT, 40), false);
     lv_obj_set_width(splash_log, LV_PCT(100));
     lv_obj_move_to_index(splash_log, 0);
     lv_obj_set_style_pad_bottom(splash_log, 22, 0);

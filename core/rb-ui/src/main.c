@@ -342,6 +342,45 @@ static uint32_t tick_ms(void) {
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+/* RB_UI_BENCH=1: how long a frame takes on this phone (tools/device/bench-ui.sh runs it with 1 to 8 cores online).
+ * Each screen is scrolled as a finger does, or drawn whole when it does not scroll. */
+static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static double cpu_ms(void) { struct timespec t; clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
+static lv_obj_t *scrolls(lv_obj_t *o) {
+    if (lv_obj_get_scroll_bottom(o) > 100) return o;
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) { lv_obj_t *f = scrolls(lv_obj_get_child(o, i)); if (f) return f; }
+    return NULL;
+}
+static int bench(void) {
+    static const char *const names[] = {"home", "storage", "settings", "logs", "terminal"};
+    for (size_t k = 0; k < sizeof names / sizeof *names; k++) {
+        int id = -1;
+        for (int i = 0; i < rb_ui_count(); i++) if (!strcmp(rb_ui_name(i), names[k])) id = i;
+        if (id < 0) continue;
+        double b0 = now_ms();
+        lv_screen_load(rb_ui_build_bare(id));
+        lv_obj_update_layout(lv_screen_active());
+        lv_refr_now(NULL);
+        double open_ms = now_ms() - b0, sum = 0, worst = 0, c0 = cpu_ms();
+        lv_obj_t *s = scrolls(lv_screen_active());
+        int dir = -12, slow = 0, n = 150;
+        for (int i = 0; i < n; i++) {
+            if (s) {
+                if (lv_obj_get_scroll_bottom(s) <= 12) dir = 12; else if (lv_obj_get_scroll_top(s) <= 12) dir = -12;
+                lv_obj_scroll_by(s, 0, dir, LV_ANIM_OFF);
+            } else lv_obj_invalidate(lv_screen_active());
+            double t = now_ms();
+            lv_refr_now(NULL);
+            t = now_ms() - t;
+            sum += t; if (t > worst) worst = t; if (t > 33.4) slow++;
+        }
+        printf("%-9s open %5.0f ms   frame %5.1f ms (worst %5.1f), drawing %5.1f ms  under 30/s: %3d of %d  %s\n", names[k], open_ms, sum / n,
+               worst, (cpu_ms() - c0) / n, slow, n, s ? "scrolled" : "whole screen");
+        fflush(stdout);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
     const char *settings = "/cache/robustboot/settings.conf";
@@ -403,7 +442,7 @@ int main(int argc, char **argv) {
     lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(0x3b82f6), lv_color_hex(0x22c55e), true,
                                                   &lv_font_montserrat_24));
     if (splash) {   /* no input: it only shows /tmp/rb-start.status, and rb-ui-start.sh stops it */
-        lv_screen_load(rb_ui_build(rb_ui_splash_screen()));
+        lv_screen_load(rb_ui_build_bare(rb_ui_splash_screen()));   /* never the lock: settings are readable by now */
         for (;;) usleep(lv_timer_handler() * 1000);
     }
     if (touch) {
@@ -414,6 +453,7 @@ int main(int argc, char **argv) {
     /* At power-up: Volume Down held = RobustBoot itself, Volume Up held = the menu even with one system */
     int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : 0;
     lv_screen_load(rb_ui_build(first));
+    if (getenv("RB_UI_BENCH")) return bench();
     keys_open(touch);
     hid_start(touch);
     {   /* (the keypad also carries USB keyboards, so it exists even without the phone's keys) */

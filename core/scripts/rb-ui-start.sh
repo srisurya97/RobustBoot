@@ -22,14 +22,15 @@ if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" 
 fi
 echo "15 starting RobustBoot" > $ST
 slog "CPU: $(cat /sys/devices/system/cpu/online) online"   # (rb-init.sh: every core, ondemand)
-S="--fb $FB --fb-format $FBF"
-/system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
-SPLASH=$!
-# 3. /cache (boot items, settings) and the SD card (the MMC disk whose type is SD; its first partition)
+# /cache first: the splash is drawn in the accent saved there
 B=/rb/bin
 if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
     mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
 fi
+S="--fb $FB --fb-format $FBF"
+/system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
+SPLASH=$!
+# 3. the SD card (the MMC disk whose type is SD; its first partition), after the write guard
 # the kernel write guard again, now that /cache says which partitions RobustBoot made (rb-part-class.sh)
 slog "$(sh /system/bin/rb-part-class.sh --apply)"
 
@@ -115,6 +116,9 @@ while :; do
         kill $SPLASH; wait $SPLASH 2>/dev/null; SPLASH=""
     fi
     unset RB_START
+    # One core is enough for the screen (tools/device/bench-ui.sh: 60 frames a second); rb-do.sh turns all of them on
+    # while it works (never lowered when started from boot: rb-cores.sh)
+    [ -L /tmp/rb-op.lock ] || sh /system/bin/rb-cores.sh low
     /system/bin/rb-ui --model /tmp/rb-model.txt $S --touch-name "$TOUCH" $UP >> /tmp/rb-ui.log 2>&1
     echo "rb-ui exited with $?" >> /tmp/rb-ui.log
     UP=""; n=$((n + 1)); [ $n -lt 5 ] && sleep 1 || sleep 10

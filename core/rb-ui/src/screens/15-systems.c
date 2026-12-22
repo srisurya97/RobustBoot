@@ -1642,7 +1642,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
             int k = -1;
             for (int i = 0; i < DK.ndisks; i++) if (!strcmp(DK.disk[i].label, kinds[kd])) k = i;
             bool on = k == bi_disk;
-            lv_obj_t *c = box(dr, C_CARD2, 14);
+            lv_obj_t *c = box(dr, C_CARD2, R_IN);
             lv_obj_set_size(c, 1, LV_SIZE_CONTENT);
             lv_obj_set_flex_grow(c, 1);
             lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);

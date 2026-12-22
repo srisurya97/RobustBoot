@@ -27,17 +27,7 @@
 #include "brand.h"
 #include <linux/input.h>   /* KEY_* for USB keyboards in the Terminal */
 
-/* Palette */
-#define C_BG      0x0e1116
-#define C_CARD    0x181c24
-#define C_CARD2   0x222733
-#define C_LINE    0x2c3240
-#define C_TEXT    0xe6e9ef
-#define C_MUTED   0x8d95a5
-#define C_ACCENT  0x3b82f6
-#define C_GREEN   0x22c55e
-#define C_AMBER   0xf59e0b
-#define C_RED     0xef4444
+#include "theme.h"
 
 /* the screen as LVGL sees it: 720 x 1280 upright, 1280 x 720 turned (orient.c) */
 static int W = 720, H = 1280;

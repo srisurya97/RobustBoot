@@ -299,6 +299,7 @@ void rb_ui_resize(int w, int h) {
 }
 
 void rb_ui_init(rb_model *m, bool on_phone) {
+    theme_load();
     M = m;
     live = on_phone;
     load_snapshots();
@@ -337,3 +338,6 @@ int rb_ui_power_up(bool vol_down, bool vol_up) {
     if (!menu) { sel_boot = default_boot(); return current = SCR_BOOTING; }
     return current = SCR_BOOTMENU;
 }
+
+/* a screen as itself, whatever the lock says (the splash and the benchmark: neither takes input) */
+lv_obj_t *rb_ui_build_bare(int i) { locked = false; lock_on = 0; return rb_ui_build(i); }

@@ -5,7 +5,7 @@
 
 /* Two-way switch at the top of the screen: the inactive half takes you to the other mode */
 static void switch2(lv_obj_t *parent, const char *a, const char *b, int active, int ta, int tb) {
-    lv_obj_t *seg = row_box(parent, C_CARD, 18, 6);
+    lv_obj_t *seg = row_box(parent, C_CARD, R_IN, 6);
     lv_obj_set_style_pad_all(seg, 6, 0);
     const char *names[2] = {a, b};
     for (int k = 0; k < 2; k++) {
@@ -77,7 +77,7 @@ static lv_obj_t *grow_card(lv_obj_t *s) {
 
 /* The way into identity and protected partitions */
 static void advanced_link(lv_obj_t *s, int target) {
-    lv_obj_t *a = row_box(s, C_CARD, 20, 16);
+    lv_obj_t *a = row_box(s, C_CARD, 20, R_IN);
     lv_obj_set_style_pad_all(a, 20, 0);
     text(a, LV_SYMBOL_WARNING, &lv_font_montserrat_28, C_AMBER);
     lv_obj_t *c = column(box(a, C_CARD, 0), 2);
@@ -213,7 +213,7 @@ static lv_obj_t *build_restore(void) {
     if (!nsnaps) wrap_text(list, "No snapshots yet: make one with Backup.", &lv_font_montserrat_24, C_MUTED);
     for (int k = 0; k < nsnaps; k++) {
         const snapshot *p = &SNAPS[k];
-        lv_obj_t *r = row_box(list, C_CARD2, 16, 16);
+        lv_obj_t *r = row_box(list, C_CARD2, 16, R_IN);
         lv_obj_set_style_pad_all(r, 18, 0);
         text(r, where_symbol(p->where), &lv_font_montserrat_28, C_ACCENT);
         lv_obj_t *col = column(box(r, C_CARD2, 0), 2);

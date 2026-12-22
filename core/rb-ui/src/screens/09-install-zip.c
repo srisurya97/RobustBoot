@@ -41,7 +41,7 @@ static int add_back = SCR_BOOT;  /* where "Add a system" returns to (Boot, or In
 static int add_force = -2;      /* the room the plan uses: -2 the suggestion's, -1 free space only, >= 0 shrink that */
 
 static void choice_row(lv_obj_t *parent, bool on, const char *title, const char *sub, int *dst, int val, int target) {
-    lv_obj_t *r = row_box(parent, C_CARD2, 16, 14);
+    lv_obj_t *r = row_box(parent, C_CARD2, 16, R_IN);
     lv_obj_set_style_pad_all(r, 16, 0);
     lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
     lv_obj_set_style_border_color(r, lv_color_hex(C_ACCENT), 0);

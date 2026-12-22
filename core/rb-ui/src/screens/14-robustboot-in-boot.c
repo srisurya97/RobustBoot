@@ -12,7 +12,7 @@ static void step_row(lv_obj_t *parent, int n, const char *what, const char *deta
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
     char k[8];
     snprintf(k, sizeof k, "%d", n);
-    lv_obj_t *num = box(r, C_CARD2, 18);
+    lv_obj_t *num = box(r, C_CARD2, R_IN);
     lv_obj_set_size(num, 36, 36);
     lv_obj_center(text(num, k, &lv_font_montserrat_20, C_ACCENT));
     lv_obj_t *col = column(box(r, C_CARD, 0), 2);

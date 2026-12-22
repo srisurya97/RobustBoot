@@ -191,7 +191,7 @@ static lv_obj_t *confirm_dialog(lv_obj_t *s, const char *title, const char *body
     lv_obj_set_size(dim, W, H);
     lv_obj_set_pos(dim, -PAD, -12);
 
-    lv_obj_t *d = column(box(dim, C_CARD2, 26), 16);
+    lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
     lv_obj_set_size(d, W - 2 * PAD, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(d, 26, 0);
     lv_obj_align(d, LV_ALIGN_CENTER, 0, 0);

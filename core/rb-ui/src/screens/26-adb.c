@@ -41,13 +41,13 @@ static void on_action(lv_obj_t *o, lv_event_code_t ev, lv_async_cb_t fn, int arg
 }
 
 static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg) {
-    lv_obj_t *b = box(parent, C_CARD2, 14);
+    lv_obj_t *b = box(parent, C_CARD2, R_IN);
     lv_obj_set_size(b, LV_SIZE_CONTENT, 60);
     lv_obj_set_style_pad_hor(b, 20, 0);
     lv_obj_set_clickable(b, true);
     mark_control(b);
     lv_obj_set_ext_click_area(b, 8);
-    lv_obj_center(text(b, s, &lv_font_montserrat_20, fg));
+    lv_obj_center(text(b, th_lower(s), &lv_font_montserrat_20, fg));
     return b;
 }
 
@@ -145,7 +145,7 @@ static lv_obj_t *build_adb(void) {
     if (ADB.npeers > 1)
         on_action(button(k, LV_SYMBOL_CLOSE "  Disconnect all", C_CARD2, C_RED, 72), LV_EVENT_CLICKED, act_disconnect, -1);
 
-    lv_obj_t *sd = row_box(s, C_CARD, 22, 16);
+    lv_obj_t *sd = row_box(s, C_CARD, 22, R_IN);
     lv_obj_set_style_pad_all(sd, 22, 0);
     text(sd, LV_SYMBOL_DOWNLOAD, &lv_font_montserrat_28, C_ACCENT);
     lv_obj_t *sdc = column(box(sd, C_CARD, 0), 2);

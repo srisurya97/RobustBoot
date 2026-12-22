@@ -2033,7 +2033,8 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    trap 'sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan' EXIT ;;
+    trap 'sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    sh /system/bin/rb-cores.sh all ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
 # (the screen, for the next one) cannot change this one halfway

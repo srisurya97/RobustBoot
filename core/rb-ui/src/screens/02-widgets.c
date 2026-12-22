@@ -1,6 +1,13 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- building blocks ---------- */
 
+static int accent_now(void) {   /* saved by name, so a longer list later keeps the choice */
+    const char *n = rb_setting_str("accent", "lime");
+    for (int i = 0; i < NACCENTS; i++) if (!strcmp(ACCENTS[i].name, n)) return i;
+    return 0;
+}
+static void theme_load(void) { theme_set(false, ACCENTS[accent_now()].c); }
+
 static lv_obj_t *box(lv_obj_t *parent, uint32_t bg, int radius) {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
@@ -10,6 +17,10 @@ static lv_obj_t *box(lv_obj_t *parent, uint32_t bg, int radius) {
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(o, lv_color_hex(bg), 0);
     lv_obj_set_style_radius(o, radius, 0);
+    if (bg == C_CARD && radius >= R_IN && radius <= R_CARD) {   /* a surface of its own: the thin edge */
+        lv_obj_set_style_border_width(o, 2, 0);
+        lv_obj_set_style_border_color(o, lv_color_hex(C_LINE), 0);
+    }
     lv_obj_set_scrollable(o, false);
     return o;
 }
@@ -51,7 +62,7 @@ static lv_obj_t *spacer(lv_obj_t *parent) {
     return o;
 }
 
-static lv_obj_t *text(lv_obj_t *parent, const char *s, const lv_font_t *font, uint32_t color) {
+static lv_obj_t *text_as_is(lv_obj_t *parent, const char *s, const lv_font_t *font, uint32_t color) {
     lv_obj_t *l = lv_label_create(parent);
     lv_label_set_text(l, s);
     lv_obj_set_style_text_font(l, font, 0);
@@ -59,15 +70,20 @@ static lv_obj_t *text(lv_obj_t *parent, const char *s, const lv_font_t *font, ui
     return l;
 }
 
-static lv_obj_t *wrap_text(lv_obj_t *parent, const char *s, const lv_font_t *font, uint32_t color) {
+/* Words written in the code are RobustBoot's own and speak in lowercase; anything built at run time (files, networks,
+ * paths, a system's name) is shown as it is. */
+#define OWN(s) (__builtin_constant_p(s) ? th_lower(s) : (s))
+#define text(p, s, f, c) text_as_is(p, OWN(s), f, c)
+static lv_obj_t *wrap_text_as_is(lv_obj_t *parent, const char *s, const lv_font_t *font, uint32_t color) {
     lv_obj_t *l = text(parent, s, font, color);
     lv_obj_set_width(l, LV_PCT(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
     return l;
 }
+#define wrap_text(p, s, f, c) wrap_text_as_is(p, OWN(s), f, c)
 
 static lv_obj_t *card(lv_obj_t *parent) {
-    lv_obj_t *c = column(box(parent, C_CARD, 22), 12);
+    lv_obj_t *c = column(box(parent, C_CARD, R_CARD), 12);
     lv_obj_set_size(c, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(c, 22, 0);
     return c;
@@ -79,22 +95,34 @@ static lv_obj_t *chip(lv_obj_t *parent, const char *s, uint32_t color) {
     lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_hor(c, 14, 0);
     lv_obj_set_style_pad_ver(c, 6, 0);
-    text(c, s, &lv_font_montserrat_20, color);
+    text(c, th_lower(s), &lv_font_montserrat_20, color);
     return c;
 }
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
 /* A control: the preview's audit (main.c) reports any that nothing listens to */
-static void mark_control(lv_obj_t *o) { lv_obj_add_flag(o, LV_OBJ_FLAG_USER_1); }
+static void mark_control(lv_obj_t *o) {
+    lv_obj_add_flag(o, LV_OBJ_FLAG_USER_1);
+    /* held: 0.97 of its size, in 120 ms; no ripple, no colour change */
+    static const lv_style_prop_t P[] = {LV_STYLE_TRANSFORM_SCALE_X, LV_STYLE_TRANSFORM_SCALE_Y, 0};
+    static lv_style_transition_dsc_t T;
+    if (!T.props) lv_style_transition_dsc_init(&T, P, lv_anim_path_ease_out, 120, 0, NULL);
+    lv_obj_set_style_transform_pivot_x(o, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(o, LV_PCT(50), 0);
+    lv_obj_set_style_transform_scale(o, 248, LV_STATE_PRESSED);
+    lv_obj_set_style_transition(o, &T, 0);
+    lv_obj_set_style_transition(o, &T, LV_STATE_PRESSED);
+}
 #pragma GCC diagnostic pop
 
 static lv_obj_t *button(lv_obj_t *parent, const char *s, uint32_t bg, uint32_t fg, int h) {
-    lv_obj_t *b = box(parent, bg, 18);
+    if (bg != C_CARD && bg != C_CARD2 && bg != C_BG && fg == 0xffffff) fg = th_on(bg);
+    lv_obj_t *b = box(parent, bg, R_IN);
     lv_obj_set_size(b, LV_PCT(100), h);
     lv_obj_set_clickable(b, true);
     mark_control(b);
-    lv_obj_t *l = text(b, s, &lv_font_montserrat_28, fg);
+    lv_obj_t *l = text(b, th_lower(s), &lv_font_montserrat_28, fg);
     lv_obj_center(l);
     return b;
 }
@@ -192,7 +220,7 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
     if (back >= 0) {   /* away from the screen's top-left corner, whose touch is unreliable on some panels */
         lv_obj_set_style_pad_top(r, 26, 0);
         lv_obj_set_height(r, 90);
-        lv_obj_t *b = box(r, C_CARD, 16);
+        lv_obj_t *b = box(r, C_CARD, R_IN);
         lv_obj_set_size(b, 76, 64);
         lv_obj_set_style_pad_left(r, 26, 0);
         lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
@@ -201,7 +229,7 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
         lv_obj_set_ext_click_area(b, 16);
         on_tap(b, back);
     }
-    text(r, title, strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36, C_TEXT);
+    text(r, th_lower(title), strlen(title) > 18 ? &lv_font_montserrat_28 : &lv_font_montserrat_36, C_TEXT);
     spacer(r);
     int ws = wifi_state(NULL, 0);
     if (ws > 0) on_tap(text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ws == 3 ? C_GREEN : C_MUTED), SCR_WIFI);

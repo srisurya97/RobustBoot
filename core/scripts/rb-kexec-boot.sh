@@ -18,6 +18,7 @@ u32() { $BB od -An -tu4 -j"$1" -N4 "$img" | tr -d ' \n'; }
 # After an unlock of /data in this boot TrustZone's Keymaster keeps the patch level the unlock gave it; a system started
 # by kexec would see it and could rewrite its keys to it, locking itself out at its next real start (docs/UNLOCK.md)
 [ -e /tmp/rb-keymaster-used ] && fail "/data was unlocked since the phone started: start it with kexec off (or restart first)"
+sh /system/bin/rb-cores.sh all   # the next kernel finds every core as at a normal start
 [ -r "$img" ] || fail "cannot read $img"
 [ "$($BB dd if="$img" bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "not an Android boot image"
 ks=$(u32 8); rs=$(u32 16); ps=$(u32 36); hv=$(u32 40)

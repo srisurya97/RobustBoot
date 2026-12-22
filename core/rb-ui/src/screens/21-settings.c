@@ -78,13 +78,14 @@ static void screen_off_tick(lv_timer_t *t) {
     lv_obj_add_event_cb(wake_layer, wake_cb, LV_EVENT_PRESSED, NULL);
     bl_set(0);
 }
-static const char *const REVERT_KEYS[] = {"orientation", "brightness", "screen_off",
+static const char *const REVERT_KEYS[] = {"accent", "orientation", "brightness", "screen_off",
                                            "install_wipe_cache", "install_reboot", "bootmenu_show", "bootmenu_wait",
                                            "bootmenu_remember", "boot_kexec"};
-static const char *const REVERT_VALS[] = {"0", "70", "120", "0", "0", "multi", "5", "1", "0"};
+static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "5", "1", "0"};
 static void defaults_cb(lv_event_t *e) {
     (void)e;
     for (size_t i = 0; i < sizeof REVERT_KEYS / sizeof REVERT_KEYS[0]; i++) rb_setting_set_str(REVERT_KEYS[i], REVERT_VALS[i]);
+    theme_load();
     bl_set(70);
     rb_orient_apply();
     lv_async_call(go_now, (void *)(intptr_t)SCR_SETTINGS);
@@ -97,13 +98,44 @@ static void orientation_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)current);
 }
 
+static int settings_scroll = -1;   /* where the screen was: a colour tapped down the page keeps its place */
+static void accent_cb(lv_event_t *e) {
+    rb_setting_set_str("accent", ACCENTS[(intptr_t)lv_event_get_user_data(e)].name);
+    theme_load();
+    settings_scroll = lv_obj_get_scroll_y(lv_screen_active());
+    lv_async_call(go_now, (void *)(intptr_t)SCR_SETTINGS);
+}
+static void accent_picker(lv_obj_t *c) {
+    int now = accent_now();
+    lv_obj_t *r = row(c, 12);
+    text(r, "accent", &lv_font_montserrat_24, C_TEXT);
+    spacer(r);
+    text(r, ACCENTS[now].name, &lv_font_montserrat_20, C_ACCENT);
+    const int n = 6, gap = 12, w = (W - 2 * PAD - 48 - (n - 1) * gap) / n;
+    lv_obj_t *g = row(c, gap);
+    lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
+    lv_obj_set_style_pad_row(g, gap, 0);
+    for (int i = 0; i < NACCENTS; i++) {
+        lv_obj_t *b = box(g, ACCENTS[i].c, R_IN);
+        lv_obj_set_size(b, w, 88);   /* 44 dp */
+        lv_obj_set_clickable(b, true);
+        mark_control(b);
+        if (i == now) {
+            lv_obj_set_style_border_width(b, 4, 0);
+            lv_obj_set_style_border_color(b, lv_color_hex(C_TEXT), 0);
+            lv_obj_center(text(b, LV_SYMBOL_OK, &lv_font_montserrat_28, th_on(ACCENTS[i].c)));
+        }
+        lv_obj_add_event_cb(b, accent_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+    }
+}
+
 static lv_obj_t *build_settings(void) {
     lv_obj_t *s = scroll_screen("Settings", SCR_HOME);
-    lv_obj_t *ab = row_box(s, C_CARD, 20, 16);
+    lv_obj_t *ab = row_box(s, C_CARD, 20, R_IN);
     lv_obj_set_style_pad_all(ab, 20, 0);
-    lv_obj_t *lg = box(ab, C_ACCENT, 14);
+    lv_obj_t *lg = box(ab, C_ACCENT, R_IN);
     lv_obj_set_size(lg, 60, 60);
-    lv_obj_center(text(lg, "RB", &lv_font_montserrat_24, 0xffffff));
+    lv_obj_center(text(lg, "RB", &lv_font_montserrat_24, th_on(C_ACCENT)));
     lv_obj_t *ac = column(box(ab, C_CARD, 0), 2);
     lv_obj_set_size(ac, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(ac, 1);
@@ -127,6 +159,7 @@ static lv_obj_t *build_settings(void) {
 
     lv_obj_t *c = card(s);
     section(c, "DISPLAY");
+    accent_picker(c);
     wrap_text(c, "Orientation", &lv_font_montserrat_24, C_TEXT);
     lv_obj_t *orr = row(c, 10);
     static const char *const ON[4] = {"0\xc2\xb0", "90\xc2\xb0", "180\xc2\xb0", "270\xc2\xb0"};
@@ -143,10 +176,14 @@ static lv_obj_t *build_settings(void) {
     lv_slider_set_range(sl, 5, 100);
     lv_slider_set_value(sl, rb_setting_int("brightness", 70), LV_ANIM_OFF);
     lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(C_TEXT), LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(C_CARD2), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(sl, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_add_event_cb(sl, brightness_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(sl, brightness_cb, LV_EVENT_RELEASED, NULL);
     cycle_row(c, "Screen off after", &SCREEN_OFF);
     lv_obj_add_event_cb(button(s, LV_SYMBOL_REFRESH "  Restore defaults", C_CARD, C_TEXT, 76), defaults_cb,
                         LV_EVENT_CLICKED, NULL);
+    if (settings_scroll >= 0) { lv_obj_update_layout(s); lv_obj_scroll_to_y(s, settings_scroll, LV_ANIM_OFF); settings_scroll = -1; }
     return s;
 }
