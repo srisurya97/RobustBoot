@@ -157,6 +157,17 @@ static void add_nav_bar(lv_obj_t *s, int scr) {
     if (back_btn) {
         lv_obj_t *r = lv_obj_get_parent(back_btn);
         lv_obj_set_style_pad_left(r, lv_obj_get_style_pad_right(r, 0), 0);
+        /* the bar sat lower only for that button: up, as on the home screen */
+        if (lv_obj_is_floating(r)) {   /* scroll_screen: pinned, with the room for it in the screen's top */
+            const int top = 12;
+            lv_obj_set_style_pad_top(s, top + 64 + 18, 0);
+            lv_obj_set_style_pad_top(r, top, 0);
+            lv_obj_set_height(r, top + 64);
+            lv_obj_set_y(r, -(top + 64 + 18));
+        } else {
+            lv_obj_set_style_pad_top(r, 0, 0);
+            lv_obj_set_height(r, 64);
+        }
         lv_obj_delete(back_btn);
         back_btn = NULL;
     }
