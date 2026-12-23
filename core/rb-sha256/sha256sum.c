@@ -1,6 +1,6 @@
 /* sha256sum [--first=<bytes>] [file...]: as busybox's, with the CPU's own SHA-256 instructions (ARMv8 crypto extensions) when it has them.
  * --first: only that much of it (an image in a bigger partition; `head -c` reads a character at a time, 32 MB/s).
- * RobustBoot checks everything it writes: at busybox's 35 MB/s that took longer than the writing (santoni). Without the
+ * RobustBoot checks everything it writes: at busybox's 35 MB/s that took longer than the writing. Without the
  * instructions, or for any option (-c...), busybox's own does it. Files are read by a second thread, so reading and hashing overlap. */
 #define _GNU_SOURCE
 #include <arm_neon.h>
