@@ -79,7 +79,7 @@ zstd -dc "$RBT" | tar -x -C "$T"
 for f in "$T"/rb-tools/bin/*; do case " $NOT_IN_IMAGE " in *" ${f##*/} "*) continue ;; esac; cp "$f" "$R/rb/bin/"; done
 cp "$T/rb-tools/etc/mke2fs.conf" "$R/rb/etc/"
 [ -x "$R/rb/bin/adbd" ] || { echo "the rb-tools bundle has no adbd: rebuild rb-tools (ONLY=adbd)"; exit 1; }
-for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/rb-fdt/rb-fdt.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do
+for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/rb-fdt/rb-fdt.c core/rb-sha256/sha256sum.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do
     docker run --rm -v "$PWD/$(dirname $src):/src:ro" -v "$R/rb/bin:/out" "$RBT_IMAGE" sh -c \
         "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) && strip /out/$(basename $src .c)" ||
         { echo "cannot build $src"; exit 1; }
@@ -92,6 +92,7 @@ for a in $APPLETS; do
     ln -sf /rb/bin/busybox "$R/system/bin/$a"
 done
 mkdir -p "$R/rb/unlock"; mv "$R/rb/bin/rb-dmkey" "$R/rb/bin/rb-fskey" "$R/rb/unlock/"   # part of the unlock module (3b)
+ln -sf /rb/bin/sha256sum "$R/system/bin/sha256sum"   # ours, not the applet: 15 times as fast
 for t in "$R"/rb/bin/*; do n=${t##*/}; [ -e "$R/system/bin/$n" ] || ln -sf "/rb/bin/$n" "$R/system/bin/$n"; done
 ln -sf /rb/bin/rb-props "$R/system/bin/getprop"
 ln -sf /rb/bin/rb-props "$R/system/bin/setprop"
