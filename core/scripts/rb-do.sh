@@ -76,8 +76,15 @@ finish() {   # pid of a background step: waits for it, or ends it when asked to 
     done
     wait $1
 }
+# The first bytes of a file or partition. (busybox's head -c reads a character at a time: 32 MB/s, dd at the eMMC's own speed)
+first() { $BB dd if="$1" bs=1048576 count="$2" iflag=count_bytes,fullblock 2>/dev/null; }
+# Their sha256. With the CPU's own instructions (core/rb-sha256) in one program; else through busybox's
+sha256sum --first=0 /dev/null >/dev/null 2>&1 && SHA_ONE=1 || SHA_ONE=""
+sha_first() { if [ -n "$SHA_ONE" ]; then sha256sum --first="$2" "$1"; else first "$1" "$2" | sha256sum; fi | cut -d' ' -f1; }
 hash_of() {   # file or device [bytes]: its sha256 in $HASH, stoppable
-    { if [ -n "$2" ]; then exec $BB head -c "$2" "$1"; else exec cat "$1"; fi; } 2>/dev/null | sha256sum > /tmp/rb-op.hash &
+    if [ -n "$2" ] && [ -n "$SHA_ONE" ]; then ( exec sha256sum --first="$2" "$1" ) > /tmp/rb-op.hash 2>/dev/null &
+    elif [ -n "$2" ]; then first "$1" "$2" | sha256sum > /tmp/rb-op.hash &
+    else ( exec sha256sum "$1" ) > /tmp/rb-op.hash 2>/dev/null & fi
     finish $!; _hr=$?; HASH=$(cut -d' ' -f1 /tmp/rb-op.hash 2>/dev/null); rm -f /tmp/rb-op.hash
     return $_hr
 }
@@ -171,7 +178,7 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
         hn=$(cat $h/dm/name 2>/dev/null); case $hn in rbdata*) run /rb/unlock/rb-dmkey unmap $hn ;; esac
     done
 }
-sha_of_dev() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
+sha_of_dev() { sha_first "$1" "$2"; }
 
 # ---- commands ----
 # RobustBoot is in boot: a boot image meant for the system there goes to the system's boot item, which is what starts
@@ -184,9 +191,9 @@ flash_os_boot() {   # file
 }
 item_boot_set() {   # boot image, item id: checked, then in place of the old one in a single step
     n=$(img_bytes "$1"); d_=$ITEMS/$2
-    head -c $n "$1" > $d_/boot.img.new && sync || { rm -f $d_/boot.img.new; fail "cannot keep the boot image (is /cache full?)"; }
+    first "$1" $n > $d_/boot.img.new && sync || { rm -f $d_/boot.img.new; fail "cannot keep the boot image (is /cache full?)"; }
     h=$(sha256sum $d_/boot.img.new | cut -d' ' -f1)
-    [ "$(head -c $n "$1" | sha256sum | cut -d' ' -f1)" = "$h" ] || { rm -f $d_/boot.img.new; fail "the copy differs"; }
+    [ "$(sha_first "$1" $n)" = "$h" ] || { rm -f $d_/boot.img.new; fail "the copy differs"; }
     sed "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d_/boot.img.new)/" $d_/item > $d_/item.new
     mv $d_/boot.img.new $d_/boot.img && mv $d_/item.new $d_/item && sync
     say "ok kept: $((n / 1048576)) MiB, kernel $(sed -n 's/^kernel=//p' $d_/item), sha256 ${h%${h#????????????}}"
@@ -236,7 +243,7 @@ op_flash() {   # any image to any ordinary partition: what does not fit together
 }
 flash_rb_boot() {   # RobustBoot's own image over the RobustBoot in boot: with the marker that makes it the boot menu
     say "step Updating RobustBoot in boot"
-    head -c $(img_bytes "$1") "$1" > /tmp/rb-self.img && img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
+    first "$1" $(img_bytes "$1") > /tmp/rb-self.img && img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
     write_verify /tmp/rb-self.img $2; rm -f /tmp/rb-self.img
     say "done RobustBoot in boot was updated from $(basename "$1")"
 }
@@ -673,10 +680,10 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     chmod 755 $w/update-binary
     say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
     b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img /tmp/rb-keep-recovery.img
-    [ "${RB_KEEP_BOOT:-1}" = 1 ] && is_rb_boot $b && head -c $(img_bytes $b) $b > /tmp/rb-keep-boot.img
+    [ "${RB_KEEP_BOOT:-1}" = 1 ] && is_rb_boot $b && first $b $(img_bytes $b) > /tmp/rb-keep-boot.img
     # recovery holding RobustBoot (it is not in boot yet) is put back if the zip writes recovery
     r=$(dev_of recovery) && [ "${RB_KEEP_RECOVERY:-1}" = 1 ] && [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] &&
-        head -c $(img_bytes $r) $r > /tmp/rb-keep-recovery.img
+        first $r $(img_bytes $r) > /tmp/rb-keep-recovery.img
     # RobustBoot is in boot. Kernel zips (AnyKernel) and Magisk patch the image they find in boot: that must be the
     # system's, not RobustBoot. So boot holds the system's own image while the installer runs (boot_back undoes it,
     # whatever happens; a power cut leaves the system starting directly, and RobustBoot in recovery).
@@ -734,7 +741,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
                   echo "uses=$(sed -n 's/^OS_PARTS=//p' /rb/device.env | tr -d '"')"; echo "sha256="; } > $d/item
                 set_setting boot_default $id
             fi
-            mkdir -p $d && head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot keep the new boot image"
+            mkdir -p $d && first $b $(img_bytes $b) > $d/boot.img || fail "cannot keep the new boot image"
             h=$(sha256sum $d/boot.img | cut -d' ' -f1)
             sed -i "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d/boot.img)/" $d/item
             write_verify /tmp/rb-keep-boot.img $b
@@ -901,7 +908,7 @@ rb_self_image() {   # -> /tmp/rb-self.img, with rb.slot=boot added to its comman
     r=$(dev_of recovery) || fail "no recovery partition"
     [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] || fail "the recovery partition does not hold this RobustBoot"
     n=$(img_bytes $r)
-    head -c $n $r > /tmp/rb-self.img
+    first $r $n > /tmp/rb-self.img
     img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
 }
 write_verify() {   # file device
@@ -934,7 +941,7 @@ op_rb_install_boot() {
         os=$(get_setting os_name); os=${os:-Android}
         id=$(echo "$os" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
         d=$ITEMS/$id; mkdir -p $d
-        head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot copy boot"
+        first $b $(img_bytes $b) > $d/boot.img || fail "cannot copy boot"
         h=$(sha256sum $d/boot.img | cut -d' ' -f1)
         [ "$(sha_of_dev $b $(stat -c %s $d/boot.img))" = "$h" ] || fail "the copy differs from boot"
         { echo "name=$os"; echo "kind=android"; echo "kernel=$(kver_of $d/boot.img)"
@@ -999,7 +1006,7 @@ op_rb_install_recovery() {
     guard $r
     is_rb_boot $b || fail "boot does not hold RobustBoot"
     say "step Preparing the image"
-    head -c $(img_bytes $b) $b > /tmp/rb-rec.img
+    first $b $(img_bytes $b) > /tmp/rb-rec.img
     img_set_cmdline /tmp/rb-rec.img "$(cat /rb/own-cmdline.txt)"
     [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
     say "ok RobustBoot from boot, without the boot marker"
@@ -1412,7 +1419,7 @@ ramdisk_of() {   # boot image (header v0), out: its ramdisk, decompressed (gzip,
     [ "$($BB head -c 8 $_ri)" = "ANDROID!" ] && [ "$(u32 $_ri 40)" = 0 ] || fail "the boot image is not header v0: not handled"
     _rks=$(u32 $_ri 8); _rrs=$(u32 $_ri 16); _rps=$(u32 $_ri 36)
     $BB dd if=$_ri bs=$_rps skip=$((1 + (_rks + _rps - 1) / _rps)) count=$(( (_rrs + _rps - 1) / _rps )) 2>/dev/null |
-        $BB head -c $_rrs > $2.c
+        $BB dd bs=1048576 count=$_rrs iflag=count_bytes,fullblock 2>/dev/null > $2.c
     case "$($BB head -c 4 $2.c | $BB hexdump -v -e '4/1 "%02x"')" in
     1f8b*) $BB gunzip -c $2.c > $2 ;;
     02214c18|04224d18) $B/lz4 -dc $2.c > $2 2>/dev/null ;;
@@ -1473,7 +1480,7 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     _bf=$(ramdisk_fstab $_bi $_bw/x) || exit 1
     fstab_patch $_bw/x/$_bf $_bw/fstab "$4" "$5"
     mv $_bw/fstab $_bw/x/$_bf; chmod 640 $_bw/x/$_bf
-    $BB dd if=$_bi bs=$_bps skip=$((1 + _bkp)) count=$(( (_brs + _bps - 1) / _bps )) 2>/dev/null | $BB head -c $_brs > $_bw/rd
+    $BB dd if=$_bi bs=$_bps skip=$((1 + _bkp)) count=$(( (_brs + _bps - 1) / _bps )) 2>/dev/null | $BB dd bs=1048576 count=$_brs iflag=count_bytes,fullblock 2>/dev/null > $_bw/rd
     # the overlay in the original's compression (the kernel takes mixed ones too, but keep it plain)
     ( cd $_bw/x && echo $_bf | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 > ../over.gz )
     _bpad=$(( (4 - _brs % 4) % 4 ))
@@ -1484,7 +1491,7 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     [ "$(u32 $_bo 16)" = $_bnrs ] || fail "cannot set the ramdisk size"
     img_set_cmdline $_bo "$(img_cmdline $_bi)"
     img_set_opt $_bo androidboot.super_partition $3
-    $BB dd if=$_bo bs=$_bps skip=$((1 + _bkp)) count=$(( (_bnrs + _bps - 1) / _bps )) 2>/dev/null | $BB head -c $_brs | cmp -s - $_bw/rd ||
+    $BB dd if=$_bo bs=$_bps skip=$((1 + _bkp)) count=$(( (_bnrs + _bps - 1) / _bps )) 2>/dev/null | $BB dd bs=1048576 count=$_brs iflag=count_bytes,fullblock 2>/dev/null | cmp -s - $_bw/rd ||
         fail "the item's ramdisk does not start with the original"
     rm -rf $_bw
 }
@@ -1639,14 +1646,14 @@ boot_overlay() {   # in out dir: in's ramdisk + a second gzip cpio of dir's file
     _oks=$(u32 $_oi 8); _ors=$(u32 $_oi 16); _oss=$(u32 $_oi 24); _ops=$(u32 $_oi 36)
     [ "$_oss" = 0 ] || fail "the boot image has a second stage: not handled"
     _okp=$(( (_oks + _ops - 1) / _ops ))
-    $BB dd if=$_oi bs=$_ops skip=$((1 + _okp)) count=$(( (_ors + _ops - 1) / _ops )) 2>/dev/null | $BB head -c $_ors > $_oo.rd
+    $BB dd if=$_oi bs=$_ops skip=$((1 + _okp)) count=$(( (_ors + _ops - 1) / _ops )) 2>/dev/null | $BB dd bs=1048576 count=$_ors iflag=count_bytes,fullblock 2>/dev/null > $_oo.rd
     ( cd $_od && find . ! -name . | sed 's#^\./##' | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 ) > $_oo.over
     { cat $_oo.rd; $BB head -c $(( (4 - _ors % 4) % 4 )) /dev/zero; cat $_oo.over; } > $_oo.rd2
     _onrs=$(stat -c %s $_oo.rd2)
     { $BB head -c $((_ops + _okp * _ops)) $_oi; cat $_oo.rd2; $BB head -c $(( (_ops - _onrs % _ops) % _ops )) /dev/zero; } > $_oo
     put32 $_oo 16 $_onrs
     [ "$(u32 $_oo 16)" = $_onrs ] || fail "cannot set the ramdisk size"
-    $BB dd if=$_oo bs=$_ops skip=$((1 + _okp)) count=$(( (_onrs + _ops - 1) / _ops )) 2>/dev/null | $BB head -c $_ors |
+    $BB dd if=$_oo bs=$_ops skip=$((1 + _okp)) count=$(( (_onrs + _ops - 1) / _ops )) 2>/dev/null | $BB dd bs=1048576 count=$_ors iflag=count_bytes,fullblock 2>/dev/null |
         cmp -s - $_oo.rd || fail "the new ramdisk does not start with the original"
     rm -f $_oo.rd $_oo.over $_oo.rd2
 }
@@ -1963,7 +1970,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
     nm=$(sed -n 's/^name=//p' $it)
     say "title Delete $nm"
     b=$(dev_of boot) && ! is_rb_boot $b && [ "$(sha256sum < $ITEMS/$id/boot.img | cut -d' ' -f1)" = \
-        "$(head -c $(stat -c %s $ITEMS/$id/boot.img) $b | sha256sum | cut -d' ' -f1)" ] &&
+        "$(sha_first $b $(stat -c %s $ITEMS/$id/boot.img))" ] &&
         fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
     fmt="" rm_="" odisk=""
     # RobustBoot's own store (items, settings, made list, table snapshots) lives on this partition: never emptied

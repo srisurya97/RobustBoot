@@ -72,7 +72,7 @@ boot_kver() {
 }
 boot_kver_read() {
     img=$1; ks=$2; ps=$3
-    $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | head -c $ks > /tmp/rbm.k
+    $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | $BB dd bs=1048576 count=$ks iflag=count_bytes,fullblock 2>/dev/null > /tmp/rbm.k
     if [ "$($BB od -An -tx1 -N2 /tmp/rbm.k | tr -d ' ')" = 1f8b ]; then $BB gunzip -c /tmp/rbm.k 2>/dev/null; else cat /tmp/rbm.k; fi |
         $BB grep -a -o -m1 'Linux version [^ ]*' | sed 's/^Linux version //'   # grep stops at the first: 10x faster than strings
     rm -f /tmp/rbm.k
