@@ -30,6 +30,10 @@ the releases' kernel): the same RobustBoot, the kernel is chosen by name.
   SHA-256 of 64 MB 1.80 s (1.81) and 2.30 s (2.31). The kernels number the cores differently: 0, 5-7 are fast here, 0-3 on 4.19.
 - Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery, and releases are built with 4.19.
 
+**A newer kernel**: branch `robustboot-mainline-<version>` (for example `robustboot-mainline-7.4`) from `main` here and from the
+new kernel in the kernel repository; bring the patches over; test from RAM (start, screen, touch, USB, storage, /data read-only,
+`tools/device/fs-crypt-test`, and 4.19 as before); then merge into `main`.
+
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
 what would it cost? The analysis below was written before the first build; facts marked *phone* were read from santoni (0.3.1, 4.19).
 
