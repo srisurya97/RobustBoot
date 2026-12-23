@@ -109,6 +109,7 @@ for s in rb-kernel.sh rb-slot.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
+[ -n "$(ls core/scripts/keys 2>/dev/null)" ] || { echo "core/scripts/keys/ is empty: it needs UBports' public archive-master.tar.xz (their system-image server, gpg/); .gitignore leaves archives out of Git"; exit 1; }
 cp core/scripts/keys/* "$R/rb/keys/"
 cp CREDITS "$R/rb/"
 
