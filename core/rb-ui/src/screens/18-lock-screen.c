@@ -223,8 +223,8 @@ static lv_obj_t *build_bootmenu(void) {
     for (int i = 0; i < nboots; i++) boot_row(s, i, true, SCR_BOOTING);
 
     lv_obj_t *cd = card(s);
-    menu_left = atoi(cfg("bootmenu_wait", "5"));
-    if (menu_left < 1) menu_left = 5;
+    menu_left = atoi(cfg("bootmenu_wait", "30"));
+    if (menu_left < 1) menu_left = 30;
     char t[96];
     int d = default_boot();
     if (d < 0) {   /* nothing installed: nothing counts down */

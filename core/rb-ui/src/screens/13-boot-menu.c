@@ -49,8 +49,8 @@ static int default_boot(void) {
 static const char *const BM_SHOW_V[3] = {"always", "multi", "key"};   /* the first is the default */
 static const char *const BM_SHOW_L[3] = {"Every power-up", "More than one system", "Only with Volume Up"};
 static const cycle_def BM_SHOW = {"bootmenu_show", BM_SHOW_V, BM_SHOW_L, 3};
-static const char *const BM_WAIT_V[5] = {"5", "10", "30", "3", "1"};
-static const char *const BM_WAIT_L[5] = {"5 s", "10 s", "30 s", "3 s", "1 s"};
+static const char *const BM_WAIT_V[5] = {"30", "10", "5", "3", "1"};   /* the first is the default */
+static const char *const BM_WAIT_L[5] = {"30 s", "10 s", "5 s", "3 s", "1 s"};
 static const cycle_def BM_WAIT = {"bootmenu_wait", BM_WAIT_V, BM_WAIT_L, 5};
 
 static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
