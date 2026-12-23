@@ -529,6 +529,38 @@ super_unmap() {
         run $RBLP dm-remove $n || { sleep 1; run $RBLP dm-remove $n; } || say "ok note: $n stays mapped (in use)"
     done
 }
+# Unticked partitions inside super. The zip removes the whole layout and makes it anew, and writes them all: the ones to keep
+# are copied aside before (where there is most room: the card, a drive, the internal storage) and put back after.
+lp_keep() {   # names: the logical ones among RB_SKIP
+    : > /tmp/rb-lpkeep; [ -n "$1" ] || return 0
+    ln_=0; for n in $1; do ln_=$((ln_ + $(size_of /dev/block/mapper/$n))); done
+    best=""; bf=0
+    for m in $(awk '$1 ~ "^/dev/" && $4 ~ /^rw/ && ($2 ~ /^\/(sdcard1|usb_otg|data)$/ || $2 ~ /^\/mnt\/rb\//) {print $2}' /proc/mounts); do
+        case " $RB_FORMAT" in *" userdata:"*) [ $m = /data ] && continue ;; esac   # about to be emptied
+        fr=$(( $($BB df -k $m | awk 'NR == 2 {print $4}') )); [ $fr -gt $bf ] && { bf=$fr; best=$m; }
+    done
+    [ $bf -gt $((ln_ / 1024 + 65536)) ] || fail "keeping $(echo $1) needs $((ln_ / 1048576)) MiB of room for a copy: an SD card or a USB drive with that much free"
+    for n in $1; do
+        o=$best/.rb-keep-$n.img; say "step Copying $n aside"
+        copy if=/dev/block/mapper/$n of=$o bs=1048576 || { rm -f $o; fail "cannot copy $n (see the log)"; }
+        [ "$(sha256sum < $o | cut -c1-64)" = "$(sha256sum < /dev/block/mapper/$n | cut -c1-64)" ] || { rm -f $o; fail "the copy of $n differs"; }
+        echo "$n $o" >> /tmp/rb-lpkeep; say "ok $n, checked"
+    done
+}
+lp_back() {   # super is mapped again: what was kept goes over what the zip wrote. A smaller partition cannot take it
+    [ -s /tmp/rb-lpkeep ] || return 0
+    while read -r n o; do
+        d=$(readlink -f /dev/block/mapper/$n); s=$(stat -c %s $o)
+        if [ ! -b "$d" ]; then say "ok note: there is no $n now; the old one stays in $o"; continue; fi
+        if [ "$(size_of $d)" -lt $s ]; then say "ok note: the new $n is smaller than the old one: the zip's stays"
+        else
+            say "step Putting the old $n back"; $BB blockdev --setrw $d 2>/dev/null
+            write_verify $o $d; say "ok $n is the one from before"
+        fi
+        rm -f $o
+    done < /tmp/rb-lpkeep
+    rm -f /tmp/rb-lpkeep
+}
 super_open() {
     sm=$(super_part); [ -n "$sm" ] && sd_=$(dev_of $sm) || return 0
     say "step Letting go of the system partitions"
@@ -573,6 +605,16 @@ item_target() {
 # "the mounts of <nothing>" and unmounts every one: /proc, /config (USB), /cache... (santoni, 2026-12-23). Found first on
 # the installer's PATH; asked for one of these, it says no; anything else goes to the real one.
 KEPT_MOUNTS="/ /proc /sys /dev /tmp /config /cache"
+# Which ROM an item holds, from its zip's own metadata: the product's name (lineage_<device>, infinity_<device>...) and
+# the Android level. Install tells an update from another ROM, or an older Android, by them.
+item_rom_set() {   # id zip
+    _if=$ITEMS/$1/item; [ -f "$_if" ] || return 0
+    zx "$2" META-INF/com/android/metadata 2>/dev/null | tr -d '\r' > /tmp/rb-zm.$$
+    _rm=$(sed -n 's#^post-build=[^/]*/\([^/]*\)/.*#\1#p' /tmp/rb-zm.$$ | head -1); _sd=$(sed -n 's/^post-sdk-level=\([0-9]*\).*/\1/p' /tmp/rb-zm.$$ | head -1)
+    rm -f /tmp/rb-zm.$$
+    { grep -vE '^(rom|sdk)=' "$_if" | if [ -n "$RB_ITEM_ID" ] && [ -n "$RB_ITEM_NAME" ]; then sed "s/^name=.*/name=$(echo "$RB_ITEM_NAME" | tr -cd 'A-Za-z0-9 ._-' | cut -c1-40)/"; else cat; fi
+      [ -n "$_rm" ] && echo "rom=$_rm"; [ -n "$_sd" ] && echo "sdk=$_sd"; true; } > "$_if.new" && mv "$_if.new" "$_if" && sync
+}
 umount_guard() {   # folder: a umount in it
     mkdir -p $1
     { echo "#!$BB sh"
@@ -603,6 +645,9 @@ $BB umount $o $q || no=1
 exit $no
 GUARD
     } > $1/umount; chmod 755 $1/umount
+    # The other commands here as well: a ROM's script (backuptool.sh, for GApps' addon.d) mounts its /system over ours, and
+    # the ones in /system/bin are gone while it runs
+    for _a in $($BB --list); do [ -e $1/$_a ] || ln -s $BB $1/$_a; done
 }
 df_mount() { $BB df "$1" 2>/dev/null | awk 'NR == 2 {print $6}'; }   # the storage a file is on
 mounts_keep() { cat /proc/mounts > $w/mounts.before; }
@@ -648,7 +693,9 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     pre_format
     say "step Running it"
     say "watch $(disk_of $BYNAME/boot)"
-    f=""
+    f=""; lps=""; rest=""
+    for n in $RB_SKIP; do [ -e /dev/block/mapper/$n ] && [ ! -e $BYNAME/$n -o $n = system ] && lps="$lps $n" || rest="$rest $n"; done
+    lp_keep "${lps# }"; RB_SKIP=${rest# }
     if [ -n "$RB_SKIP" ]; then   # unticked partitions: the installer sees /dev/null under their names
         fake_byname
         for n in $RB_SKIP; do ln -sf /dev/null $f/$n; done
@@ -660,7 +707,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ -z "$TITLE" ] || echo "cancel 2" >> $ST
     run_updater "$z" $f; r=$?
     [ -z "$TITLE" ] || echo "cancel 0" >> $ST
-    unlock_parts; super_back
+    unlock_parts; super_back; lp_back
     [ $r = 0 ] || boot_ours
     [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
@@ -695,6 +742,8 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         fi
         rm -f /tmp/rb-keep-boot.img
     fi
+    # (a ROM: GApps, Magisk and kernels bring no system of their own and change nothing here)
+    [ -n "$id" ] && $BB unzip -l "$z" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|system\.(new\.dat|transfer\.list).*)$' && item_rom_set "$id" "$z"
     if [ -f /tmp/rb-keep-recovery.img ]; then   # the zip wrote its own recovery: RobustBoot goes back
         r=$(dev_of recovery)
         if [ "$(img_cmdline $r)" != "$(cat /rb/own-cmdline.txt)" ]; then

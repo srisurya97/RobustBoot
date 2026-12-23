@@ -75,6 +75,51 @@ static bool zk_same(int zk, const char *kind) {
     const rb_ostype *T;
     return zk >= 0 && zk < rb_ostypes(&T) && !strcmp(T[zk].id, kind);
 }
+/* An Android zip over an Android already there: the same ROM (an update keeps its data), another one, or an older Android
+ * (neither starts with the data of what was there). The zip says it in its metadata; an item remembers it (rom=, sdk=:
+ * rb-do.sh item_rom_set). One installed before that is told by the first word of its name. */
+enum { ROM_SAME, ROM_OTHER, ROM_OLDER };
+static void zip_rom(char *rom, size_t len, int *sdk) {
+    static char last[600], r[64];
+    static int s;
+    char path[600];
+    rom[0] = 0;
+    *sdk = 0;
+    if (sel_entry < 0 || sel_entry >= nent) return;
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    if (strcmp(path, last)) {
+        char cmd[800], l[400];
+        snprintf(last, sizeof last, "%s", path);
+        r[0] = 0;
+        s = 0;
+        if (strchr(path, '\'')) return;
+        snprintf(cmd, sizeof cmd, "unzip -p '%s' META-INF/com/android/metadata 2>/dev/null", path);
+        FILE *f = popen(cmd, "r");
+        while (f && fgets(l, sizeof l, f)) {
+            sscanf(l, "post-build=%*[^/]/%63[^/]", r);
+            sscanf(l, "post-sdk-level=%d", &s);
+        }
+        if (f) pclose(f);
+    }
+    snprintf(rom, len, "%s", r);
+    *sdk = s;
+}
+static int rom_vs(int i) {
+    char rom[64], have[64], id[24];
+    int sdk, was = 0;
+    const char *v;
+    zip_rom(rom, sizeof rom, &sdk);
+    for (int k = 0; (v = rb_get_n("bootrom", k)); k++) {
+        have[0] = 0;
+        if (sscanf(v, "%23[^|]|%63[^|]|%d", id, have, &was) < 2 || strcmp(id, BOOTS[i].id)) continue;
+        if (sdk && was && sdk < was) return ROM_OLDER;
+        return !rom[0] || !strcmp(rom, have) ? ROM_SAME : ROM_OTHER;
+    }
+    const char *a = bi_name, *b = BOOTS[i].name;
+    size_t n = strcspn(a, " "), m = strcspn(b, " ");
+    return n == m && !strncasecmp(a, b, n) ? ROM_SAME : ROM_OTHER;
+}
+static bool zk_updates(int zk, int i) { return zk_same(zk, BOOTS[i].kind) && (zk != ZK_ANDROID || rom_vs(i) == ROM_SAME); }
 typedef struct {
     int zk;                       /* what the zip installs */
     bool replace, ok, bootpart;   /* another kind than the target; it fits; the target is the one in boot */
@@ -99,6 +144,12 @@ static inst_plan IP;
 static void zip_skipped(char *out, size_t len);
 static void inst_plan_make(inst_plan *P, int target);
 static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char *zip);
+static void shell_name(char *out, size_t len) {   /* bi_name for the shell: letters, digits, space . _ - only */
+    size_t j = 0;
+    for (const char *c = bi_name; *c && j < len - 1; c++)
+        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr(" ._-", *c)) out[j++] = *c;
+    out[j] = 0;
+}
 static void install_go(void) {
     static char cmd[3500];
     char qe[2500];
@@ -112,15 +163,16 @@ static void install_go(void) {
     inst_plan_make(&IP, inst_target);   /* checked again: what is on screen is what runs */
     if (!IP.ok) return;
     if (!strcmp(IP.cmd, "install")) {   /* the phone's own partitions: the zip's own installer, as TWRP runs it */
-        char skip[300], fmt[80] = "";
+        char skip[300], fmt[80] = "", nm[48] = "";
         zip_skipped(skip, sizeof skip);
+        if (!zk_updates(IP.zk, inst_target) && IP.zk == ZK_ANDROID) shell_name(nm, sizeof nm);   /* another ROM: its name too */
         if (inst_fmt_data && IP.data[0])
             snprintf(fmt, sizeof fmt, "%s:%s", IP.data, IP.datafs[0] ? IP.datafs : IP.zk == ZK_ANDROID ? "f2fs-android" : "ext4");
-        snprintf(cmd, sizeof cmd, "%sRB_ITEM_ID='%s' RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d "
-                 "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, b->id, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
+        snprintf(cmd, sizeof cmd, "%sRB_ITEM_ID='%s' RB_ITEM_NAME='%s' RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d "
+                 "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, b->id, nm, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
         sh_arg(cmd, sizeof cmd, path);
         op_start(SCR_HOME, cmd);
-        finish_info(b->id, b->name);
+        finish_info(b->id, nm[0] ? nm : b->name);
         return;
     }
     /* its own partitions: updated (data kept), replaced (formatted), or repartitioned for the zip */
@@ -147,11 +199,7 @@ static void install_phone_go(void) {
     char path[600], skip[300], nm[48];
     snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
     zip_skipped(skip, sizeof skip);
-    int j = 0;   /* the name for the shell: letters, digits, space . _ - only */
-    for (const char *c = bi_name; *c && j < (int)sizeof nm - 1; c++)
-        if ((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || strchr(" ._-", *c))
-            nm[j++] = *c;
-    nm[j] = 0;
+    shell_name(nm, sizeof nm);
     snprintf(cmd, sizeof cmd, "%sRB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=1 RB_ITEM_NAME='%s' RB_WIPE_CACHE=%d "
              "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, skip, inst_fmt_data ? "userdata:f2fs-android" : "",
              nm[0] ? nm : "Android", inst_wipe, inst_reboot);

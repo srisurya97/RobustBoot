@@ -102,7 +102,7 @@ static lv_obj_t *build_install_one(void) {
     text(ic, "Install into", &lv_font_montserrat_28, C_TEXT);
     for (int i = 0; i < nboots; i++) {
         if (!strcmp(BOOTS[i].id, "new")) continue;
-        bool same = zk_same(zk, BOOTS[i].kind);
+        bool same = zk_updates(zk, i);
         inst_plan_make(&IP, i);
         snprintf(t, sizeof t, "%s %s", same ? "Update" : "Replace", BOOTS[i].name);
         snprintf(how, sizeof how, "%.70s  " LV_SYMBOL_BULLET "  %s", BOOTS[i].where,
@@ -148,7 +148,7 @@ static lv_obj_t *build_install_one(void) {
     }
 
     /* the name, for a system that is made now */
-    if (inst_into < 0) {
+    if (inst_into < 0 || (zk == ZK_ANDROID && !zk_updates(zk, inst_into))) {
         lv_obj_t *nc = card(s);
         lv_obj_t *nr = row(nc, 12);
         lv_obj_t *col = column(box(nr, C_CARD, 0), 2);
