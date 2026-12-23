@@ -168,10 +168,8 @@ static lv_obj_t *build_boot(void) {
     cycle_row(p, "Show the menu", &BM_SHOW);
     cycle_row(p, "Then start the default after", &BM_WAIT);
     setting_switch(p, "Remember the last choice", NULL, "bootmenu_remember", 1);
-    setting_switch(p, "Start with kexec (experimental)", "Faster, RAM only; fails on some kernels. Off: the system is "
-                   "copied to the recovery partition (the launch slot) and the phone restarts into it", "boot_kexec", 0);
-    wrap_text(p, "Just after power-up, hold Volume Up for this menu or Volume Down for RobustBoot. The recovery "
-              "partition is the launch slot: it holds the system started last.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(p, "Just after power-up, hold Volume Up for this menu or Volume Down for RobustBoot. A system "
+              "starts from memory: RobustBoot in boot and in recovery stays as it is.", &lv_font_montserrat_20, C_MUTED);
 
     lv_obj_t *uc = card(s);
     text(uc, "RobustBoot in the boot partition", &lv_font_montserrat_28, C_TEXT);

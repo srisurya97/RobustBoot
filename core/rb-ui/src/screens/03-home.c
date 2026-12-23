@@ -137,6 +137,10 @@ static void adb_summary(char *out, int len) {
 static bool watch_unlock(int scr);
 static const char *files_locked(void);
 static lv_obj_t *build_home(void) {
+    if (live && access("/tmp/rb-home", F_OK)) {   /* the menu was left: remembered Wi-Fi may start (rb-ui-start.sh) */
+        FILE *f = fopen("/tmp/rb-home", "w");
+        if (f) fclose(f);
+    }
     lv_obj_t *s = screen_base();
     status_bar(s, "RobustBoot", -1);
 

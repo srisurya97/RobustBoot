@@ -63,6 +63,7 @@ start_pronto() {
             [ -f "$src" ] && { cp "$src" $FW/fw/wlan/prima/$f; break; }
         done
     done
+    touch /tmp/rb-wifi-used   # until the next restart: rb-kexec-boot.sh
     why=$(k_wcnss_start $FW/fw $LOG) || fail "$why"
 }
 

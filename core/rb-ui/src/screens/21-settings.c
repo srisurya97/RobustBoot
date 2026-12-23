@@ -80,8 +80,8 @@ static void screen_off_tick(lv_timer_t *t) {
 }
 static const char *const REVERT_KEYS[] = {"accent", "orientation", "brightness", "screen_off",
                                            "install_wipe_cache", "install_reboot", "bootmenu_show", "bootmenu_wait",
-                                           "bootmenu_remember", "boot_kexec"};
-static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "5", "1", "0"};
+                                           "bootmenu_remember"};
+static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "5", "1"};
 static void defaults_cb(lv_event_t *e) {
     (void)e;
     for (size_t i = 0; i < sizeof REVERT_KEYS / sizeof REVERT_KEYS[0]; i++) rb_setting_set_str(REVERT_KEYS[i], REVERT_VALS[i]);

@@ -37,10 +37,8 @@ The boot menu never asks for the PIN. Home and every other screen do when the lo
 If /data is encrypted, Home shows it as locked with **Unlock now** (docs/UNLOCK.md).
 
 ## 5. Starting a system
-- **Restart path** (default): the system's boot image is copied into recovery with a small first-stage script
-  (`rb1/start`) and the phone restarts into it. That script puts RobustBoot back into recovery before the system's
-  own /init runs; if it never ran, step 3.3 catches it at the next power-up.
-- **kexec** (Settings, experimental): the kernel is started from RAM, no restart. Not used after an unlock of /data
-  in the same boot (docs/UNLOCK.md): the restart path is taken instead.
+`rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree into memory, closes everything and jumps to
+it (kexec). No partition is written: RobustBoot in boot and recovery stays. When /data was unlocked or Wi-Fi was on in
+this start, RobustBoot restarts itself first and starts the system first thing (docs/BOOT-MENU.md, "A fresh start").
 
 If rb-ui stops, `rb-ui-start.sh` starts it again (at once the first times, then every 10 s); adb stays up meanwhile.

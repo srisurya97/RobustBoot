@@ -2272,80 +2272,6 @@ op_unlock_files() {   # [data partition of another Android]
     say "done the files are unlocked"
 }
 
-# launch-image <boot image> <out>: the image the boot menu puts in the launch slot (recovery). Its ramdisk gets two
-# files more (rb1/start, rb1/busybox) and its command line rdinit=/rb1/start: the kernel runs that script first; it
-# copies RobustBoot from boot back into recovery (when boot holds RobustBoot), then starts the system's own /init,
-# unchanged. So once a system has started, recovery is RobustBoot again (Volume Up + Power), and a launch image still
-# in recovery at the next power-up means that system never got as far as its /init.
-op_launch_image() {
-    say "title Preparing the start"
-    _li=$1; _lo=$2
-    [ "$($BB head -c 8 "$_li")" = "ANDROID!" ] && [ "$(u32 "$_li" 40)" = 0 ] || fail "not a header v0 boot image"
-    _lc=$(img_cmdline "$_li")
-    case " $_lc " in *" rdinit="*) fail "it sets rdinit itself" ;; esac
-    [ "$(u32 "$_li" 24)" = 0 ] || fail "it has a second stage"
-    # the busybox is arm64: an arm64 kernel (Image magic ARMd at 56, after gzip when compressed)
-    _lks=$(u32 "$_li" 8); _lps=$(u32 "$_li" 36)
-    $BB dd if="$_li" bs=$_lps skip=1 count=$(( (_lks + _lps - 1) / _lps )) 2>/dev/null | $BB head -c $_lks > /tmp/rb-lk
-    if [ "$($BB head -c 2 /tmp/rb-lk | $BB hexdump -v -e '2/1 "%02x"')" = 1f8b ]; then
-        _lm=$($BB gunzip -c /tmp/rb-lk 2>/dev/null | $BB dd bs=1 skip=56 count=4 2>/dev/null)
-    else _lm=$($BB dd if=/tmp/rb-lk bs=1 skip=56 count=4 2>/dev/null); fi
-    rm -f /tmp/rb-lk
-    [ "$_lm" = ARMd ] || fail "not an arm64 kernel"
-    _ld=/tmp/rb-lrd; rm -rf "${_ld:?}"; mkdir -p $_ld/rb1
-    cp $BB $_ld/rb1/busybox; chmod 755 $_ld/rb1/busybox
-    cat > $_ld/rb1/start <<'RBSTART'
-#!/rb1/busybox sh
-# RobustBoot (one-shot launch): this system was started from the recovery partition. RobustBoot goes back there
-# from boot (only if boot holds RobustBoot), then the system's own /init starts, as it would have.
-B=/rb1/busybox
-if [ "$$" = 1 ]; then
-    $B mkdir -p /sys; $B mount -t sysfs sysfs /sys 2>/dev/null && m=1
-    b=""; r=""
-    for u in /sys/class/block/*/uevent; do
-        case "$($B sed -n 's/^PARTNAME=//p' $u)" in
-        boot) [ -z "$b" ] && b=$($B dirname $u) ;;
-        recovery) [ -z "$r" ] && r=$($B dirname $u) ;;
-        esac
-    done
-    # both on the same disk
-    if [ -n "$b" ] && [ -n "$r" ] && [ "$($B readlink -f $b/..)" = "$($B readlink -f $r/..)" ]; then
-        $B mknod /rb1/b b $($B cut -d: -f1 $b/dev) $($B cut -d: -f2 $b/dev)
-        $B mknod /rb1/r b $($B cut -d: -f1 $r/dev) $($B cut -d: -f2 $r/dev)
-        if $B dd if=/rb1/b bs=1 skip=64 count=512 2>/dev/null | $B grep -q "rb.slot=boot" &&
-           [ "$($B cat $b/size)" -le "$($B cat $r/size)" ]; then
-            $B dd if=/rb1/b of=/rb1/r bs=1048576 2>/dev/null
-            # boot's copy says rb.slot=boot (started at power-up: the menu, no waiting for /data); in recovery it
-            # must not: Volume Up + Power is RobustBoot's full start (TWRP's, /data unlocked). The header id does not
-            # cover the command line, so the copy stays the same RobustBoot.
-            c=$($B dd if=/rb1/r bs=1 skip=64 count=512 2>/dev/null | $B tr -d '\000')
-            n=${c% rb.slot=boot}
-            if [ "$n" != "$c" ]; then
-                $B mknod /rb1/z c 1 5   # /dev/zero: /dev is not filled yet here
-                { printf '%s' "$n"; $B head -c $((512 - ${#n})) /rb1/z; } | $B dd of=/rb1/r bs=1 seek=64 conv=notrunc 2>/dev/null
-                $B rm -f /rb1/z
-            fi
-            $B sync
-        fi
-        $B rm -f /rb1/b /rb1/r
-    fi
-    [ -n "$m" ] && $B umount /sys
-fi
-exec /init "$@"
-RBSTART
-    chmod 755 $_ld/rb1/start
-    boot_overlay "$_li" "$_lo" $_ld
-    rm -rf "${_ld:?}"
-    img_set_cmdline "$_lo" "$_lc rdinit=/rb1/start"
-    # the bootloader starts nothing whose ramdisk runs past RAMDISK_END_MAX (device.env)
-    _lmax=$(sed -n 's/^RAMDISK_END_MAX=//p' /rb/device.env)
-    if [ -n "$_lmax" ]; then
-        _lend=$(( $(u32 "$_lo" 20) + $(u32 "$_lo" 16) ))
-        [ $_lend -le $((_lmax)) ] || { rm -f "$_lo"; fail "its ramdisk would end past $_lmax"; }
-    fi
-    say "done $(( $(stat -c %s "$_lo") / 1048576 )) MiB, RobustBoot back into recovery at its start"
-}
-
 # copy-file / move-file <file or folder> <folder>: from one storage to another, or within one
 op_copy_file() {
     _s=${1%/}; _dd=${2%/}; _mv=$3; _n=$(basename "$_s"); _t="$_dd/$_n"
@@ -2457,7 +2383,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|launch-image|can-write) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|can-write) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2476,7 +2402,6 @@ unlock-data) op_unlock_data ;;
 unlock-files) op_unlock_files "$1" ;;
 sideload) op_sideload "$1" ;;
 wipe-list) [ $# -ge 1 ] || fail "nothing chosen"; op_wipe_list "$@" ;;
-launch-image) [ $# = 2 ] || fail "usage: launch-image <boot image> <out>"; op_launch_image "$1" "$2" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;
 install) [ $# = 1 ] || fail "usage: install <zip>"; op_install "$1" ;;
