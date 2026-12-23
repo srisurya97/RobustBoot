@@ -6,7 +6,7 @@ Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh`
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
-| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to /data ("/data unlock" below) |
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to the real /data: not tried (proven on a scratch image, "/data unlock" below) |
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
 | Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, install, wipe, flash on this kernel: not tried |
@@ -94,9 +94,24 @@ Found on the way:
 - RPMB needs the crypto engine's clocks: on as long as `/dev/qseecom` is open.
 - A listener's buffer is never given back when TrustZone refuses to unregister it.
 
-**Writing is not proven**: `image.sh` starts with `rb.unlock=ro` (mapping and mount read-only; the lock
-on the partition itself only lasts until rb-do.sh ends, whose write guard makes userdata writable again). Before that changes: write, delete and garbage-collect encrypted files on a scratch image on one kernel and
-check them on the other, both ways. Not tried either: a PIN on mainline, the data of a second Android, ugg.
+**Writing, on a scratch image (2026-12-23)**: `tools/device/fs-crypt-test`, a 300 MB f2fs on the SD card with Android's
+layers and options (metadata encryption, fscrypt v2 with IV_INO_LBLK_64), random test keys. Turns: 4.19, 7.1, 4.19, 7.1,
+4.19; each kernel checked all files of the one before, then changed them against a model in memory (writes, appends,
+direct, mapped and atomic writes, truncates, holes, deletes, renames, links).
+
+| Check | Result |
+|---|---|
+| files written by the other kernel, four hand-overs, both ways | all right (41, 46, 41 and 42 in the encrypted folder, as many in the plain one) |
+| f2fs moving blocks, with the file key and without it (18 rounds on 7.1) | all right |
+| power cut simulated on 7.1, recovered by 4.19 (twice), and the other way (once) | all fsynced data there |
+| fsck.f2fs by 4.19 at the end | clean |
+| marker text searched in the raw image | none; found behind the metadata key, as it should be |
+| discards on 7.1, image in RAM | all right, no error, blocks given back |
+
+Seen in 7.1's log: "checkpoint was blocked for ... ms" with a call trace is f2fs reporting a slow card, not a fault.
+`image.sh` still starts with `rb.unlock=ro` (mapping and mount read-only; the lock on the partition itself only lasts
+until rb-do.sh ends). Not tried: the real /data read-write, a PIN on mainline, the data of a second Android, ugg, a
+full file system, hours of use.
 
 ## Size and the bootloader's limits
 A RobustBoot-only mainline config (no audio, camera, GPU, modem, Venus) should be no larger than today's 4.19
