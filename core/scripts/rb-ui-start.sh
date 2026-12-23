@@ -104,7 +104,7 @@ if ! grep -q " $SD " /proc/mounts; then
         [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
         n=$(basename $d); p=/dev/${n}p1; [ -e $p ] || p=/dev/$n   # devtmpfs nodes: there at once
         t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
-        case $t in vfat|exfat|ext4|f2fs) mkdir -p $SD; mount -t $t $p $SD && slog "SD card: $p ($t) on $SD" ;; esac
+        k_card_fs "$t" && { mkdir -p $SD; k_mount $t $p $SD && slog "SD card: $p ($t) on $SD"; }
     done
 fi
 # 3b. Recovery: /data's metadata encryption is opened in the background (rb-do.sh unlock-data). Not from boot: there

@@ -42,6 +42,7 @@ B=/rb/bin
 BB=$B/busybox
 ST=/tmp/rb-op.status
 LOG=/tmp/rb-op.log
+. /system/bin/rb-kernel.sh
 PCONF=/rb/partitions.conf
 BYNAME=$(sed -n 's/^BYNAME=//p' /rb/device.env 2>/dev/null)
 BYNAME=${BYNAME:-/dev/block/by-name}
@@ -271,7 +272,7 @@ self_part() {   # boot and recovery start the phone: wiped or formatted only aft
 }
 # A card or drive that was in use as a storage is one again after a format or repair
 storage_was() { _sw=$(mnt_of $1); case " $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"' | tr '\n' ' ')" in *" $_sw "*) [ -n "$_sw" ] ;; *) _sw="" ;; esac; }
-storage_again() { [ -z "$_sw" ] || { run mount -t $(fs_of $1) $1 $_sw && say "ok mounted at $_sw again"; }; }
+storage_again() { [ -z "$_sw" ] || { run k_mount $(fs_of $1) $1 $_sw && say "ok mounted at $_sw again"; }; }
 op_format() {
     p=$1; fs=$2; l=$3
     say "title Format $p as $fs"; self_part "$p"
@@ -1996,7 +1997,7 @@ op_mount() {
         say "done mounted read-only at $mp (the write guard keeps $1 read-only)"
         return
     fi
-    mkdir -p $mp; run mount -t $f $d $mp || fail "mount failed (see the log)"
+    mkdir -p $mp; run k_mount $f $d $mp || fail "mount failed (see the log)"
     mounted_by_hand "$1"
     say "done mounted at $mp, listed in Storage"
 }
@@ -2022,13 +2023,13 @@ op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with 
             pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent 2>/dev/null)
             [ -n "$pn" ] && cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -q "^$pn:" && continue
             t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
-            case $t in vfat|exfat|ext4|f2fs) ;; *) continue ;; esac
+            k_card_fs "$t" || continue
             [ -n "$(mnt_of $d)" ] && umount "$(mnt_of $d)" 2>/dev/null   # an extra storage at /mnt/rb: moved here
             mkdir -p "$mp"
-            run mount -t $t $d "$mp" && { say "done $(basename $d) ($t${pn:+, $pn}) mounted at $mp"; return; }
+            run k_mount $t $d "$mp" && { grep -q "^[^ ]* $mp [^ ]* ro" /proc/mounts && ro_=", only to read"; say "done $(basename $d) ($t${pn:+, $pn}) mounted at $mp$ro_"; return; }
         done
     done
-    fail "no $what with a readable partition (FAT32, exFAT, ext4 or f2fs): is it inserted?"
+    fail "no $what with a readable partition (FAT32, exFAT, NTFS, ext4 or f2fs): is it inserted?"
 }
 op_unmount() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Unmount $1"
@@ -2292,7 +2293,6 @@ op_unlock_data() {
         say "step Mounting the new, empty /data"
         if mount_plain_data $ud; then end="/data is mounted (new and not encrypted yet)"; else bad="the new /data does not mount (see the log)"; fi
     elif ! grep -q " /data " /proc/mounts; then
-        . /system/bin/rb-kernel.sh
         why=$(k_unlock_ready) || fail "$why"
         [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
         say "step Unlocking with the installed Android's Keymaster"

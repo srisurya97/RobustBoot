@@ -88,3 +88,18 @@ k_unlock_ready() {
 k_unlock_mode() {
     _m=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rb\.unlock=//p' | tail -1); echo ${_m:-rw}
 }
+
+# --- Mounting a card or a drive: what RobustBoot opens, and how
+K_CARD_FS="vfat exfat ext4 f2fs ntfs"
+k_card_fs() { case " $K_CARD_FS " in *" $1 "*) return 0 ;; esac; return 1; }
+# FAT keeps long names as Unicode; the kernels' default shows them in Latin-1, any other script as "????" (such a file
+# cannot even be opened). exFAT, ext4 and f2fs are UTF-8 by themselves. NTFS: mainline's ntfs3 writes (a drive Windows
+# did not close cleanly only opens to read); 4.19's old driver can hardly write, so it only reads.
+# k_mount <type> <device> <folder>
+k_mount() {
+    case $1 in
+    vfat|msdos) mount -t vfat -o utf8 "$2" "$3" ;;
+    ntfs) mount -t ntfs3 "$2" "$3" 2>/dev/null || mount -t ntfs3 -o ro "$2" "$3" 2>/dev/null || mount -t ntfs -o ro,nls=utf8 "$2" "$3" ;;
+    *) mount -t "$1" "$2" "$3" ;;
+    esac
+}

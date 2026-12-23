@@ -77,7 +77,12 @@ static lv_obj_t *build_op(void) {
     /* a job this screen did not start (another one is shown instead) leaves no exit code here: over when its lock is gone */
     bool ended = !live || (op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0);
     if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
-    if (ended && !op_reloaded) { op_reloaded = true; model_reload(); }
+    if (ended && !op_reloaded) {
+        op_reloaded = true;
+        model_reload();
+        /* felt with the phone face down or in a pocket; a quick one (rename, delete a file) only when it failed */
+        if (live && !op_refused && (why[0] || !op_quick)) rb_buzz(why[0] ? RB_BUZZ_FAIL : RB_BUZZ_DONE);
+    }
 
     if (ended && live && op_quick && !op_refused && !why[0] && done[0]) {
         op_quick = false;
