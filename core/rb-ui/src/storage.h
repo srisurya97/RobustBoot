@@ -23,7 +23,7 @@ typedef struct {
 } rb_storage;
 
 typedef struct {
-    char name[128];
+    char name[256];
     bool dir;
     uint64_t size;
 } rb_entry;
