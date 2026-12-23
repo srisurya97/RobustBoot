@@ -1,7 +1,37 @@
 # A mainline kernel for RobustBoot (analysis, 2026-12-19)
 
+**Status 2026-12-23**: Linux 7.1.3 starts on santoni from RAM (`fastboot boot`), with the RobustBoot 0.5.8 ramdisk.
+Kernel: branch `robustboot-mainline` of github.com/srisurya97/linux, built with
+`families/xiaomi/mi8937/kernel-mainline/build.sh`. Image: `tools/host/build.sh mainline` (`tools/host/build.sh 4.19` for
+the releases' kernel): the same RobustBoot, the kernel is chosen by name.
+
+| Seen working on santoni | Not working, or not tried |
+|---|---|
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to the real /data: not tried (proven on a scratch image, "/data unlock" below) |
+| RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
+| all 8 cores with speed control, cores off and on | charging, USB host: not tried |
+| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, install, wipe, flash on this kernel: not tried |
+| battery level, temperatures, cable detection | kexec; the watchdog; ugg |
+| ready 4 s after the kernel starts | |
+| /data and its files unlocked, read-only: 7999 files the same as on 4.19 | |
+
+- Splash memory is at 0x90000000 (picture at 0x90001000) in the Android tree too; `splash_region@83000000` is only a name.
+- The bootloader leaves CPU cluster 0 (CPUs 1-4 here) on the 19.2 MHz crystal and its PLL without outputs. The clock
+  drivers knew neither: a loop took 78 s there instead of 1. Two patches in the kernel branch; worth offering to msm89x7.
+- Tests 3 and 4 froze the phone: a mistake in the first version of that patch (it used the clock's name before the
+  clock was registered: `clk_hw_get_name` in the saved crash log), not the PLL. Since then `oops=panic panic=10` and a watchdog started early.
+- The kernel waited 10 s for suppliers without a driver: `deferred_probe_timeout=1`. Init may now run before the eMMC is
+  found: rb-init.sh waits for it.
+- No computer saw the phone after some replugs: adbd reopens ep0, the kernel detaches the gadget, and rb-adbd.sh attached
+  it only once. Not a mainline problem: the 4.19 releases have the same script.
+- Wi-Fi: rb-wifi.sh starts the remoteproc with the modem partition's firmware. The driver gets no MAC address from this
+  bootloader: rb-wifi.sh keeps the one 4.19 uses in /cache/robustboot/wifi/address, else makes one from the serial number.
+- CPU, same image contents on both kernels: a loop 3.1 s (4.19: 3.2) on the fast cores and 4.0 s (4.1) on the others;
+  SHA-256 of 64 MB 1.80 s (1.81) and 2.30 s (2.31). The kernels number the cores differently: 0, 5-7 are fast here, 0-3 on 4.19.
+- Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery, and releases are built with 4.19.
+
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
-what would it cost? Nothing here is built or tested yet; facts marked *phone* were read from santoni (0.3.1, 4.19).
+what would it cost? The analysis below was written before the first build; facts marked *phone* were read from santoni (0.3.1, 4.19).
 
 ## Where mainline stands for this family
 | Source | What it has |
@@ -10,6 +40,11 @@ what would it cost? Nothing here is built or tested yet; facts marked *phone* we
 | [msm89x7-mainline/linux](https://github.com/msm89x7-mainline/linux), branch `msm89x7/7.1.3` (pushed 2026-12-14; what postmarketOS's `linux-postmarketos-qcom-msm89x7` builds) | `msm8940.dtsi`, `msm8940-xiaomi-santoni.dts`, `msm8940-xiaomi-ugg.dts`; santoni panel drivers (hx8394f-boe, ili9881c-ebbg, ili9881c-ebbgdjn); PMI8950 charger (`qcom-smbchg`) and fuel gauge (`pmi8994_fg`); WLED; modem, audio, GPU, Venus |
 
 The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both phones.
+
+**Official Linux 7.4 instead of the fork (compared 2026-12-23, not built)**. It has the MSM8937 base, clocks, pins, Wi-Fi
+and backlight drivers. To carry ourselves: `msm8940.dtsi` (small), the santoni and ugg trees, the CPU PLL nodes (without them no
+CPU speed control), charger and fuel gauge drivers (`qcom-smbchg`, `pmi8994_fg`), and our own patches. Five of our files need
+adapting: 7.3 moved `fs/crypto/inline_crypt.c` into `block.c`. The fork's newest is a 7.3 development branch; 7.1 no longer gets fixes.
 
 ## What RobustBoot needs, on mainline (README "Hardware RobustBoot uses")
 | Need | 4.19 today | Mainline (fork 7.1.3) | Work for RobustBoot |
@@ -26,7 +61,7 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 | Battery % and charging | ✅ | smbchg + fg (fork only) | battery path names |
 | Brightness | LED class `lcd-backlight` | backlight class (`qcom-wled`) | `DISPLAY_BRIGHTNESS_PATH` |
 | kexec "Start it now" | 4.19 → 4.19 ✅ | mainline → Android 4.19: unknown | see "Starting systems" |
-| /data unlock (later) | QSEECOM, Keymaster | **no QSEECOM in mainline** | not possible on mainline |
+| /data unlock | QSEECOM, Keymaster | no `/dev/qseecom` | done: "/data unlock" below |
 | pstore logs | ramoops ✅ | ramoops ✅ | the blind first test relies on it |
 
 ## Display: the main choice
@@ -50,9 +85,41 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 - Starting another mainline system (postmarketOS) by kexec should be the easy case.
 
 ## /data unlock
-Mainline has no QSEECOM driver for MSM8937-era TrustZone apps, so the Keymaster path in docs/UNLOCK.md cannot run on
-a mainline RobustBoot. Options: keep 4.19 RobustBoot for unlocking (as 0.2.1 is kept now), or kexec into a 4.19
-RobustBoot only for an unlock. A mainline RobustBoot is a second build, not a replacement, until that is solved.
+Works since 2026-12-23 (read-only). The isolated unlock module (`/rb/unlock`: a chroot with the installed Android's own
+qseecomd, Keymaster and time_daemon) runs unchanged; the kernel side is ours, in the kernel branch:
+
+| Piece | What it is |
+|---|---|
+| `drivers/firmware/qcom/qcom_qseecom_dev.c` (`QCOM_QSEECOM_DEV`) | `/dev/qseecom` and `/dev/ion`: nine of the 4.19 driver's 35 commands, those the unlock uses (recorded on 4.19). No loading of apps: the bootloader has loaded Keymaster |
+| `drivers/md/dm-default-key.c` | Android's metadata encryption, for 7.1's `blk_crypto_submit_bio()` |
+| `BIO_SKIP_DEFAULT_KEY` | the contents of encrypted files are not encrypted a second time: set by fscrypt and by f2fs for raw moves, copied to clones and to the software fallback's bios |
+| configuration | SELinux, binder, f2fs with security labels, quota, verity, unicode as in 4.19 |
+
+Found on the way:
+- TrustZone answers -1 to a command it does not know. 4.19 calls that "not supported" and tries the older one; mainline
+  calls it an I/O error. Without the older one no listener is registered, and Keymaster answers -8, then -24.
+- With "whitelist" (feature 15, present here) commands go out as number 6 with an empty buffer table.
+- RPMB needs the crypto engine's clocks: on as long as `/dev/qseecom` is open.
+- A listener's buffer is never given back when TrustZone refuses to unregister it.
+
+**Writing, on a scratch image (2026-12-23)**: `tools/device/fs-crypt-test`, a 300 MB f2fs on the SD card with Android's
+layers and options (metadata encryption, fscrypt v2 with IV_INO_LBLK_64), random test keys. Turns: 4.19, 7.1, 4.19, 7.1,
+4.19; each kernel checked all files of the one before, then changed them against a model in memory (writes, appends,
+direct, mapped and atomic writes, truncates, holes, deletes, renames, links).
+
+| Check | Result |
+|---|---|
+| files written by the other kernel, four hand-overs, both ways | all right (41, 46, 41 and 42 in the encrypted folder, as many in the plain one) |
+| f2fs moving blocks, with the file key and without it (18 rounds on 7.1) | all right |
+| power cut simulated on 7.1, recovered by 4.19 (twice), and the other way (once) | all fsynced data there |
+| fsck.f2fs by 4.19 at the end | clean |
+| marker text searched in the raw image | none; found behind the metadata key, as it should be |
+| discards on 7.1, image in RAM | all right, no error, blocks given back |
+
+Seen in 7.1's log: "checkpoint was blocked for ... ms" with a call trace is f2fs reporting a slow card, not a fault.
+`image.sh` still starts with `rb.unlock=ro` (mapping and mount read-only; the lock on the partition itself only lasts
+until rb-do.sh ends). Not tried: the real /data read-write, a PIN on mainline, the data of a second Android, ugg, a
+full file system, hours of use.
 
 ## Size and the bootloader's limits
 A RobustBoot-only mainline config (no audio, camera, GPU, modem, Venus) should be no larger than today's 4.19

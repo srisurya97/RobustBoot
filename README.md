@@ -57,6 +57,7 @@ See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/POR
 | `tools/lib/device.sh` | the profile API every tool uses (load, validate, partition classes, phone verification) |
 | `tools/host/rb-backup.sh` | RBF backup over adb: `rb-backup.sh <vendor/codename> <serial> <dir>` |
 | `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device (one kernel per family) |
+| `tools/host/build.sh` | screens and family image in one go, with the kernel you name: `4.19` (releases) or `mainline` (experimental) |
 | `tools/host/make-image.sh` | builds a device's RobustBoot image, or one image for a whole family |
 | `tools/device/collect-facts.sh` | read-only facts from a phone, for a new profile |
 | `tools/rb-tools/` | static upstream tools per CPU target, and the on-device test |

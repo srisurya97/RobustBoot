@@ -2214,6 +2214,9 @@ op_unlock_data() {
         say "step Mounting the new, empty /data"
         if mount_plain_data $ud; then end="/data is mounted (new and not encrypted yet)"; else bad="the new /data does not mount (see the log)"; fi
     elif ! grep -q " /data " /proc/mounts; then
+        [ -e /dev/qseecom ] || fail "this kernel ($(uname -r | cut -d- -f1)) has no way to the phone's TrustZone yet: /data stays locked"
+        # rb.unlock=ro: a kernel whose writing to an encrypted /data is not proven yet (mainline): look only
+        case " $(cat /proc/cmdline) " in *" rb.unlock=ro "*) export RB_UNLOCK_RO=1; say "ok read-only on this kernel" ;; esac
         say "step Unlocking with the installed Android's Keymaster"
         if unlock_env mount && grep -q " /data " /proc/mounts; then
             if [ ! -s /tmp/rb-data-locked ]; then end="/data and its files are unlocked"

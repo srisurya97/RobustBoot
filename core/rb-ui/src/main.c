@@ -436,7 +436,9 @@ int main(int argc, char **argv) {
     lv_display_t *d = lv_linux_fbdev_create();
     lv_linux_fbdev_set_file(d, fb);
     /* LVGL's XRGB8888 is B,G,R,X in memory; an RGBX_8888 panel (R,G,B,X) needs red and blue swapped */
-    lv_linux_fbdev_set_swap_rb(d, !strcmp(fbfmt, "RGBX_8888"));
+    /* (a 24-bit one, the bootloader's under a mainline kernel, says its order itself: LVGL has read it) */
+    if (lv_display_get_color_format(d) != LV_COLOR_FORMAT_RGB888)
+        lv_linux_fbdev_set_swap_rb(d, !strcmp(fbfmt, "RGBX_8888"));
     /* msm MDSS framebuffers only show new pixels after a display update request */
     lv_linux_fbdev_set_force_refresh(d, true);
     lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(0x3b82f6), lv_color_hex(0x22c55e), true,

@@ -50,6 +50,10 @@ $B sed -n 's/^DISK=//p' /rb/device.env | $B sed 's#.*/##' > /rb/disk
 # /proc/sys/kernel/hotplug is ignored. Device events come over netlink instead (busybox uevent, like Android's
 # ueventd); it is started before the coldplug, so nothing in between is missed.
 $B uevent /rb/init/rb-hotplug.sh </dev/null >/dev/null 2>&1 &
+# A kernel may start init before it has found the phone's own disk (mainline does, by 2 s): the links, the write guard
+# and super below need its partitions. 10 s at most, so a phone with a dead disk still gets its screen and adb.
+w=0; while [ $w -lt 100 ] && [ ! -e /sys/class/block/$($B cat /rb/disk)p1 ]; do $B usleep 100000; w=$((w + 1)); done
+[ $w = 0 ] || T "waited for the disk: $((w / 10)).$((w % 10)) s"
 for u in /sys/class/block/*/uevent; do
     ( . "$u" 2>/dev/null; RB_COLDPLUG=1 ACTION=add SUBSYSTEM=block DEVNAME=$DEVNAME PARTNAME=$PARTNAME $B sh /rb/init/rb-hotplug.sh )
 done

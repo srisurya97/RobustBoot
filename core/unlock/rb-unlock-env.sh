@@ -317,6 +317,8 @@ mount_data() {
     [ "$(wc -c < $key 2>/dev/null)" = 64 ] || { rm -f $key; down; fail "Keymaster did not give the metadata key"; }
     # an update's checkpoint Android has not committed yet: a read-write mount would settle it behind Android's back
     ro=""; [ -e /tmp/md/vold/checkpoint ] && { ro=ro; log "Android has an unfinished checkpoint: /data read-only"; }
+    # RB_UNLOCK_RO=1: look only; the partition itself is locked in the kernel too
+    [ -z "$RB_UNLOCK_RO" ] || { ro=ro; $B blockdev --setro $ud && [ "$($B blockdev --getro $ud)" = 1 ] || fail "cannot lock $OSD"; }
     node=$("$UNLOCK/rb-dmkey" map $DMN $ud $key $ro); rm -f $key
     [ -n "$node" ] || { down; fail "cannot map userdata"; }
     i=0; while [ ! -b "$node" ] && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
