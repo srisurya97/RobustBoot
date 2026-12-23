@@ -12,6 +12,9 @@
 # with a dead disk still gets its screen and adb. Prints the wait, in tenths of a second.
 k_wait_disk() {   # disk (mmcblk0)
     _w=0; while [ $_w -lt 100 ] && [ ! -e /sys/class/block/${1}p1 ]; do /rb/bin/busybox usleep 100000; _w=$((_w + 1)); done
+    # The first partition is there, the others may still be coming (7.4: 32 of 51 at this point, and no userdata for the
+    # unlock). The kernel keeps the disk locked while it reads the table: opening it returns when all are there.
+    /rb/bin/busybox dd if=/dev/$1 of=/dev/null bs=512 count=1 2>/dev/null
     echo $_w
 }
 # The SD card slot. Android's sdhci-msm adds only the boot disk's controller by itself and waits for this; Linux adds all

@@ -51,7 +51,11 @@ case $KERNEL in
 "${KERNEL_VERSION:-}") KERNEL=$KDIST/robustboot/$KERNEL_TARGET ;;
 mainline)
     ML=$(rb_file kernel-mainline/source.env); [ -n "$ML" ] || { echo "$DEV has no mainline kernel"; exit 1; }
-    . "$ML"; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline-$MAINLINE_VERSION/$BOOT_KERNEL_FORMAT ;;
+    . "$ML"; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline-$MAINLINE_VERSION/$BOOT_KERNEL_FORMAT
+    # The last kernel compiled may be another branch's trial: only the commit source.env names goes into an image
+    KV=$(cat "$KDIST/mainline-$MAINLINE_VERSION/version.txt" 2>/dev/null || echo none); KG=${KV##*-g}
+    case $MAINLINE_REV in "$KG"*) ;; *) [ -n "${RB_ANY_KERNEL:-}" ] || {
+        echo "the compiled kernel is $KV, but this RobustBoot needs ${MAINLINE_REV:0:12}: run kernel-mainline/build.sh (a trial on purpose: RB_ANY_KERNEL=1)"; exit 1; } ;; esac ;;
 esac
 [ -f "$KERNEL" ] || { echo "no kernel $KERNEL"; exit 1; }
 echo "kernel: $KERNEL"
