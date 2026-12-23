@@ -675,6 +675,9 @@ df_mount0() { awk -v f="$1" 'index(f, $2 "/") == 1 && length($2) > l {l = length
 zip_ahead() {
     ahead=""; [ -z "$TITLE" ] || return 0   # sideload: the zip comes from the computer piece by piece
     [ $(( $(stat -c %s "$1") / 1024 + 600000 )) -lt $(awk '/^MemAvailable/ {print $2}' /proc/meminfo) ] || return 0
+    # its end first: on FAT that reads the file's whole chain. The installer starts there, and waited 55 s for those few
+    # blocks behind the reading ahead (2026-12-24)
+    tail -c 65536 "$1" > /dev/null
     $BB dd if="$1" of=/dev/null bs=1048576 2>/dev/null &
     ahead=$!
 }
