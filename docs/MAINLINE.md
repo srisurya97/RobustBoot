@@ -82,15 +82,17 @@ codeberg.org/msm89x7-mainline/linux.
   0.90 GHz) until something switches them; at these, eight CPUs calculated 12 minutes without an error.
 - `aoss-thermal` switches the phone off at 85 degrees and nothing slowed it down before: seen in the log. Slowing at 72 degrees is in the
   tree now, not tried yet.
-- The first voltage driver (`robustboot-mainline-7.4-wip`) froze santoni at its start. It had **MSM8937's** memory timing registers and
-  values; MSM8940 has others (read from santoni's tree in the 4.19 kernel). Wrong timing breaks the CPUs' own caches at once.
-  The watchdog did not restart the phone: probably because its reset is carried out by TrustZone, on the same CPUs.
-- Kernel branch `robustboot-mainline-7.4-cpu`: the corrected driver (`qcom-msm8940-apc.c`). With this phone's fuses it gives
-  1.180 and 1.265 V (Android: 1.165 and 1.260), at most 1.35 for any chip. It checks the timing registers first and does nothing if
-  they are not as the bootloader leaves them.
+- The first voltage driver froze santoni (a hung-task message in the log of the next start showed why): its `set_voltage_sel()` called
+  `regulator_set_voltage()` on the supply under it, and cpufreq of the two CPU clusters (`sugov:0`, `sugov:1`) took the regulator
+  locks in opposite orders: a deadlock. The kernel was alive, so the watchdog had no reason to restart it. A second mistake, found on
+  the way: it had MSM8937's memory timing registers; MSM8940 has others (read from santoni's tree in the 4.19 kernel).
+- Kernel branch `robustboot-mainline-7.4-cpu`: the driver again (`qcom-msm8940-apc.c`), built, not started yet. The regulator core moves the
+  supply, the driver only the memory timing. With this phone's fuses it gives 1.180 and 1.265 V (Android: 1.165 and 1.260), at most
+  1.35 for any chip. A restart from 4.19 can leave the turbo timing: it is accepted and set back to nominal; anything unknown is not
+  touched.
 - **Order of the trials, someone next to the phone, from RAM, one change each** (`build/test-day/`): 1 safe speeds and cooling
-  (this branch); 2 the 400 MHz step (first commit of `-cpu`); 3 the voltage driver (`-cpu`, with
-  `CONFIG_REGULATOR_QCOM_MSM8940_APC=y`). Each: `smoke.sh`, then all CPUs busy for 20 minutes with results compared, below 85 degrees.
+  (this branch); 2 the 400 MHz step (first commit of `-cpu`); 3 the voltage driver (`-cpu`:
+  `RB_TRIAL=cpu kernel-mainline/build.sh`, which has folders of its own, then `RB_TRIAL=cpu kernel-mainline/image.sh`). Each: `smoke.sh`, then all CPUs busy for 20 minutes with results compared, below 85 degrees.
 - **Do not use the 7.4 in recovery for backup, install or wipe before these are tried.**
 
 ### Who wrote what
