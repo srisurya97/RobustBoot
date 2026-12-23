@@ -39,6 +39,9 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, SIG_IGN);
     setsid();
+    /* kexec: the display must still run when the next kernel takes over (as the bootloader leaves it). It goes off when
+     * the last program using it ends: held open here, past rb-ui's end */
+    if (!strcmp(r, "kexec") && open("/dev/graphics/fb0", O_RDWR) < 0) open("/dev/fb0", O_RDWR);
     sync();
     kill(-1, SIGTERM);   /* everything but init and us */
     usleep(500000);

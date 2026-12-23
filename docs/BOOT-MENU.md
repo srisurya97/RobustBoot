@@ -69,10 +69,15 @@ Why kexec had failed on santoni since 2026-12-15, one test each:
 | the next kernel resets 0.1 s into its start, right after `scm call IOMMU_SECURE_PTBL_INIT failed` (-8) | the 4.19 kernel had given TrustZone memory for secure IOMMU page tables: locked until a cold start, and free RAM to the next kernel. Whether it was touched depended on where it lay: some starts worked, large ramdisks failed | RobustBoot's 4.19 does not ask for them (kernel patch 0003); mainline never did |
 | the next kernel resets when it powers up Wi-Fi | the Wi-Fi chip runs on its own and was still on | only a fresh start hands over, see below |
 | mainline: the next kernel's ramdisk is damaged now and then | the USB controller stayed on the bus and wrote received data into memory (chipidea has no shutdown) | `rb-reboot kexec` takes the gadget off the controller first |
+| EvoX's kernel runs, but no picture: surfaceflinger restarts for ever, or a panic in `mdss_dsi_wait4active_region` | the display was off at the jump. The next kernel can only go on from a running one | the display stays on, black, reading no memory (patch 0004; `rb-reboot` holds it open). Mainline never touches it |
 | mainline refused: "this phone's device tree suits 7.4 kernels" | the running tree was passed on | `rb-fdt` takes the system's own tree for this phone and fills in what the bootloader would |
 
 The watchdog also gets one longer period for the jump (patch 0002, a precaution): it stays on, so a system that hangs
 while starting still ends in a restart, back to RobustBoot.
+
+Tested on santoni 2026-12-23 with EvoX (4.19.325), three starts each from RobustBoot's 4.19 and from mainline 7.4: start
+finished after 54-60 s, lock screen drawn, screen off and on, Wi-Fi on, no display fault in the log; boot and recovery
+had the same sha256 before and after each. Not tried: a SIM, a day of use, Sailfish (3.18), ugg.
 
 **A fresh start.** After /data was unlocked or Wi-Fi was on, RobustBoot writes the choice to `/cache/robustboot/start-next`,
 restarts itself and starts the system first thing. At power-up remembered Wi-Fi waits until the menu is left for Home.
