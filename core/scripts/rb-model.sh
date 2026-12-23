@@ -159,7 +159,7 @@ if [ -n "$sd_dev" ]; then
             [ -e "$pp/partition" ] || continue
             pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); item_part "$pn" && continue
             d=/dev/block/$(basename $pp); t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
-            case $t in vfat|exfat|ext4|f2fs) mount -t $t $d "$STORAGE_SD" 2>/dev/null && break ;; esac
+            k_card_fs "$t" && k_mount $t $d "$STORAGE_SD" 2>/dev/null && break
         done
     fi
 fi
@@ -185,7 +185,7 @@ for bd in /sys/block/mmcblk* /sys/block/sd*; do
         pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); [ -n "$pn" ] || pn=$(basename $pp)
         item_part "$pn" && continue
         t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
-        case $t in vfat|exfat|ext4|f2fs) mkdir -p /mnt/rb/$pn; mount -t $t $d /mnt/rb/$pn 2>/dev/null || rmdir /mnt/rb/$pn ;; esac
+        k_card_fs "$t" && { mkdir -p /mnt/rb/$pn; k_mount $t $d /mnt/rb/$pn 2>/dev/null || rmdir /mnt/rb/$pn; }
     done
 done
 # what was mounted by hand (Partitions, Mount: rb-do.sh) is listed wherever it is mounted, a system's partition too

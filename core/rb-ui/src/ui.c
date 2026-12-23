@@ -11,6 +11,8 @@
 #include <sys/wait.h>
 #include <dirent.h>
 #include "touch.h"
+#include "vibrate.h"
+#include "remote.h"
 #include "orient.h"
 #include "settings.h"
 #include "adb.h"

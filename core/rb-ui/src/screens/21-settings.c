@@ -80,8 +80,8 @@ static void screen_off_tick(lv_timer_t *t) {
 }
 static const char *const REVERT_KEYS[] = {"accent", "orientation", "brightness", "screen_off",
                                            "install_wipe_cache", "install_reboot", "bootmenu_show", "bootmenu_wait",
-                                           "bootmenu_remember"};
-static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "30", "1"};
+                                           "bootmenu_remember", "vibrate", "vibrate_strength"};
+static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "30", "1", "1", "medium"};
 static void defaults_cb(lv_event_t *e) {
     (void)e;
     for (size_t i = 0; i < sizeof REVERT_KEYS / sizeof REVERT_KEYS[0]; i++) rb_setting_set_str(REVERT_KEYS[i], REVERT_VALS[i]);
@@ -91,6 +91,16 @@ static void defaults_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_SETTINGS);
 }
 
+/* Each tap steps to the next strength, and is felt with it */
+static const char *const VIB_V[3] = {"medium", "strong", "light"};   /* the first is the default */
+static const char *const VIB_L[3] = {"Medium", "Strong", "Light"};
+static const cycle_def VIB_LEVEL = {"vibrate_strength", VIB_V, VIB_L, 3};
+static void vib_level_cb(lv_event_t *e) {
+    (void)e;
+    rb_setting_set_str(VIB_LEVEL.key, VIB_LEVEL.vals[(cycle_index(&VIB_LEVEL) + 1) % VIB_LEVEL.n]);
+    rb_buzz(RB_BUZZ_DONE);
+    lv_async_call(go_now, (void *)(intptr_t)current);
+}
 static void lock_settings(lv_obj_t *s);
 static void orientation_cb(lv_event_t *e) {
     rb_setting_set_int("orientation", (int)(intptr_t)lv_event_get_user_data(e));
@@ -156,6 +166,17 @@ static lv_obj_t *build_settings(void) {
     section(ci, "INSTALL");
     setting_switch(ci, "Wipe caches after an install", NULL, "install_wipe_cache", 0);
     setting_switch(ci, "Restart after an install", NULL, "install_reboot", 0);
+
+    if (!live || rb_buzz_there()) {
+        lv_obj_t *cv = card(s);
+        section(cv, "VIBRATION");
+        setting_switch(cv, "Vibrate", "On touch, and when an operation ends: one long buzz, or three short ones if it "
+                       "failed", "vibrate", 1);
+        lv_obj_t *vr = value_row(cv, "Strength", VIB_LEVEL.labels[cycle_index(&VIB_LEVEL)]);
+        lv_obj_set_clickable(vr, true);
+        mark_control(vr);
+        lv_obj_add_event_cb(vr, vib_level_cb, LV_EVENT_CLICKED, NULL);
+    }
 
     lv_obj_t *c = card(s);
     section(c, "DISPLAY");

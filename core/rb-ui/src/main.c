@@ -12,6 +12,8 @@
 #include "orient.h"
 #include "settings.h"
 #include "touch.h"
+#include "vibrate.h"
+#include "remote.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -239,6 +241,11 @@ static void hid_read(void) {
         if (r < 0 && errno == ENODEV) { hid_drop(i); i--; }
     }
 }
+/* A tap that did something is felt: what LVGL counts as a click on something that can be pressed (no scrolling) */
+static void tap_buzz(lv_event_t *e) {
+    lv_obj_t *o = lv_event_get_param(e);
+    if (o && lv_obj_is_clickable(o) && lv_obj_get_event_count(o)) rb_buzz(RB_BUZZ_TAP);
+}
 static void mouse_read(lv_indev_t *in, lv_indev_data_t *d) {
     hid_read();
     if (m_seen) {
@@ -449,6 +456,8 @@ int main(int argc, char **argv) {
     }
     if (touch) {
         lv_indev_t *in = rb_touch_create(touch);   /* touch.c: quick taps are not lost */
+        rb_buzz_open();
+        if (in) lv_indev_add_event_cb(in, tap_buzz, LV_EVENT_CLICKED, NULL);
         if (in && getenv("RB_UI_DEBUG")) lv_timer_create(debug_touch, 50, in);
     }
     rb_orient_apply();
@@ -458,6 +467,7 @@ int main(int argc, char **argv) {
     if (getenv("RB_UI_BENCH")) return bench();
     keys_open(touch);
     hid_start(touch);
+    rb_remote_start(fb, !strcmp(fbfmt, "RGBX_8888"));   /* the screen on a computer, through adb */
     {   /* (the keypad also carries USB keyboards, so it exists even without the phone's keys) */
         lv_indev_t *kin = lv_indev_create();
         lv_indev_set_type(kin, LV_INDEV_TYPE_KEYPAD);
