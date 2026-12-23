@@ -6,7 +6,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ $# -ge 1 ] || { sed -n 2,6p "$0"; exit 2; }
-K=$1 F=${2:-xiaomi/mi8937}; B=$(cd ../build && pwd); V=$(cat VERSION)
+K=$1 F=${2:-$(cd families && ls -d */*/family.env | sed 's,/family.env,,')}   # one family: no need to name it
+[ -f "families/$F/family.env" ] || { echo "which family? $F"; exit 1; }
+B=$(cd ../build && pwd); V=$(cat VERSION)
 M=$(sed -n 's/^RB_TOOLS_MARCH=//p' "families/$F/family.env" | tr -d '"')
 docker run --rm -v rb-tools-work:/work -v "$PWD:/rb:ro" -v "$B/rb-ui-out:/out" -e OUT=/out -e RB_TOOLS_MARCH="$M" \
     -e RB_VERSION="$V" -e RB_BUILD="$(git rev-parse --short HEAD)$(git diff --quiet HEAD || echo +), $(date +%F)" \
