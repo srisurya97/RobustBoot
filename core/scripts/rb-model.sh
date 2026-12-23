@@ -18,6 +18,7 @@ PATH=$BBDIR:$PATH
 stage() { [ -n "$RB_START" ] && echo "$*" > /tmp/rb-start.status; }
 slog() { [ -n "$RB_START" ] || return 0; read -r up _ < /proc/uptime; echo "[$up] $*" >> /tmp/rb-start.log; }
 . /rb/device.env
+. /system/bin/rb-kernel.sh
 PCONF=/rb/partitions.conf
 ITEMS=/cache/robustboot/items
 SET=/cache/robustboot/settings.conf
@@ -140,9 +141,9 @@ echo "backup_dir=$BK"
 echo "today=$(date +%F)"
 echo "time=$(date +%H:%M)"
 echo "timezone=$(date +%Z)"
-bat=/sys/class/power_supply/battery   # mainline kernels: each driver's own name, found by its type
-[ -d $bat ] || bat=$(dirname "$(grep -lx Battery /sys/class/power_supply/*/type 2>/dev/null | head -1)")
+bat=$(k_battery)
 echo "battery=$(cat $bat/capacity 2>/dev/null || echo 0)"
+[ -n "$bat" ] && echo "battery_file=$bat/capacity"   # the status bar reads it by itself
 ls /sys/fs/pstore/console-ramoops* >/dev/null 2>&1 && echo "pstore=Last boot's log saved" || echo "pstore=No log from the last boot"
 # A partition a boot item uses is never storage: the recovery mounts the SD card's first partition at the SD path
 # whatever it is (after a multi-boot install: another system's own). Unmounted, and a free partition with an ordinary

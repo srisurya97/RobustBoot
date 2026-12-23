@@ -18,6 +18,7 @@
 #   WIFI_IFACE           the interface (wlan0)
 B=/rb/bin
 . /rb/device.env
+. /system/bin/rb-kernel.sh
 IF=${WIFI_IFACE:-wlan0}
 ST=/tmp/rb-wifi.state
 CONF_DIR=/cache/robustboot/wifi
@@ -62,34 +63,7 @@ start_pronto() {
             [ -f "$src" ] && { cp "$src" $FW/fw/wlan/prima/$f; break; }
         done
     done
-    echo -n $FW/fw > /sys/module/firmware_class/parameters/path
-    if [ ! -e /dev/wcnss_wlan ]; then   # a mainline kernel: the core is a remoteproc, the driver (wcn36xx) follows it
-        for r in /sys/class/remoteproc/*; do
-            case "$(cat $r/firmware 2>/dev/null)" in wcnss*) ;; *) continue ;; esac
-            [ "$(cat $r/state)" = running ] || echo start > $r/state 2>>$LOG || fail "the Wi-Fi core did not start"
-            return
-        done
-        fail "this kernel has no driver for the Wi-Fi core"
-    fi
-    # Opening the control node boots the WCNSS core (its firmware); the driver starts when fwpath is written
-    ( exec 3<>/dev/wcnss_wlan; sleep 4 ) 2>>$LOG &
-    sleep 1
-    echo sta > /sys/module/wlan/parameters/fwpath 2>>$LOG
-}
-
-# The interface's address. Android kernels' driver finds it by itself: it is kept in $CONF_DIR/address. Mainline's gets
-# none from this bootloader (all zeros, and the interface does not start): it is given the kept one, so the router
-# knows the phone again, or else a fixed one made from the serial number (02: = given locally, not by a maker).
-own_address() {
-    a=$(cat /sys/class/net/$IF/address 2>/dev/null)
-    case $a in
-    00:00:00:00:00:00)
-        a=$(cat $CONF_DIR/address 2>/dev/null)
-        [ -n "$a" ] || a=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.serialno=//p' | $B/busybox sha256sum |
-                           sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/')
-        $B/busybox ifconfig $IF hw ether $a 2>>$LOG || fail "cannot give $IF an address" ;;
-    ??:??:??:??:??:??) [ "$(cat $CONF_DIR/address 2>/dev/null)" = "$a" ] || echo "$a" > $CONF_DIR/address ;;
-    esac
+    why=$(k_wcnss_start $FW/fw $LOG) || fail "$why"
 }
 
 op_on() {
@@ -106,7 +80,7 @@ op_on() {
         up || fail "the Wi-Fi chip did not start (see /tmp/rb-wifi.log)"
     fi
     mkdir -p $CONF_DIR $CTRL; chmod 700 $CONF_DIR
-    own_address
+    why=$(k_wifi_address $IF $CONF_DIR/address $LOG) || fail "$why"
     $B/busybox ifconfig $IF up || fail "cannot bring $IF up"
     [ -f $CONF ] || printf 'ctrl_interface=%s\nupdate_config=1\nap_scan=1\n' $CTRL > $CONF
     chmod 600 $CONF

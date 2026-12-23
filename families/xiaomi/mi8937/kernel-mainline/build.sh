@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # Build the mainline kernel (experimental). On the host: families/xiaomi/mi8937/kernel-mainline/build.sh
-# Source: the Docker volume rb-mainline, /k/linux (our fork, source.env). Result: ../build/kernel-dist/xiaomi/mi8937/mainline
+# Source: the Docker volume rb-mainline, /k/linux-<version> (our fork, source.env); result:
+# ../build/kernel-dist/xiaomi/mi8937/mainline-<version>. Nothing is shared with the 4.19 build but the base image.
 set -euo pipefail
-if [ ! -d /k/linux ]; then
-  RB=$(cd "$(dirname "$0")/../../../.." && pwd); D="$RB/../build/kernel-dist/xiaomi/mi8937/mainline"; mkdir -p "$D"
-  exec docker run --rm -v rb-mainline:/k -v "$RB:/rb:ro" -v "$D:/dist" robustboot-kernel:1 bash /rb/families/xiaomi/mi8937/kernel-mainline/build.sh
+. "$(dirname "$0")/source.env"
+if [ ! -d /k ]; then
+  RB=$(cd "$(dirname "$0")/../../../.." && pwd); D="$RB/../build/kernel-dist/xiaomi/mi8937/mainline-$MAINLINE_VERSION"; mkdir -p "$D"
+  exec docker run --rm -v rb-mainline:/k -v "$RB:/rb:ro" -v "$D:/dist" "$MAINLINE_IMAGE" bash /rb/families/xiaomi/mi8937/kernel-mainline/build.sh
 fi
-H=$(cd "$(dirname "$0")" && pwd); . "$H/source.env"
-cd /k/linux; O=/k/out; mkdir -p $O
+H=$(cd "$(dirname "$0")" && pwd)
+S=/k/linux-$MAINLINE_VERSION; O=/k/out-$MAINLINE_VERSION; mkdir -p $O
+[ -d $S ] || git clone -q --depth 50 -b "$MAINLINE_BRANCH" "$MAINLINE_GIT" $S
+cd $S
 M=(make -j"$(nproc)" O=$O ARCH=arm64 LLVM=1 KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)
-"${M[@]}" msm8916_defconfig >/dev/null
+cp "$H/base.config" $O/.config   # a whole configuration, as `make savedefconfig` writes it
 scripts/kconfig/merge_config.sh -m -O $O $O/.config "$H/robustboot-mainline.config" >/dev/null
 "${M[@]}" olddefconfig >/dev/null; "${M[@]}" mod2noconfig >/dev/null
+( cd $S; sed -nE 's/^\s*(menu)?config\s+([A-Za-z0-9_]+).*/\2/p' $MAINLINE_CHIP_LISTS ) | sort -u |
+  grep -vxF "$(tr ' ' '\n' <<< "$MAINLINE_CHIP_KEEP")" | sed 's/.*/# CONFIG_& is not set/' > $O/chips-off
+scripts/kconfig/merge_config.sh -m -O $O $O/.config $O/chips-off >/dev/null
+"${M[@]}" olddefconfig >/dev/null
 lost=0
 while read -r l; do
   case $l in
