@@ -45,14 +45,13 @@ for m in $MEMBERS; do
 done
 rb_load_device "$first"   # the shared values (header, CPU, family files) come from here
 RAMDISK_END_MAX=$ENDMAX
-HEADER_CMDLINE=$BOOT_CMDLINE; LABEL_PREFIX=$(cat VERSION)
+LABEL_PREFIX=$(cat VERSION)
 KDIST=../build/kernel-dist/${RB_FAMILY:-$RB_DEVICE_ID}
 case $KERNEL in
 "${KERNEL_VERSION:-}") KERNEL=$KDIST/robustboot/$KERNEL_TARGET ;;
 mainline)
     ML=$(rb_file kernel-mainline/source.env); [ -n "$ML" ] || { echo "$DEV has no mainline kernel"; exit 1; }
-    . "$ML"; HEADER_CMDLINE=$MAINLINE_CMDLINE; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline-$MAINLINE_VERSION/$BOOT_KERNEL_FORMAT
-    [ ${#HEADER_CMDLINE} -le 511 ] || { echo "MAINLINE_CMDLINE: more than 511 characters"; exit 1; } ;;
+    . "$ML"; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline-$MAINLINE_VERSION/$BOOT_KERNEL_FORMAT ;;
 esac
 [ -f "$KERNEL" ] || { echo "no kernel $KERNEL"; exit 1; }
 echo "kernel: $KERNEL"
@@ -180,15 +179,14 @@ rb_load_device "$first"; RAMDISK_END_MAX=$ENDMAX
 LABEL="$LABEL_PREFIX $(date -u +%y%m%d%H%M)"
 [ ${#LABEL} -le 16 ] || { echo "version label too long: $LABEL"; exit 1; }
 echo "$LABEL" > "$R/rb/label.txt"
-# How RobustBoot knows its own image in recovery and boot: those hold the releases' kernel, whichever one this image has
-# (rb-kexec-boot.sh takes it off /proc/cmdline too: to be solved before kexec from a mainline image)
+# How RobustBoot knows its own image in recovery and boot, whichever kernel it has
 echo "$BOOT_CMDLINE" > "$R/rb/own-cmdline.txt"
 # Wireless adb is on offer. (A build whose adbd cannot serve adb over the network writes the reason to
 # /rb/no-wireless-adb: the ADB screen then shows it instead of a switch that would do nothing.) 2026-12-19: rb-tools'
 # adbd answers adb over TCP (tested in an arm64 container, with and without its USB side); the on-phone tests that
 # had failed connected from inside the phone through adbd itself (adb forward, nc in adb shell).
 
-BOOTIMG_CMDLINE="$HEADER_CMDLINE" BOOTIMG_NAME="$LABEL" python3 tools/host/bootimg.py create "$OUT" "$KERNEL" "$R" \
+BOOTIMG_CMDLINE="$BOOT_CMDLINE" BOOTIMG_NAME="$LABEL" python3 tools/host/bootimg.py create "$OUT" "$KERNEL" "$R" \
     "$BOOT_PAGESIZE" "$BOOT_KERNEL_ADDR" "$BOOT_RAMDISK_ADDR" "$BOOT_TAGS_ADDR"
 python3 tools/host/bootimg.py info "$OUT"
 echo "ramdisk: $(du -sk "$R" | cut -f1) KiB unpacked"

@@ -6,15 +6,19 @@ set -euo pipefail
 . "$(dirname "$0")/source.env"
 if [ ! -d /k ]; then
   RB=$(cd "$(dirname "$0")/../../../.." && pwd); D="$RB/../build/kernel-dist/xiaomi/mi8937/mainline-$MAINLINE_VERSION"; mkdir -p "$D"
-  exec docker run --rm -v rb-mainline:/k -v "$RB:/rb:ro" -v "$D:/dist" "$MAINLINE_IMAGE" bash /rb/families/xiaomi/mi8937/kernel-mainline/build.sh
+  docker image inspect "$MAINLINE_IMAGE" >/dev/null 2>&1 || docker build -t "$MAINLINE_IMAGE" - < "$(dirname "$0")/Dockerfile"
+  exec docker run --rm -v "${RB_MAINLINE_VOLUME:-rb-mainline}:/k" -v "$RB:/rb:ro" -v "$D:/dist" "$MAINLINE_IMAGE" bash /rb/families/xiaomi/mi8937/kernel-mainline/build.sh
 fi
 H=$(cd "$(dirname "$0")" && pwd)
 S=/k/linux-$MAINLINE_VERSION; O=/k/out-$MAINLINE_VERSION; mkdir -p $O
 [ -d $S ] || git clone -q --depth 50 -b "$MAINLINE_BRANCH" "$MAINLINE_GIT" $S
 cd $S
+[ "$(git rev-parse HEAD)" = "$MAINLINE_REV" ] || echo "note: building $(git rev-parse --short=12 HEAD), source.env names ${MAINLINE_REV:0:12}"
 M=(make -j"$(nproc)" O=$O ARCH=arm64 LLVM=1 KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)
 cp "$H/base.config" $O/.config   # a whole configuration, as `make savedefconfig` writes it
-scripts/kconfig/merge_config.sh -m -O $O $O/.config "$H/robustboot-mainline.config" >/dev/null
+sed -E 's/^[[:space:]]*#.*//' "$H/bootconfig" | sed '/^$/d' > $O/robustboot.bootconfig
+echo "CONFIG_BOOT_CONFIG_EMBED_FILE=\"$O/robustboot.bootconfig\"" > $O/bootconfig.config
+scripts/kconfig/merge_config.sh -m -O $O $O/.config "$H/robustboot-mainline.config" $O/bootconfig.config >/dev/null
 "${M[@]}" olddefconfig >/dev/null; "${M[@]}" mod2noconfig >/dev/null
 ( cd $S; sed -nE 's/^\s*(menu)?config\s+([A-Za-z0-9_]+).*/\2/p' $MAINLINE_CHIP_LISTS ) | sort -u |
   grep -vxF "$(tr ' ' '\n' <<< "$MAINLINE_CHIP_KEEP")" | sed 's/.*/# CONFIG_& is not set/' > $O/chips-off
