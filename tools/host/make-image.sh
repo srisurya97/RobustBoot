@@ -8,6 +8,8 @@
 # kernel). Each device's profile goes in /rb/devices/<codename>/ and rb-init.sh picks the one whose
 # DEVICE_DT_COMPATIBLE the phone's device tree lists. <model dir>/<vendor>/<codename>/model-phone.txt is each one's
 # splash model (tools/ui/preview.sh). A device image is the same with one profile.
+# <kernel> may be a name: 4.19 (KERNEL_VERSION, the releases' kernel) or mainline (experimental, docs/MAINLINE.md: such an
+# image is for `fastboot boot` only). The ramdisk is the same with both.
 # RBT=<rb-tools bundle> (default ../build/rb-tools-dist/rb-tools-<arch>-<march>.tar.zst)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -43,6 +45,17 @@ for m in $MEMBERS; do
 done
 rb_load_device "$first"   # the shared values (header, CPU, family files) come from here
 RAMDISK_END_MAX=$ENDMAX
+HEADER_CMDLINE=$BOOT_CMDLINE; LABEL_PREFIX=$(cat VERSION)
+KDIST=../build/kernel-dist/${RB_FAMILY:-$RB_DEVICE_ID}
+case $KERNEL in
+"${KERNEL_VERSION:-}") KERNEL=$KDIST/robustboot/$KERNEL_TARGET ;;
+mainline)
+    ML=$(rb_file kernel-mainline/source.env); [ -n "$ML" ] || { echo "$DEV has no mainline kernel"; exit 1; }
+    . "$ML"; HEADER_CMDLINE=$MAINLINE_CMDLINE; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline/$BOOT_KERNEL_FORMAT
+    [ ${#HEADER_CMDLINE} -le 511 ] || { echo "MAINLINE_CMDLINE: more than 511 characters"; exit 1; } ;;
+esac
+[ -f "$KERNEL" ] || { echo "no kernel $KERNEL"; exit 1; }
+echo "kernel: $KERNEL"
 [ $(( ${#BOOT_CMDLINE} + 13 )) -le 511 ] || { echo "BOOT_CMDLINE: no room for the boot marker in 511 characters"; exit 1; }
 RBT=${RBT:-../build/rb-tools-dist/rb-tools-$RB_TOOLS_ARCH-$RB_TOOLS_MARCH.tar.zst}
 RBT_IMAGE=${RBT_IMAGE:-robustboot-rbtools:1}
@@ -164,16 +177,18 @@ for m in $MEMBERS; do (   # a subshell each: no value of one device carries over
 rb_load_device "$first"; RAMDISK_END_MAX=$ENDMAX
 # Version label in the header's name field: "<VERSION> <yymmddHHMM>" (16 bytes at most). RobustBoot compares the
 # header id (SHA-1 of kernel + ramdisk; the boot copy keeps it) of boot and recovery, and shows this label.
-LABEL="$(cat VERSION) $(date -u +%y%m%d%H%M)"
+LABEL="$LABEL_PREFIX $(date -u +%y%m%d%H%M)"
 [ ${#LABEL} -le 16 ] || { echo "version label too long: $LABEL"; exit 1; }
 echo "$LABEL" > "$R/rb/label.txt"
+# How RobustBoot knows its own image in recovery and boot: those hold the releases' kernel, whichever one this image has
+# (rb-kexec-boot.sh takes it off /proc/cmdline too: to be solved before kexec from a mainline image)
 echo "$BOOT_CMDLINE" > "$R/rb/own-cmdline.txt"
 # Wireless adb is on offer. (A build whose adbd cannot serve adb over the network writes the reason to
 # /rb/no-wireless-adb: the ADB screen then shows it instead of a switch that would do nothing.) 2026-12-19: rb-tools'
 # adbd answers adb over TCP (tested in an arm64 container, with and without its USB side); the on-phone tests that
 # had failed connected from inside the phone through adbd itself (adb forward, nc in adb shell).
 
-BOOTIMG_CMDLINE="$BOOT_CMDLINE" BOOTIMG_NAME="$LABEL" python3 tools/host/bootimg.py create "$OUT" "$KERNEL" "$R" \
+BOOTIMG_CMDLINE="$HEADER_CMDLINE" BOOTIMG_NAME="$LABEL" python3 tools/host/bootimg.py create "$OUT" "$KERNEL" "$R" \
     "$BOOT_PAGESIZE" "$BOOT_KERNEL_ADDR" "$BOOT_RAMDISK_ADDR" "$BOOT_TAGS_ADDR"
 python3 tools/host/bootimg.py info "$OUT"
 echo "ramdisk: $(du -sk "$R" | cut -f1) KiB unpacked"

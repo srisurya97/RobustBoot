@@ -1,8 +1,9 @@
 # A mainline kernel for RobustBoot (analysis, 2026-12-19)
 
 **Status 2026-12-23**: Linux 7.1.3 starts on santoni from RAM (`fastboot boot`), with the RobustBoot 0.5.8 ramdisk.
-Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh` there. Kernel: branch
-`robustboot-mainline` of github.com/srisurya97/linux.
+Kernel: branch `robustboot-mainline` of github.com/srisurya97/linux, built with
+`families/xiaomi/mi8937/kernel-mainline/build.sh`. Image: `tools/host/build.sh mainline` (`tools/host/build.sh 4.19` for
+the releases' kernel): the same RobustBoot, the kernel is chosen by name.
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
@@ -25,7 +26,9 @@ Build: `families/xiaomi/mi8937/kernel-mainline/build.sh`, test image: `image.sh`
   it only once. Not a mainline problem: the 4.19 releases have the same script.
 - Wi-Fi: rb-wifi.sh starts the remoteproc with the modem partition's firmware. The driver gets no MAC address from this
   bootloader: rb-wifi.sh keeps the one 4.19 uses in /cache/robustboot/wifi/address, else makes one from the serial number.
-- Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery; `main` and releases stay on 4.19.
+- CPU, same image contents on both kernels: a loop 3.1 s (4.19: 3.2) on the fast cores and 4.0 s (4.1) on the others;
+  SHA-256 of 64 MB 1.80 s (1.81) and 2.30 s (2.31). The kernels number the cores differently: 0, 5-7 are fast here, 0-3 on 4.19.
+- Rules: `fastboot boot` only, never flashed; 4.19 RobustBoot stays in boot and recovery, and releases are built with 4.19.
 
 Question: can RobustBoot run on a mainline Linux kernel instead of Mi-Thorium's Android 4.19, first on santoni, and
 what would it cost? The analysis below was written before the first build; facts marked *phone* were read from santoni (0.3.1, 4.19).
@@ -37,6 +40,11 @@ what would it cost? The analysis below was written before the first build; facts
 | [msm89x7-mainline/linux](https://github.com/msm89x7-mainline/linux), branch `msm89x7/7.1.3` (pushed 2026-12-14; what postmarketOS's `linux-postmarketos-qcom-msm89x7` builds) | `msm8940.dtsi`, `msm8940-xiaomi-santoni.dts`, `msm8940-xiaomi-ugg.dts`; santoni panel drivers (hx8394f-boe, ili9881c-ebbg, ili9881c-ebbgdjn); PMI8950 charger (`qcom-smbchg`) and fuel gauge (`pmi8994_fg`); WLED; modem, audio, GPU, Venus |
 
 The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both phones.
+
+**Official Linux 7.4 instead of the fork (compared 2026-12-23, not built)**. It has the MSM8937 base, clocks, pins, Wi-Fi
+and backlight drivers. To carry ourselves: `msm8940.dtsi` (small), the santoni and ugg trees, the CPU PLL nodes (without them no
+CPU speed control), charger and fuel gauge drivers (`qcom-smbchg`, `pmi8994_fg`), and our own patches. Five of our files need
+adapting: 7.3 moved `fs/crypto/inline_crypt.c` into `block.c`. The fork's newest is a 7.3 development branch; 7.1 no longer gets fixes.
 
 ## What RobustBoot needs, on mainline (README "Hardware RobustBoot uses")
 | Need | 4.19 today | Mainline (fork 7.1.3) | Work for RobustBoot |
