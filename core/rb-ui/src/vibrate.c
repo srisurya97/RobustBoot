@@ -1,5 +1,5 @@
 /* The vibration motor, as the kernel shows it:
- *   /sys/class/leds/vibrator (duration, activate)   Android 4.19 kernels, santoni's PMIC driver and ugg's GPIO one
+ *   /sys/class/leds/vibrator (duration, activate)   Android 4.19 kernels, a PMIC's motor driver or a GPIO
  *   /sys/class/timed_output/vibrator/enable         older Android kernels
  *   an input device with force feedback (rumble)    mainline
  * Settings, "Vibration": "vibrate" (0, 1) and "vibrate_strength" (light, medium, strong). A stronger buzz is longer, and
