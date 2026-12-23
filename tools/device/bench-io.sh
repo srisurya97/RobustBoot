@@ -2,7 +2,7 @@
 # bench-io.sh: storage and memory speed under the running kernel, the same work on each (4.19 against mainline).
 # Run in RobustBoot's shell: sh bench-io.sh > /tmp/bench.txt. About 3 minutes. Writes only to /cache/rb-bench and /tmp
 # (removed after); partitions are only read. Every core on, full speed; three runs, the middle one counts.
-B=/rb/bin/busybox; T=/cache/rb-bench; M=/tmp/rb-bench-m; N=mmcblk0
+B=/rb/bin/busybox; T=/cache/rb-bench; M=/tmp/rb-bench-m
 sh /system/bin/rb-cores.sh all >/dev/null 2>&1
 for p in /sys/devices/system/cpu/cpufreq/policy*; do echo $(cat $p/scaling_governor) > /tmp/gov.$(basename $p); echo performance > $p/scaling_governor; done
 up() { read -r u _ < /proc/uptime; echo "${u%.*}${u#*.}"; }          # hundredths of a second
@@ -14,7 +14,8 @@ run() {   # name, amount, unit, command: the middle of three, as amount per seco
     if [ $a = 0 ]; then echo "$n|$((t * 10))|ms|$r"; else echo "$n|$((a * 100 / t))|$q|$r"; fi
 }
 echo "kernel|$(uname -r)|"; mkdir -p $T $M
-D=/dev/block/by-name/system; SD=$(ls /dev/block/mmcblk1 2>/dev/null)
+D=/dev/block/by-name/system   # only read; the card: the MMC disk whose type is SD
+SD=""; for d in /sys/block/mmcblk*; do [ "$(cat $d/device/type 2>/dev/null)" = SD ] && SD=/dev/block/$(basename $d); done
 PRE=drop
 run "eMMC read" 512 MB/s "$B dd if=$D of=/dev/null bs=1M count=512"
 [ -n "$SD" ] && run "SD card read" 64 MB/s "$B dd if=$SD of=/dev/null bs=1M count=64"

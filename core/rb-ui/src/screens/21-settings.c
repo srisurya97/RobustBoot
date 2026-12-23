@@ -172,7 +172,7 @@ static lv_obj_t *build_settings(void) {
         section(cv, "VIBRATION");
         setting_switch(cv, "Vibrate", "On touch, and when an operation ends: one long buzz, or three short ones if it "
                        "failed", "vibrate", 1);
-        lv_obj_t *vr = value_row(cv, "Strength", VIB_LEVEL.labels[cycle_index(&VIB_LEVEL)]);
+        lv_obj_t *vr = value_row(cv, OWN("Strength"), VIB_LEVEL.labels[cycle_index(&VIB_LEVEL)]);
         lv_obj_set_clickable(vr, true);
         mark_control(vr);
         lv_obj_add_event_cb(vr, vib_level_cb, LV_EVENT_CLICKED, NULL);
