@@ -102,7 +102,7 @@ k_card_fs() { case " $K_CARD_FS " in *" $1 "*) return 0 ;; esac; return 1; }
 k_mount() {
     case $1 in
     vfat|msdos) mount -t vfat -o utf8 "$2" "$3" ;;
-    ntfs) mount -t ntfs3 "$2" "$3" 2>/dev/null || mount -t ntfs3 -o ro "$2" "$3" 2>/dev/null || mount -t ntfs -o ro,nls=utf8 "$2" "$3" ;;
+    ntfs) mount -t ntfs3 -o iocharset=utf8 "$2" "$3" 2>/dev/null || mount -t ntfs3 -o ro,iocharset=utf8 "$2" "$3" 2>/dev/null || mount -t ntfs -o ro,nls=utf8 "$2" "$3" ;;
     *) mount -t "$1" "$2" "$3" ;;
     esac
 }
