@@ -884,6 +884,7 @@ op_rb_install_recovery() {
     img_set_cmdline /tmp/rb-rec.img "$(cat /rb/own-cmdline.txt)"
     [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
     say "ok RobustBoot from boot, without the boot marker"
+    rm -f /cache/robustboot/recovery.img   # (rb-slot.sh: another one kept for after a start)
     say "step Writing recovery"
     write_verify /tmp/rb-rec.img $r
     say "ok written and read back"
@@ -2287,11 +2288,12 @@ op_launch_image() {
 B=/rb1/busybox
 if [ "$$" = 1 ]; then
     $B mkdir -p /sys; $B mount -t sysfs sysfs /sys 2>/dev/null && m=1
-    b=""; r=""
+    b=""; r=""; c=""
     for u in /sys/class/block/*/uevent; do
         case "$($B sed -n 's/^PARTNAME=//p' $u)" in
         boot) [ -z "$b" ] && b=$($B dirname $u) ;;
         recovery) [ -z "$r" ] && r=$($B dirname $u) ;;
+        cache) [ -z "$c" ] && c=$($B dirname $u) ;;
         esac
     done
     # both on the same disk
@@ -2301,6 +2303,18 @@ if [ "$$" = 1 ]; then
         if $B dd if=/rb1/b bs=1 skip=64 count=512 2>/dev/null | $B grep -q "rb.slot=boot" &&
            [ "$($B cat $b/size)" -le "$($B cat $r/size)" ]; then
             $B dd if=/rb1/b of=/rb1/r bs=1048576 2>/dev/null
+            # another RobustBoot was in recovery before this start: that one, from /cache (rb-slot.sh). This kernel
+            # may not read /cache's file system: then boot's stays, and boot puts the right one there at power-up
+            if [ -n "$c" ]; then
+                $B mknod /rb1/k b $($B cut -d: -f1 $c/dev) $($B cut -d: -f2 $c/dev); $B mkdir -p /rb1/c
+                if $B mount -t f2fs -o ro,norecovery /rb1/k /rb1/c 2>/dev/null || $B mount -t ext4 -o ro,noload /rb1/k /rb1/c 2>/dev/null; then
+                    k=/rb1/c/robustboot/recovery.img
+                    [ -f $k ] && [ "$($B head -c 8 $k)" = "ANDROID!" ] && [ $(($($B stat -c %s $k) / 512)) -le "$($B cat $r/size)" ] &&
+                        $B dd if=$k of=/rb1/r bs=1048576 2>/dev/null
+                    $B umount /rb1/c
+                fi
+                $B rm -f /rb1/k; $B rmdir /rb1/c 2>/dev/null
+            fi
             # boot's copy says rb.slot=boot (started at power-up: the menu, no waiting for /data); in recovery it
             # must not: Volume Up + Power is RobustBoot's full start (TWRP's, /data unlocked). The header id does not
             # cover the command line, so the copy stays the same RobustBoot.

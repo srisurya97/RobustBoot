@@ -54,6 +54,8 @@ room=$($BB blockdev --getsize64 $SLOT)
 case " $(cmdline_of "$img") " in *" rb.slot=boot "*) fail "this is RobustBoot itself" ;; esac
 say "ok check fits the recovery partition ($(( room / 1048576 )) MiB)"
 
+# another RobustBoot than boot's in recovery (flashed there by the user) comes back after the start: rb-slot.sh
+if [ -z "$RB_SLOT" ]; then . /system/bin/rb-slot.sh; s_keep $SLOT $BOOT || say "ok note: no room to keep recovery's RobustBoot: boot's goes there"; fi
 if [ "$($BB head -c $sz $SLOT | sha256sum | cut -c1-64)" = "$sha" ]; then
     say "ok write already in the slot"
 else

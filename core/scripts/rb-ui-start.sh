@@ -95,7 +95,9 @@ if [ -n "$UP" ] && [ -e /dev/block/by-name/recovery ] && [ -f /rb/own-cmdline.tx
         echo "$(cat /cache/robustboot/last-launch 2>/dev/null)" > /tmp/rb-launch-failed
         slog "the last system started ($(cat /tmp/rb-launch-failed)) did not get as far as its start: no countdown" ;;
     esac
-    if [ "$rc" != "$(cat /rb/own-cmdline.txt)" ]; then
+    . /system/bin/rb-slot.sh
+    if sb=$(s_back $R $(readlink -f /dev/block/by-name/boot)); then [ -z "$sb" ] || slog "$sb"
+    elif [ "$rc" != "$(cat /rb/own-cmdline.txt)" ]; then
         echo "30 putting RobustBoot back into recovery" > $ST
         slog "recovery holds another system's boot image (a launch): RobustBoot is put back there"
         if sh /system/bin/rb-do.sh rb-install-recovery >/dev/null 2>&1; then slog "recovery holds RobustBoot again"
