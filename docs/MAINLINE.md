@@ -76,24 +76,28 @@ codeberg.org/msm89x7-mainline/linux.
 | bus speeds (interconnect) | driver there, not wired up (issue 27) |
 | ugg: screen | no panel driver in msm89x7-mainline yet: bootloader's framebuffer only |
 
-### Open: long loads on 7.4 (2026-12-23)
-- The CPUs' top speeds need 1.26 V and faster memory timing (Android's cpr- and mem-acc-regulator). The bootloader leaves
-  1.225 V and the nominal timing: a likely cause of a reset without any message. Speeds are limited to nominal (1.09 and
-  0.90 GHz) until something switches them; at these, eight CPUs calculated 12 minutes without an error.
-- `aoss-thermal` switches the phone off at 85 degrees and nothing slowed it down before: seen in the log. Slowing at 72 degrees is in the
-  tree now, not tried yet.
+### Speed, voltage and heat on 7.4 (solved on santoni, 2026-12-23)
+- The CPUs' top speeds need 1.26 V and faster memory timing (Android's cpr- and mem-acc-regulator); the bootloader leaves 1.225 V and
+  the nominal timing. `aoss-thermal` switches the phone off at 85 degrees; the CPUs slow down from 72.
 - The first voltage driver froze santoni (a hung-task message in the log of the next start showed why): its `set_voltage_sel()` called
   `regulator_set_voltage()` on the supply under it, and cpufreq of the two CPU clusters (`sugov:0`, `sugov:1`) took the regulator
   locks in opposite orders: a deadlock. The kernel was alive, so the watchdog had no reason to restart it. A second mistake, found on
   the way: it had MSM8937's memory timing registers; MSM8940 has others (read from santoni's tree in the 4.19 kernel).
-- Kernel branch `robustboot-mainline-7.4-cpu`: the driver again (`qcom-msm8940-apc.c`), built, not started yet. The regulator core moves the
-  supply, the driver only the memory timing. With this phone's fuses it gives 1.180 and 1.265 V (Android: 1.165 and 1.260), at most
-  1.35 for any chip. A restart from 4.19 can leave the turbo timing: it is accepted and set back to nominal; anything unknown is not
-  touched.
-- **Order of the trials, someone next to the phone, from RAM, one change each** (`build/test-day/`): 1 safe speeds and cooling
-  (this branch); 2 the 400 MHz step (first commit of `-cpu`); 3 the voltage driver (`-cpu`:
-  `RB_TRIAL=cpu kernel-mainline/build.sh`, which has folders of its own, then `RB_TRIAL=cpu kernel-mainline/image.sh`). Each: `smoke.sh`, then all CPUs busy for 20 minutes with results compared, below 85 degrees.
-- **Do not use the 7.4 in recovery for backup, install or wipe before these are tried.**
+- The driver now (`qcom-msm8940-apc.c`): the regulator core moves the supply, the driver only the memory timing. The voltages come from
+  each chip's fuses: 1.180 and 1.265 V on this phone (Android: 1.165 and 1.260), at most 1.35 for any chip. A restart from 4.19 can
+  leave the turbo timing: it is accepted and set back to nominal; anything unknown is not touched. ugg has the same chip; not tried there.
+- 106000 speed changes in five minutes, both clusters at once: no deadlock, no wrong result.
+- All CPUs busy, one change at a time, from RAM:
+
+| Kernel | Temperature | Checksums, wrong |
+|---|---|---|
+| cooling to 960/768 MHz only | stopped at 82 degrees after 16 minutes, still rising | not counted, none reported |
+| + the 400 MHz step | 20 minutes, steady at 73 | 19913, 0 |
+| + the voltage driver, up to 1.4 GHz | 20 minutes, steady at 79 | 23280, 0 |
+
+- Tools for such trials: `smoke.sh`, then every CPU repeating one checksum, stopped at 82 degrees. A risky kernel
+  gets a build of its own: `RB_TRIAL=<name>` with `kernel-mainline/build.sh` and `image.sh`.
+- Still to do before 7.4 is used for backup, install or wipe: a complete backup of /data, then the operations themselves.
 
 ### Who wrote what
 The Credits screen names the projects; the people behind the parts we carry, each also named in the file or its commit:
