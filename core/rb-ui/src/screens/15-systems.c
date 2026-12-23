@@ -1785,10 +1785,10 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         else if (multiboot && is_boot) snprintf(t, sizeof t, "Kept as a file for the boot menu (the boot partition is "
                                                 "not touched)");
         else if (multiboot) snprintf(t, sizeof t, "Not written: %s belongs to the system in boot", w->part);
-        else if (w->logical) snprintf(t, sizeof t, "Inside super, replacing %s's %s", target ? target->name : "its",
-                                      w->name);
-        else if (is_boot && rb_in_boot()) snprintf(t, sizeof t, "Into the boot menu as %s's boot image; RobustBoot "
-                                                   "stays in boot", target ? target->name : "its");
+        else if (w->logical) snprintf(t, sizeof t, "Inside super, replacing %s%s %s", target ? target->name : "its",
+                                      target ? "'s" : "", w->name);
+        else if (is_boot && rb_in_boot()) snprintf(t, sizeof t, "Into the boot menu as %s%s boot image; RobustBoot "
+                                                   "stays in boot", target ? target->name : "its", target ? "'s" : "");
         else {
             const char *to = w->part;   /* the overlay onto the target's own partitions (fit card) */
             for (int m = 0; m < IP.nmap; m++) if (!strcmp(IP.mfrom[m], w->part)) to = IP.mto[m];
@@ -1796,7 +1796,8 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
             if (!to[0]) to = "a new";
             bool um = false;
             for (int m = 0; m < IP.nunm; m++) um |= !strcmp(IP.unm[m], w->part);
-            if (IP.repart && !is_boot) snprintf(t, sizeof t, "Into %s's remade partitions", target ? target->name : "its");
+            if (IP.repart && !is_boot) snprintf(t, sizeof t, "Into %s%s remade partitions", target ? target->name : "its",
+                                                    target ? "'s" : "");
             else if (um) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Unmatched: %s has no %s partition",
                                   target ? target->name : "it", w->part);
             else if (is_boot && target && item_own_parts(target->id))

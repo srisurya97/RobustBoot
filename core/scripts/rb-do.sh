@@ -1940,7 +1940,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
             d=$(dev_of $pn); guard $d
             say "step Formatting $pn"; unmount_dev $d; fs_format $d none
             [ "$pn" = userdata ] && remove_meta_key
-            say "ok emptied"
+            say "ok $pn is empty"
         done
         [ -n "$rm_" ] && { say "step Removing its partitions"; part_delete $odisk $id $rm_; }
     fi
