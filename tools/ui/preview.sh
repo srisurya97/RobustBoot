@@ -21,7 +21,7 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "os_name=${OS:-Android}"; echo "recovery_name=TWRP (recovery partition)"
   echo "today=$(date +%F)"
   echo "dest_info=SD card: 21.4 GiB free (demo). Internal storage is /data/media: usable once /data is unlocked."
-  echo "battery=78"; echo "time=14:32"                                                  # demo
+  echo "battery=78"; echo "cpu_temp=41"; echo "time=14:32"                                                  # demo
   # adb as the phone would report it (live on the phone; demo here): USB on, wireless on, two computers
   echo "adb_usb=connected"; echo "adb_tcp_port=5555"; echo "adb_secure=0"; echo "adb_port=5555"
   echo "wifi_ip=192.168.1.11"; echo "adb_peer=192.168.1.20:50412"; echo "adb_peer=192.168.1.34:41877"   # demo
