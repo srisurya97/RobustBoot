@@ -82,8 +82,15 @@ codeberg.org/msm89x7-mainline/linux.
   0.90 GHz) until something switches them; at these, eight CPUs calculated 12 minutes without an error.
 - `aoss-thermal` switches the phone off at 85 degrees and nothing slowed it down before: seen in the log. Slowing at 72 degrees is in the
   tree now, not tried yet.
-- `robustboot-mainline-7.4-wip`: a voltage driver and a 400 MHz step. Froze santoni at its start, and the watchdog did not
-  restart it: only with someone next to the phone.
+- The first voltage driver (`robustboot-mainline-7.4-wip`) froze santoni at its start. It had **MSM8937's** memory timing registers and
+  values; MSM8940 has others (read from santoni's tree in the 4.19 kernel). Wrong timing breaks the CPUs' own caches at once.
+  The watchdog did not restart the phone: probably because its reset is carried out by TrustZone, on the same CPUs.
+- Kernel branch `robustboot-mainline-7.4-cpu`: the corrected driver (`qcom-msm8940-apc.c`). With this phone's fuses it gives
+  1.180 and 1.265 V (Android: 1.165 and 1.260), at most 1.35 for any chip. It checks the timing registers first and does nothing if
+  they are not as the bootloader leaves them.
+- **Order of the trials, someone next to the phone, from RAM, one change each** (`build/test-day/`): 1 safe speeds and cooling
+  (this branch); 2 the 400 MHz step (first commit of `-cpu`); 3 the voltage driver (`-cpu`, with
+  `CONFIG_REGULATOR_QCOM_MSM8940_APC=y`). Each: `smoke.sh`, then all CPUs busy for 20 minutes with results compared, below 85 degrees.
 - **Do not use the 7.4 in recovery for backup, install or wipe before these are tried.**
 
 ### Who wrote what
