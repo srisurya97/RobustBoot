@@ -8,11 +8,11 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
-| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to the real /data: not tried (proven on a scratch image, "/data unlock" below) |
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to an encrypted /data: off (read-only), proven on a scratch image only ("/data unlock" below) |
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
-| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, install, wipe, flash on this kernel: not tried |
-| battery level, temperatures, cable detection | kexec; the watchdog; ugg |
+| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, restore, wipe on this kernel: not tried (2026-12-24: flashing, installing a ROM, unticked partitions kept, the SD card as a USB drive work) |
+| battery level, temperatures, cable detection | the watchdog; ugg (built and simulated only). kexec of Android 4.19 systems works |
 | ready 4 s after the kernel starts | |
 | /data and its files unlocked, read-only: 7999 files the same as on 4.19 | |
 
