@@ -1,0 +1,44 @@
+mdss_fb: the display stays on, black, over a kexec (RobustBoot profile only)
+
+This kernel blanked the display on its way into a kexec. EvoX then had no picture at all: the LAB supply off ("wrong DT
+parameter specified: rc = -22", the panel never probed), and from a clean "off" the DSI PLL would not take a rate
+("failed to set dsi0pll_vco_clk"). Its display driver can only go on from a running display, which is what every normal
+start gives it. The user of the screen must keep it open until the jump (rb-reboot does).
+
+diff --git a/drivers/video/fbdev/msm/mdss_fb.c b/drivers/video/fbdev/msm/mdss_fb.c
+index fe3201c49..2789c6697 100644
+--- a/drivers/video/fbdev/msm/mdss_fb.c
++++ b/drivers/video/fbdev/msm/mdss_fb.c
+@@ -20,6 +20,7 @@
+ #include <linux/init.h>
+ #include <linux/ioport.h>
+ #include <linux/kernel.h>
++#include <linux/kexec.h>
+ #include <linux/memory.h>
+ #include <linux/mm.h>
+ #include <linux/module.h>
+@@ -3175,6 +3176,24 @@ static int mdss_fb_release_all(struct fb_info *info, bool release_all)
+ 		mdss_fb_set_backlight(mfd, 0);
+ 		mutex_unlock(&mfd->bl_lock);
+ 
++#ifdef CONFIG_KEXEC_CORE
++		/*
++		 * kexec: the next kernel can only take over a display that
++		 * runs, as the bootloader leaves it: from off it does not find
++		 * its clocks' settings. So the panel, its supplies and its PLL
++		 * stay on, with nothing staged: a black border, which reads no
++		 * memory.
++		 */
++		if (kexec_in_progress && mdss_fb_is_power_on(mfd)) {
++			if (mfd->mdp.kickoff_fnc)
++				ret = mfd->mdp.kickoff_fnc(mfd, NULL);
++			msleep(50);
++			pr_info("fb%d: left on for the next kernel, rc=%d\n",
++				mfd->index, ret);
++			return ret;
++		}
++#endif
++
+ 		ret = mdss_fb_blank_sub(FB_BLANK_POWERDOWN, info,
+ 			mfd->op_enable);
+ 		if (ret) {
