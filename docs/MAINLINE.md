@@ -52,6 +52,25 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
 | Wi-Fi | the chip starts and scans; no network in range that day (none on 4.19 or 7.1 either): joining not seen on 7.4 |
 | not tried | the real /data read-write, PIN, kexec, charging current, USB host, backup/install/wipe/flash, ugg |
 
+### One source, two kernels
+`robustboot-mainline-7.4` holds everything for the Redmi 4X (and ugg): Linux 7.4, ours, and 133 patches of msm89x7-mainline (their
+7.3 development branch, moved to 7.4). What is built decides the configuration:
+
+| Kernel | Configuration | Device tree | State |
+|---|---|---|---|
+| RobustBoot's | `base.config` + `robustboot-mainline.config` here | `msm8940-xiaomi-santoni-robustboot` | the trimmed source before this merge ran on santoni; this one not yet |
+| a whole system's | `santoni_defconfig` + `pmos.config` + `santoni.config` in the kernel source | `msm8940-xiaomi-santoni[-<panel>]` | builds; never started. No camera sensors in the tree |
+
+### Open: long loads on 7.4 (2026-12-23)
+- The CPUs' top speeds need 1.26 V and faster memory timing (Android's cpr- and mem-acc-regulator). The bootloader leaves
+  1.225 V and the nominal timing: a likely cause of a reset without any message. Speeds are limited to nominal (1.09 and
+  0.90 GHz) until something switches them; at these, eight CPUs calculated 12 minutes without an error.
+- `aoss-thermal` switches the phone off at 85 degrees and nothing slowed it down before: seen in the log. Slowing at 72 degrees is in the
+  tree now, not tried yet.
+- `robustboot-mainline-7.4-wip`: a voltage driver and a 400 MHz step. Froze santoni at its start, and the watchdog did not
+  restart it: only with someone next to the phone.
+- **Do not use the 7.4 in recovery for backup, install or wipe before these are tried.**
+
 ### Who wrote what
 The Credits screen names the projects; the people behind the parts we carry, each also named in the file or its commit:
 
