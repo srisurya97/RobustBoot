@@ -59,7 +59,22 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
 | Kernel | Configuration | Device tree | State |
 |---|---|---|---|
 | RobustBoot's | `base.config` + `robustboot-mainline.config` here | `msm8940-xiaomi-santoni-robustboot` | the trimmed source before this merge ran on santoni; this one not yet |
-| a whole system's | `santoni_defconfig` + `pmos.config` + `santoni.config` in the kernel source | `msm8940-xiaomi-santoni[-<panel>]` | builds; never started. No camera sensors in the tree |
+| a whole system's | `santoni_defconfig` + `pmos.config` + `santoni.config` in the kernel source | `msm8940-xiaomi-santoni[-<panel>]` | builds; never started. Every enabled part of santoni has a driver |
+
+### The whole phone: known problems, and what is done (2026-12-23, nothing of it seen on a phone yet)
+Sources: postmarketOS's wiki page of santoni (camera and GPS broken, flash partial), the issues and pull requests of
+codeberg.org/msm89x7-mainline/linux.
+
+| Problem | Now |
+|---|---|
+| cameras: not described for santoni | rear S5K3L8 and front OV5675 (ofilm), with santoni's pins from Android's tree. No driver for the other factory's OV13855 and S5K5E8 |
+| no CPU ever slept: idle states incomplete, cpuidle did not register | pull request 64 (Devon Openheim; 276 -> 91 mA idle on motorola-montana). The maintainer wants it corrected first. Off in RobustBoot |
+| CPU voltage, heat | "long loads" below |
+| GPS | the modem's memory for it (memshare) is on; needs a trial and a user-space part |
+| flash | LED works by itself; not tied to the camera (v4l2), as upstream |
+| video codec | crashes known on msm8937 (issue 21) |
+| bus speeds (interconnect) | driver there, not wired up (issue 27) |
+| ugg: screen | no panel driver in msm89x7-mainline yet: bootloader's framebuffer only |
 
 ### Open: long loads on 7.4 (2026-12-23)
 - The CPUs' top speeds need 1.26 V and faster memory timing (Android's cpr- and mem-acc-regulator). The bootloader leaves
