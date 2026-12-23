@@ -24,7 +24,7 @@
 #   rb-do.sh save-logs <folder> [rb] [kernel] [logcat] [pstore]
 #   rb-do.sh module <folder> on|off|remove | modules-off <modules folder>   Magisk's own flag files
 #   rb-do.sh delete-file <path>                        a file or folder on a storage (SD card, USB, internal)
-# install reads: RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's
+# install reads: RB_ITEM_ID (the boot item it goes over), RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's
 # name when it becomes a new boot item: the phone's own partitions, with no system there yet). install, install-item and
 # install-zip read RB_EXTRA, RB_FORMAT, RB_WIPE_CACHE and RB_REBOOT too: queued zips (paths separated by |), run after the main one into the same partitions
 # Partitions are named as in /dev/block/by-name (GPT names). Progress goes to /tmp/rb-op.status, one line each:
@@ -556,6 +556,64 @@ zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and
     else $B/bsdtar -xOf "$1" "$2" 2>>$LOG; fi
     rm -f /tmp/rb-zx.$$
 }
+boot_ours() {   # an install that failed after its zip wrote boot, with no item yet to give that image to: RobustBoot back
+    [ ! -f /tmp/rb-lent ] && [ -s /tmp/rb-keep-boot.img ] && ! is_rb_boot $(dev_of boot) || return 0
+    say "step Putting RobustBoot back in boot"; write_verify /tmp/rb-keep-boot.img $(dev_of boot); say "ok read back and compared"
+}
+item_id_of() {   # a name -> its id: lower case, other characters one -, 20 at most (rb-ui: install_phone_go)
+    echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//' | cut -c1-20 | sed 's/-$//'
+}
+item_target() {
+    if [ -n "$RB_ITEM_ID" ]; then echo "$RB_ITEM_ID"
+    elif [ -n "$RB_ITEM_NAME" ]; then item_id_of "$RB_ITEM_NAME"
+    else get_setting boot_default; fi
+}
+# What RobustBoot runs on, for an installer's umount: LineageOS's backuptool.sh, on a phone whose super is empty, looks for
+# "the mounts of <nothing>" and unmounts every one: /proc, /config (USB), /cache... (santoni, 2026-12-23). Found first on
+# the installer's PATH; asked for one of these, it says no; anything else goes to the real one.
+KEPT_MOUNTS="/ /proc /sys /dev /tmp /config /cache"
+umount_guard() {   # folder: a umount in it
+    mkdir -p $1
+    { echo "#!$BB sh"
+      echo "KEEP=\"$KEPT_MOUNTS\"; BB=$BB; ZIP=\"$(df_mount "$z")\""
+      cat <<'GUARD'
+o=""; p=""; no=0; skip=""
+kept() {
+    for k in $KEEP $ZIP; do [ "$1" = "$k" ] && return 0; done
+    case $1 in /proc/*|/sys/*|/dev/*|/config/*|/rb/*) return 0 ;; esac; return 1
+}
+for a in "$@"; do
+    [ -n "$skip" ] && { o="$o $a"; skip=""; continue; }
+    case $a in
+    -a) p="$p $($BB awk '{print $2}' /proc/mounts)" ;;
+    -t|-O) o="$o $a"; skip=1 ;;
+    -*) o="$o $a" ;;
+    "") no=1 ;;
+    *) p="$p $a" ;;
+    esac
+done
+q=""
+for a in $p; do
+    m=$a; [ -b "$a" ] && { m=$($BB awk -v d="$($BB readlink -f "$a")" '$1 == d {print $2; exit}' /proc/mounts); m=${m:-$a}; }
+    if kept "$($BB readlink -f "$m" || echo "$m")"; then no=1; echo "umount: $a stays (RobustBoot runs on it)" >&2; else q="$q $a"; fi
+done
+[ -n "$q" ] || exit $no
+$BB umount $o $q || no=1
+exit $no
+GUARD
+    } > $1/umount; chmod 755 $1/umount
+}
+df_mount() { $BB df "$1" 2>/dev/null | awk 'NR == 2 {print $6}'; }   # the storage a file is on
+mounts_keep() { cat /proc/mounts > $w/mounts.before; }
+mounts_restore() {   # an installer with its own umount took some away all the same: back, before anything else is read
+    [ -r /proc/mounts ] || $BB mount -t proc proc /proc
+    while read -r d_ m_ t_ _; do
+        case $m_ in /proc|/sys|/config|/dev/pts|/sys/fs/pstore|/cache|"$(df_mount0 "$z")") ;; *) continue ;; esac
+        awk -v m="$m_" '$2 == m {f = 1} END {exit !f}' /proc/mounts && continue
+        $BB mount -t $t_ $d_ $m_ && say "ok $m_ was unmounted by the installer: mounted again"
+    done < $w/mounts.before
+}
+df_mount0() { awk -v f="$1" 'index(f, $2 "/") == 1 && length($2) > l {l = length($2); m = $2} END {print m}' $w/mounts.before; }
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
     say "title ${TITLE:-Install $(basename "$z")}"
@@ -576,7 +634,10 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     # RobustBoot is in boot. Kernel zips (AnyKernel) and Magisk patch the image they find in boot: that must be the
     # system's, not RobustBoot. So boot holds the system's own image while the installer runs (boot_back undoes it,
     # whatever happens; a power cut leaves the system starting directly, and RobustBoot in recovery).
-    rm -f /tmp/rb-lent; id=$(get_setting boot_default)
+    # Whose image that is: the item being installed over (RB_ITEM_ID), or a new system's on the phone's own partitions
+    # (RB_ITEM_NAME: it has none yet, and another system's must not become it); a zip alone: the default system's
+    rm -f /tmp/rb-lent; tid=$(item_target)
+    id=$tid
     if [ -f /tmp/rb-keep-boot.img ] && [ -n "$id" ] && [ -s $ITEMS/$id/boot.img ]; then
         say "step Putting $(sed -n 's/^name=//p' $ITEMS/$id/item)'s boot image in place for the installer"
         echo "$id" > /tmp/rb-lent
@@ -599,9 +660,10 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     run_updater "$z" $f; r=$?
     [ -z "$TITLE" ] || echo "cancel 0" >> $ST
     unlock_parts; super_back
+    [ $r = 0 ] || boot_ours
     [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
-    run_extras "$f" || fail "a queued zip stopped (see the log); the main one was installed"
+    run_extras "$f" || { boot_ours; fail "a queued zip stopped (see the log); the main one was installed"; }
     sync
     if [ -f /tmp/rb-lent ]; then
         id=$(cat /tmp/rb-lent); b=$(dev_of boot); nm=$(sed -n 's/^name=//p' $ITEMS/$id/item)
@@ -614,10 +676,10 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         b=$(dev_of boot)
         if ! is_rb_boot $b; then
             say "step Keeping RobustBoot in boot"
-            id=$(get_setting boot_default); d=$ITEMS/$id
+            id=$tid; d=$ITEMS/$id
             if [ -z "$id" ] || [ ! -f $d/item ]; then   # no system there yet: the phone's own partitions become one
                 nm=${RB_ITEM_NAME:-Android}
-                id=$(echo "$nm" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
+                id=$(item_id_of "$nm"); id=${id:-os}
                 d=$ITEMS/$id; mkdir -p $d
                 { echo "name=$nm"; echo "kind=android"; echo "kernel="
                   echo "where=Internal eMMC (the phone's own partitions)"
@@ -665,6 +727,7 @@ fake_byname() {   # $w/by-name: the phone's partition links, for the installer t
 }
 run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir, in a namespace where by-name is it
     mkfifo $w/pipe
+    umount_guard $w/bin; mounts_keep
     updater_reader $w/pipe &
     reader=$!
     if [ -n "$2" ]; then
@@ -688,12 +751,13 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         trim="/dev/blkio /dev/cg2_bpf /dev/cpuctl /acct /dev/cpuset /dev/memcg /dev/stune /apex /linkerconfig"
         trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /data"
         untrim=""; for m in $trim; do untrim="$untrim $BB umount -l $m 2>/dev/null;"; done
-        PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && ./update-binary 3 3 '$1'" \
+        PATH=$w/bin:/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && ./update-binary 3 3 '$1'" \
             3>$w/pipe >> $LOG 2>&1; _r=$?
         [ -n "$pc" ] && rm -f /property_contexts
         links_back
     else
-        ( cd $w && ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
+        ( cd $w && PATH=$w/bin:$PATH ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
+        mounts_restore
     fi
     wait $reader
     rm -f $w/pipe

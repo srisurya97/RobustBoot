@@ -116,8 +116,8 @@ static void install_go(void) {
         zip_skipped(skip, sizeof skip);
         if (inst_fmt_data && IP.data[0])
             snprintf(fmt, sizeof fmt, "%s:%s", IP.data, IP.datafs[0] ? IP.datafs : IP.zk == ZK_ANDROID ? "f2fs-android" : "ext4");
-        snprintf(cmd, sizeof cmd, "%sRB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d RB_REBOOT=%d "
-                 "sh /system/bin/rb-do.sh install", qe, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
+        snprintf(cmd, sizeof cmd, "%sRB_ITEM_ID='%s' RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d "
+                 "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, b->id, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
         sh_arg(cmd, sizeof cmd, path);
         op_start(SCR_HOME, cmd);
         finish_info(b->id, b->name);
