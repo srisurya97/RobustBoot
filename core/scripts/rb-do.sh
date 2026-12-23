@@ -51,12 +51,12 @@ export MKE2FS_CONFIG=/rb/etc/mke2fs.conf
 say() {
     # one of several steps (wipe-list): its title and end are lines of the whole
     [ -z "$IN_LIST" ] || case "$*" in "title "*) set -- "step ${*#title }" ;; "done "*) set -- "ok ${*#done }" ;; esac
-    l="$*"; echo "$l" >> $ST
-    case ${l%% *} in
-    title) echo "[$(date +%T)] == ${l#* }" ;;
-    step) STEP=${l#* }; echo "[$(date +%T)] -> $STEP" ;;
-    ok) echo "[$(date +%T)]    ok ${l#* }" ;;
-    done) echo "[$(date +%T)] DONE ${l#* }" ;;
+    _say="$*"; echo "$_say" >> $ST   # (a name of its own: variables are global here, and callers have an l)
+    case ${_say%% *} in
+    title) echo "[$(date +%T)] == ${_say#* }" ;;
+    step) STEP=${_say#* }; echo "[$(date +%T)] -> $STEP" ;;
+    ok) echo "[$(date +%T)]    ok ${_say#* }" ;;
+    done) echo "[$(date +%T)] DONE ${_say#* }" ;;
     esac >> $LOG
 }
 fail() { echo "fail $*" >> $ST; echo "[$(date +%T)] FAIL $*" >> $LOG; exit 1; }
@@ -133,14 +133,14 @@ class_of() { # GPT name -> protected / identity / unknown / other (rb-part-class
     echo ${_c:-unknown}
 }
 guard() {    # may this command write this device?
-    d=$1
-    [ -e /sys/class/block/$(basename $d)/partition ] || fail "refused: $d is a whole disk"
-    n=$(name_of $d)
-    case $(class_of "$n") in
-    protected) fail "refused: $n is protected (bootloader / TrustZone): RobustBoot never writes it" ;;
-    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $n holds this phone's identity; only a restore of its own backup writes it"
-              [ -n "$_why" ] && fail "refused: $n holds this phone's identity, and $_why" ;;
-    unknown) fail "refused: $n is not in this phone's profile nor in RobustBoot's Qualcomm list, so nothing writes it (add it to partitions.conf once it is known to be safe)" ;;
+    _gd=$1
+    [ -e /sys/class/block/$(basename $_gd)/partition ] || fail "refused: $_gd is a whole disk"
+    _gn=$(name_of $_gd)
+    case $(class_of "$_gn") in
+    protected) fail "refused: $_gn is protected (bootloader / TrustZone): RobustBoot never writes it" ;;
+    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $_gn holds this phone's identity; only a restore of its own backup writes it"
+              [ -n "$_why" ] && fail "refused: $_gn holds this phone's identity, and $_why" ;;
+    unknown) fail "refused: $_gn is not in this phone's profile nor in RobustBoot's Qualcomm list, so nothing writes it (add it to partitions.conf once it is known to be safe)" ;;
     esac
     return 0
 }
@@ -149,12 +149,18 @@ disk_of() {   # a partition -> its disk (mmcblk1), for the write speed shown whi
 }
 size_of() { $B/busybox blockdev --getsize64 "$1"; }
 fs_of() { $B/blkid -o value -s TYPE "$1" 2>/dev/null; }
+# Where a device is mounted, the last mount first: by its number, because /proc/mounts has the path it was mounted by
+# (/dev/block/by-name/cache, /dev/block/mmcblk0p25 and /dev/mmcblk0p25 are the same partition)
+mounts_of() {
+    _mn=$(cat /sys/class/block/$(basename "$($BB readlink -f "$1")")/dev 2>/dev/null); [ -n "$_mn" ] || return 0
+    awk -v n="$_mn" '$3==n {print $5}' /proc/self/mountinfo | sort -r
+}
 unmount_dev() {   # unmount everything on this device (also through a dm device on top of it)
-    for m in $(awk -v d="$1" '$1==d {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+    for m in $(mounts_of "$1"); do run umount "$m" || run umount -l "$m"; done
     for h in /sys/class/block/$(basename $1)/holders/*; do
         [ -e "$h" ] || continue
         hd=/dev/block/$(basename $h)
-        for m in $(awk -v d="$hd" -v e="/dev/$(basename $h)" '$1==d || $1==e {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+        for m in $(mounts_of "$hd"); do run umount "$m" || run umount -l "$m"; done
         # the unlocked /data's mapping keeps the partition busy: gone with its mount
         hn=$(cat $h/dm/name 2>/dev/null); case $hn in rbdata*) run /rb/unlock/rb-dmkey unmap $hn ;; esac
     done
@@ -1886,7 +1892,7 @@ op_delete_snapshot() {
     say "done deleted"
 }
 
-mnt_of() { awk -v d="$1" '$1==d {print $2; exit}' /proc/mounts; }
+mnt_of() { mounts_of "$1" | tail -1; }
 encrypted_by() {   # partition: a system's metadata encryption has it (its key in that system's meta partition)
     for it in $ITEMS/*/item; do
         [ -f "$it" ] || continue
