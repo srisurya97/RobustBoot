@@ -219,8 +219,8 @@ down() {
     done
     kill $(pidof qseecomd) 2>/dev/null
     # whatever else still runs in the chroot (time_daemon): it would keep the system's partitions in use
-    for t in 15 9; do
-        left=""; for p in /proc/[0-9]*; do [ "$($B readlink "$p/root" 2>/dev/null)" = $K ] && { kill -$t "${p#/proc/}" 2>/dev/null; left=1; }; done
+    for _sig in 15 9; do
+        left=""; for p in /proc/[0-9]*; do [ "$($B readlink "$p/root" 2>/dev/null)" = $K ] && { kill -$_sig "${p#/proc/}" 2>/dev/null; left=1; }; done
         [ -z "$left" ] && break; sleep 0.5
     done
     for m in $(awk -v k="$K" '$2 == k || index($2, k "/") == 1 {print $2}' /proc/mounts | sort -r); do umount -l "$m" 2>/dev/null; done

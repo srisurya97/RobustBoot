@@ -103,9 +103,14 @@ copy() {   # its variables are _c*: callers keep theirs (b, r, a ...)
 }
 
 # ---- partitions ----
+# One name for a device everywhere here: /dev/block/<name>. On RobustBoot's own base that is a link to devtmpfs's
+# /dev/<name> (rb-hotplug.sh), so a plain readlink -f gives a path no comparison with $dk or /dev/block/... matches:
+# from 0.3.0 to 0.5.8 no partition of the phone's own disk could be made, made smaller or deleted
+blk() { _bl=$($BB readlink -f "$1") && [ -n "$_bl" ] || return 1
+        case $_bl in /dev/*) [ -e /dev/block/${_bl##*/} ] && _bl=/dev/block/${_bl##*/} ;; esac; echo "$_bl"; }
 dev_of() {   # a by-name partition or a /dev/block path -> the block device
     case "$1" in /dev/*) d=$1 ;; *) d=$BYNAME/$1 ;; esac
-    [ -e "$d" ] && { $B/busybox readlink -f "$d"; return 0; }
+    [ -e "$d" ] && { blk "$d"; return 0; }
     case "$1" in /dev/*|"") return 1 ;; esac
     # not in by-name (the internal disk's only): a partition of another disk (SD card, USB) by its GPT name; one only
     _dm=""
@@ -383,22 +388,12 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     say "title Wipe internal storage"
     d=$(dev_of userdata) || fail "no userdata partition"
     guard $d
-    md=$(dev_of oem)   # /metadata on this layout is a named partition; the key folder is deleted, the partition kept
+    meta_check   # before anything is erased
     unmount_dev $d
     say "step Formatting userdata"
     mkfs_on $d f2fs-android || fail "mkfs failed"
     say "ok f2fs (Android profile: encryption, quotas)"
-    if [ -n "$md" ]; then
-        say "step Removing its encryption key"
-        mm=/tmp/rb-meta.$$; mkdir -p $mm
-        # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
-    # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
-    $BB blockdev --setrw $md
-    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
-        run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
-        [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
-        say "ok a new key is made at the next Android start"
-    fi
+    say "step Removing its encryption key"; remove_meta_key; say "ok a new key is made at the next Android start"
     say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
     say "step Mounting the new /data"
     mount_plain_data $d && say "ok /data is mounted, empty" || say "ok /data could not be mounted now (see the log)"
@@ -523,7 +518,7 @@ super_part() { sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env | tr -d '"'; }
 super_unmap() {
     for n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
         dn=dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
-        for m in $(awk -v d="/$dn" -v e="/dev/block/mapper/$n" '$1 == e || substr($1, length($1) - length(d) + 1) == d {print $2}' /proc/mounts | sort -r); do
+        for m in $(mounts_of /dev/$dn); do
             run umount "$m" || run umount -l "$m"
         done
         run $RBLP dm-remove $n || { sleep 1; run $RBLP dm-remove $n; } || say "ok note: $n stays mapped (in use)"
@@ -922,13 +917,21 @@ fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesyst
     *) mkfs_on $1 $2 || fail "mkfs $2 failed on $1" ;;
     esac
 }
+# /metadata on this layout is a named partition (oem). One without a file system holds no key: nothing to remove. One
+# that does not mount stops a wipe before it begins: data erased and its old key kept is a phone that does not start
+meta_check() {
+    _md=$(dev_of oem) && [ -n "$(fs_of $_md)" ] && ! grep -q " /metadata " /proc/mounts || return 0
+    _mm=/tmp/rb-meta.$$; mkdir -p $_mm
+    run mount -t $(fs_of $_md) -o ro $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
+    run umount $_mm; rmdir $_mm
+}
 remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does
-    md=$(dev_of oem) || return 0
+    md=$(dev_of oem) && [ -n "$(fs_of $md)" ] || return 0
     mm=/tmp/rb-meta.$$; mkdir -p $mm
     # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
     # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
     $BB blockdev --setrw $md
-    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
+    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t $(fs_of $md) $md $mm || fail "cannot mount /metadata"; fi
     run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
     [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
 }
@@ -946,7 +949,7 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
             iid=$(basename $(dirname $it)); [ "$iid" = "$_owner" ] && continue
             sed -n 's/^uses=//p' $it | tr ',' '\n' | grep -q "^$dn:" && fail "$dn is used by $(sed -n 's/^name=//p' $it) too: not removed"
         done
-        unmount_dev $dd_; grep -q "^$dd_ " /proc/mounts && fail "$dn is still mounted"
+        unmount_dev $dd_; [ -z "$(mounts_of $dd_)" ] || fail "$dn is still mounted"
         dnums="$dnums $(cat /sys/class/block/$(basename $dd_)/partition)"
     done
     # A disk the phone starts from (it holds a protected partition: the eMMC) must keep its table without holes:
@@ -1004,7 +1007,7 @@ $(sed -n 's/^shrink=//p' $plan)
 EOF
     sed -n 's/^zip=//p; s/^pkg=//p' $plan | while IFS= read -r _pf; do
         [ -e "$_pf" ] || continue
-        _pd=$($BB readlink -f "$($BB df "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
+        _pd=$(blk "$($BB df "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
         for _e in $_er; do
             case "$_pd" in "$_e"|"$_e"p[0-9]*|"$_e"[0-9]*)
                 echo "$(basename "$_pf") is on $(name_of $_pd || echo $_pd), which this would erase: move it to another storage first (Files)" > /tmp/rb-pkg.why ;;
@@ -1127,7 +1130,7 @@ EOF
         eval "sn=\$SN$j sd=\$SD$j newsec=\$SNEW$j sfs=\$SFS$j"
         say "step Unmounting $sn"
         unmount_dev $sd
-        grep -q "^$sd " /proc/mounts && fail "$sn is still mounted"
+        [ -z "$(mounts_of $sd)" ] || fail "$sn is still mounted"
         say "ok"
         if [ "$sfs" = keep ]; then   # files kept: the filesystem is made smaller first (ext4 only: resize2fs)
             say "step Shrinking $sn's filesystem (files kept)"
@@ -1372,7 +1375,7 @@ dm_release() {   # unmount and remove every device-mapper device (TWRP's map of 
         d=$(readlink -f /dev/block/mapper/$n 2>/dev/null)
         # an unlocked /data (rbdata...) has no link there: found by its number
         [ -n "$d" ] && [ -e "$d" ] || d=/dev/block/dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
-        for m in $(awk -v a="$d" -v b="/dev/block/mapper/$n" -v c="/dev/${d##*/}" '$1==a || $1==b || $1==c {print $2}' /proc/mounts | sort -r); do
+        for m in $(mounts_of "$d"); do
             run umount $m || run umount -l $m
         done
         run $RBLP dm-remove $n || fail "cannot remove the mapping $n (in use?)"
@@ -1846,7 +1849,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
         fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
     fmt="" rm_="" odisk=""
     # RobustBoot's own store (items, settings, made list, table snapshots) lives on this partition: never emptied
-    store=$($BB readlink -f "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
+    store=$(blk "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
     if [ "$2" = free ]; then
         for u in $(sed -n 's/^uses=//p' $it | tr ',' ' '); do
             pn=${u%%:*}
@@ -1858,7 +1861,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
             done
             [ -n "$o" ] && { say "ok $pn: $o uses it too, kept"; continue; }
             d=$(dev_of $pn) || continue
-            [ -n "$store" ] && [ "$($BB readlink -f $d)" = "$store" ] &&
+            [ -n "$store" ] && [ "$(blk $d)" = "$store" ] &&
                 { say "ok $pn: RobustBoot keeps its boot items and settings there, kept"; continue; }
             fmt="$fmt $pn"
             grep -qx "$pn" $MADE 2>/dev/null || continue
@@ -2065,7 +2068,7 @@ op_resize_part() {
         case $f in ext4|f2fs) ;; *) fail "$pn is ${f:-raw data}: its files can be kept only on ext4 or f2fs (format it instead)" ;; esac
     fi
     say "step Unmounting $pn"
-    unmount_dev $d; grep -q "^$d " /proc/mounts && fail "$pn is still mounted"
+    unmount_dev $d; [ -z "$(mounts_of $d)" ] || fail "$pn is still mounted"
     say "ok"
     say "step Saving the partition table"
     mkdir -p /cache/robustboot/gpt; snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt

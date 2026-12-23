@@ -7,9 +7,10 @@ N="sbl1 sbl1bak rpm rpmbak tz tzbak devcfg devcfgbak aboot abootbak cmnlib cmnli
 sz() { case $1 in boot|recovery|logdump) echo 64;; cache) echo 128;; cust) echo 100;; system) echo 200;; userdata) echo 600;; persist) echo 32;; oem) echo 64;; modem) echo 40;; *) echo 1;; esac; }
 truncate -s 1700M disk; set --; i=1; for n in $N; do set -- "$@" -n $i:0:+$(sz $n)M -c $i:$n; i=$((i+1)); done; sgdisk "$@" disk >/dev/null && echo "$((i-1)) partitions"
 truncate -s 400M card
+mount -t devtmpfs dev /dev
 L=$(losetup -fP --show disk); C=$(losetup -fP --show card)
 for m in proc sys dev; do mount --rbind /$m $R/$m; done; mount -t tmpfs t $R/tmp; mkdir -p $R/dev/block/by-name 2>/dev/null
-b=$(basename $L); for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); [ -b /dev/$p ] || mknod /dev/$p b $(tr : ' ' < $d/dev); done
+b=$(basename $L); for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); true; done
 mkdir -p /dev/block/by-name; for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); ln -sf /dev/$p /dev/block/$p; n=$(sgdisk -i $(cat $d/partition) disk | sed -n "s/^Partition name: '\(.*\)'/\1/p"); ln -sf /dev/block/$p /dev/block/by-name/$n; done; ls /dev/block/by-name | wc -l; ln -sf $C /dev/block/$(basename $C)
 cp $R/rb/devices/ugg/device.env $R/rb/device.env; cp $R/rb/devices/ugg/partitions.conf $R/rb/partitions.conf; cp $R/rb/devices/ugg/model.txt $R/rb/model.txt 2>/dev/null
 cat > $R/tmp/t.sh <<'T'
@@ -35,6 +36,25 @@ mkdir -p /tmp/z/META-INF/com/google/android; printf '#!/system/bin/sh\necho "ui_
 [ -f /tmp/t.zip ] && t "install a zip" $D install /tmp/t.zip; grep -h "hello\|device " /tmp/rb-op.status
 printf '#!/system/bin/sh\nexit 1\n' > /tmp/z/META-INF/com/google/android/update-binary; ZIPIT2
 [ -f /tmp/t2.zip ] && WANT=no t "a failing zip is reported" $D install /tmp/t2.zip
+export RB_TEST=1; G() { sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ {print $1, $7}' | tail -3 | tr '\n' ' '; }
+size() { echo $(( $(cat /sys/class/block/$(basename $(readlink -f $BY/$1))/size) / 2048 )); }
+before=$(sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ && $1 < 48' | sha256sum)
+t "wipe everything, /metadata without a file system" $D wipe everything
+umount /data 2>/dev/null; o=$(readlink -f $BY/oem); blockdev --setrw $o; mke2fs -q -t ext4 $o >/dev/null 2>&1; mkdir -p /tmp/om; mount $o /tmp/om; mkdir -p /tmp/om/vold/metadata_encryption/key; echo x > /tmp/om/other; umount /tmp/om
+t "wipe everything, with a key in /metadata" $D wipe everything; umount /data 2>/dev/null; mount -o ro $o /tmp/om; c "  the key is gone, the rest stays" '[ ! -e /tmp/om/vold/metadata_encryption ] && [ -f /tmp/om/other ]'; umount /tmp/om
+blockdev --setrw $o; dd if=/dev/zero of=$o bs=1024 seek=2 count=200 conv=notrunc 2>/dev/null; mkdir -p /tmp/ud; $D format userdata ext4 >/dev/null 2>&1; mount $BY/userdata /tmp/ud; echo mine > /tmp/ud/f; for i in $(seq 1 200); do head -c $((i * 3000)) /dev/urandom > /tmp/ud/r$i; done; (cd /tmp/ud && sha256sum r* > /tmp/ud.sum); umount /tmp/ud
+WANT=no t "wipe everything, /metadata broken: stops" $D wipe everything; mount $BY/userdata /tmp/ud 2>/dev/null; c "  and nothing was erased" '[ "$(cat /tmp/ud/f)" = mine ]'; dd if=/dev/zero of=$o bs=1M count=1 conv=notrunc 2>/dev/null
+c "userdata is mounted by its by-name path now" 'grep -q "by-name/userdata /tmp/ud" /proc/mounts'
+t "resize userdata 600 -> 300 MiB, files kept, while mounted" $D resize-part userdata 314572800 keep; sleep 1; c "  300 MiB" '[ $(size userdata) = 300 ]'; mount $BY/userdata /tmp/ud; c "  the file and 200 others unchanged" '[ "$(cat /tmp/ud/f)" = mine ] && cd /tmp/ud && sha256sum -c /tmp/ud.sum && cd /'; cd /; umount /tmp/ud
+printf 'disk=%s\nnew=super9 104857600 ext4\nnew=data9 rest f2fs\n' $RBDISK > /tmp/plan; t "two new partitions after it" $D partition /tmp/plan; c "  both there: $(G)" '[ -b $(readlink -f $BY/super9) ] && [ -b $(readlink -f $BY/data9) ]'
+umount $BY/data9 2>/dev/null; mkdir -p /tmp/s8; mount $BY/data9 /tmp/s8; cp /tmp/t.zip /tmp/s8/rom.zip; printf 'disk=%s\nzip=/tmp/s8/rom.zip\nshrink=data9 104857600 ext4\n' $RBDISK > /tmp/plan2; WANT=no t "a plan that would erase the ROM file's own partition: refused" $D partition /tmp/plan2; c "  the file is there" '[ -s /tmp/s8/rom.zip ]'; umount /tmp/s8
+mkdir -p /tmp/s9; mount $BY/super9 /tmp/s9; c "  mounted" 'grep -q /tmp/s9 /proc/mounts'
+WANT=no t "delete super9 (before the last): refused, no hole" $D part-delete super9
+umount /tmp/s9 2>/dev/null; mount $BY/data9 /tmp/s9; t "delete data9 while mounted" $D part-delete data9; c "  unmounted and gone: $(G)" '! grep -q /tmp/s9 /proc/mounts && [ ! -e $BY/data9 ]'
+t "delete super9, the last now" $D part-delete super9
+sleep 1; t "resize userdata back to 600 MiB, files kept" $D resize-part userdata 629145600 keep; sleep 1; mount $BY/userdata /tmp/ud; c "  $(size userdata) MiB, all files unchanged" '[ "$(cat /tmp/ud/f)" = mine ] && [ $(size userdata) = 600 ] && cd /tmp/ud && sha256sum -c /tmp/ud.sum && cd /'; cd /; umount /tmp/ud
+WANT=no t "resize system-critical sbl1 refused" $D resize-part sbl1 2097152 keep; WANT=no t "resize boot refused" $D resize-part boot 33554432 keep
+after=$(sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ && $1 < 48' | sha256sum); c "the other 47 table entries never changed" '[ "$before" = "$after" ]'
 sh /system/bin/rb-model.sh > /tmp/model 2>/tmp/model.err; c "model made ($(wc -l < /tmp/model) lines)" '[ $(wc -l < /tmp/model) -gt 60 ]'; grep -E "^(device_name|codename|name)=" /tmp/model
 rb-ui --model /tmp/model --snapshot /tmp/shots >/tmp/ui.log 2>&1; mkdir -p /tmp/shots; rb-ui --model /tmp/model --snapshot /tmp/shots >/tmp/ui.log 2>&1; c "every screen draws ($(ls /tmp/shots | wc -l))" '[ $(ls /tmp/shots | wc -l) -ge 55 ]'
 umount $SD /cache 2>/dev/null; true
@@ -50,5 +70,8 @@ import zipfile,sys
 r,n=sys.argv[1:]; z=zipfile.ZipFile(f'{r}/tmp/{n}.zip','w'); z.write(f'{r}/tmp/z/META-INF/com/google/android/update-binary','META-INF/com/google/android/update-binary'); z.close()
 P
 rm $R/tmp/mk_$n; done ) &
-CARD=/dev/$(basename $C) timeout 400 chroot $R /rb/bin/busybox sh /tmp/t.sh; kill %1 2>/dev/null
+# links for partitions made later, as rb-hotplug.sh makes them (the nodes are devtmpfs's, as on the phone)
+( while [ -d /sys/class/block/$b ]; do for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); [ -e /dev/block/$p ] || ln -sf /dev/$p /dev/block/$p; done; sleep 0.1; done ) &
+ln -sf $L /dev/block/$b
+CARD=/dev/$(basename $C) RBDISK=$b timeout 560 chroot $R /rb/bin/busybox sh /tmp/t.sh; kill %1 2>/dev/null
 mkdir -p /v/shots; cp $R/tmp/shots/*.png /v/shots/ 2>/dev/null; losetup -d $L $C 2>/dev/null; exit 0
