@@ -427,7 +427,7 @@ op_backup() {
     say "title Back up $# partitions"
     mkdir -p "$dir" || fail "cannot make $dir"
     need=0; for p in "$@"; do d=$(dev_of "$p") || fail "no partition $p"; need=$((need + $(size_of $d))); done
-    free=$(( $($BB df -k "$dir" | awk 'NR==2 {print $4}') * 1024 ))
+    free=$(( $($BB df -kP "$dir" | awk 'NR==2 {print $4}') * 1024 ))
     [ $need -lt $free ] || { rmdir "$dir" 2>/dev/null; fail "not enough space: $((need / 1048576)) MiB needed, $((free / 1048576)) MiB free"; }
     sums=$dir/SHA256SUMS; made=""
     can_cancel 1
@@ -544,7 +544,7 @@ lp_keep() {   # names: the logical ones among RB_SKIP
     best=""; bf=0
     for m in $(awk '$1 ~ "^/dev/" && $4 ~ /^rw/ && ($2 ~ /^\/(sdcard1|usb_otg|data)$/ || $2 ~ /^\/mnt\/rb\//) {print $2}' /proc/mounts); do
         case " $RB_FORMAT" in *" userdata:"*) [ $m = /data ] && continue ;; esac   # about to be emptied
-        fr=$(( $($BB df -k $m | awk 'NR == 2 {print $4}') )); [ $fr -gt $bf ] && { bf=$fr; best=$m; }
+        fr=$(( $($BB df -kP $m | awk 'NR == 2 {print $4}') )); [ $fr -gt $bf ] && { bf=$fr; best=$m; }
     done
     [ $bf -gt $((ln_ / 1024 + 65536)) ] || fail "keeping $(echo $1) needs $((ln_ / 1048576)) MiB of room for a copy: an SD card or a USB drive with that much free"
     for n in $1; do
@@ -556,6 +556,8 @@ lp_keep() {   # names: the logical ones among RB_SKIP
 }
 lp_back() {   # super is mapped again: what was kept goes over what the zip wrote. A smaller partition cannot take it
     [ -s /tmp/rb-lpkeep ] || return 0
+    # mapped to write: mainline does not make a read-only mapping writable afterwards (blockdev --setrw)
+    super_unmap; run $RBLP map $(dev_of $(super_part)) "" rw
     while read -r n o; do
         d=$(readlink -f /dev/block/mapper/$n); s=$(stat -c %s $o)
         if [ ! -b "$d" ]; then say "ok note: there is no $n now; the old one stays in $o"; continue; fi
@@ -567,6 +569,7 @@ lp_back() {   # super is mapped again: what was kept goes over what the zip wrot
         rm -f $o
     done < /tmp/rb-lpkeep
     rm -f /tmp/rb-lpkeep
+    super_unmap; run $RBLP map $(dev_of $(super_part)) || say "ok note: the system partitions could not be mapped again"
 }
 super_open() {
     sm=$(super_part); [ -n "$sm" ] && sd_=$(dev_of $sm) || return 0
@@ -656,7 +659,7 @@ GUARD
     # the ones in /system/bin are gone while it runs
     for _a in $($BB --list); do [ -e $1/$_a ] || ln -s $BB $1/$_a; done
 }
-df_mount() { $BB df "$1" 2>/dev/null | awk 'NR == 2 {print $6}'; }   # the storage a file is on
+df_mount() { $BB df -P "$1" 2>/dev/null | awk 'NR == 2 {print $6}'; }   # the storage a file is on
 mounts_keep() { cat /proc/mounts > $w/mounts.before; }
 mounts_restore() {   # an installer with its own umount took some away all the same: back, before anything else is read
     [ -r /proc/mounts ] || $BB mount -t proc proc /proc
@@ -1157,7 +1160,7 @@ $(sed -n 's/^shrink=//p' $plan)
 EOF
     sed -n 's/^zip=//p; s/^pkg=//p' $plan | while IFS= read -r _pf; do
         [ -e "$_pf" ] || continue
-        _pd=$(blk "$($BB df "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
+        _pd=$(blk "$($BB df -P "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
         for _e in $_er; do
             case "$_pd" in "$_e"|"$_e"p[0-9]*|"$_e"[0-9]*)
                 echo "$(basename "$_pf") is on $(name_of $_pd || echo $_pd), which this would erase: move it to another storage first (Files)" > /tmp/rb-pkg.why ;;
@@ -1937,7 +1940,7 @@ op_install_sysimg() {
             { umount $w/root/data; umount $w/root/system; fail "cannot unpack $(basename "$f")"; }
         rm -f $w/root/removed
     done
-    say "ok $($BB df -m $w/root/system | awk 'NR==2 {print $3}') MiB in $sp"
+    say "ok $($BB df -mP $w/root/system | awk 'NR==2 {print $3}') MiB in $sp"
 
     # the Android container's partitions (its fstab, in the Android system image): the item uses them, read as
     # firmware; RobustBoot does not change how the container mounts them
@@ -2531,7 +2534,7 @@ op_copy_list() {   # move|"" both|replace|skip
             fail "$_n: the destination is FAT32, which holds no file of 4 GiB or more"
         _need=$((_need + $($BB du -sk "$_sd/$_n" | cut -f1)))
     done < $_l.names || exit 1
-    _free=$($BB df -k "$_dd" | awk 'NR == 2 {print $4}')
+    _free=$($BB df -kP "$_dd" | awk 'NR == 2 {print $4}')
     [ $_need -le "${_free:-0}" ] || fail "it needs $((_need / 1024)) MiB; there are $((${_free:-0} / 1024)) MiB free"
     _done=0; _k=0; _left=0; _ok=0
     say "step $_verb"; can_cancel 1
