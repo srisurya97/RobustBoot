@@ -21,6 +21,12 @@ u32() { $BB od -An -tu4 -j"$1" -N4 "$img" | tr -d ' \n'; }
 [ -r "$img" ] || fail "cannot read $img"
 [ "$($BB dd if="$img" bs=8 count=1 2>/dev/null)" = "ANDROID!" ] || fail "not an Android boot image"
 
+# Kernels before 4.0 do not come up this way yet (Sailfish's 3.18 on santoni, 2026-12-23: the phone resets without a
+# word). Said here instead of a restart into nothing. RB_OLD_KERNEL=1: try it, for tests
+kv=$(sh /system/bin/rb-model.sh --kver "$img" 2>/dev/null)
+case $kv in [23].*) [ -n "$RB_OLD_KERNEL" ] || [ -n "$LOAD_ONLY" ] ||
+    fail "its kernel ($kv) is too old to be started from memory for now. Nothing was changed" ;; esac
+
 # Only a fresh start can hand the phone over as the bootloader would. Two things last until a restart:
 #   - /data was unlocked: TrustZone's Keymaster keeps the patch level the unlock gave it; the system could rewrite its
 #     keys to it and lock itself out at its next real start (docs/UNLOCK.md)

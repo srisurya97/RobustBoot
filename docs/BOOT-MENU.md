@@ -77,7 +77,12 @@ while starting still ends in a restart, back to RobustBoot.
 
 Tested on santoni 2026-12-23 with EvoX (4.19.325), three starts each from RobustBoot's 4.19 and from mainline 7.4: start
 finished after 54-60 s, lock screen drawn, screen off and on, Wi-Fi on, no display fault in the log; boot and recovery
-had the same sha256 before and after each. Not tried: a SIM, a day of use, Sailfish (3.18), ugg.
+had the same sha256 before and after each. Not tried: a SIM, a day of use, ugg.
+
+**Not yet: Sailfish (3.18.102).** Its kernel resets without a log (its device tree has no ramoops) and the menu comes back, so
+kernels before 4.0 are refused with a message (`RB_OLD_KERNEL=1` tries one, for tests). First lead, not tested: kexec puts
+it at 0x24080000, 64 MiB above the start of RAM, because 0x21a00000 is marked reserved by the running kernel; an image
+header with flags 0, as this one, asks for the start of RAM.
 
 **A fresh start.** After /data was unlocked or Wi-Fi was on, RobustBoot writes the choice to `/cache/robustboot/start-next`,
 restarts itself and starts the system first thing. At power-up remembered Wi-Fi waits until the menu is left for Home.
