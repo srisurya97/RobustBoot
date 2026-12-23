@@ -2088,9 +2088,10 @@ op_usb_drive() {
             [ "$sd_" = "$c" ] || [ "$(basename $pp)" = "$sd_" ] || continue
             for m in $(mounts_of $d); do run umount "$m" || fail "the card is in use ($m)"; done; done
         say "ok unmounted"
+        # as a fixed drive: from a "removable" one a Mac takes the card out again within seconds (2026-12-24)
         say "step Showing it to the computer"
         usb_detach
-        if ! { mkdir -p $UDF && echo 1 > $UDF/lun.0/removable && echo 0 > $UDF/lun.0/ro && echo /dev/block/$sd_ > $UDF/lun.0/file &&
+        if ! { mkdir -p $UDF && echo 0 > $UDF/lun.0/removable && echo 0 > $UDF/lun.0/ro && echo /dev/block/$sd_ > $UDF/lun.0/file &&
                { [ -e $UDG/configs/b.1/f2 ] || ln -s $UDF $UDG/configs/b.1/f2; }; } 2>>$LOG; then
             rm -f $UDG/configs/b.1/f2; rmdir $UDF 2>/dev/null; usb_attach; run sh $0 mount-storage sd
             fail "this kernel cannot show a drive over USB (mass storage)"

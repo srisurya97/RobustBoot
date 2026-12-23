@@ -221,6 +221,33 @@ static void scan(rb_adb_state *s, const char *file, bool v6, const unsigned long
     fclose(f);
 }
 
+static bool gadget_on(void) {   /* true when it cannot be told (no configfs gadget) */
+    char v[64] = "";
+    FILE *f = fopen("/config/usb_gadget/g1/UDC", "r");
+    if (!f) return true;
+    bool on = fgets(v, sizeof v, f) && v[0] > ' ';
+    fclose(f);
+    return on;
+}
+static bool usb_power(void) {   /* a USB supply says "online"; true when none says anything */
+    DIR *d = opendir("/sys/class/power_supply");
+    bool any = false, on = false;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        char p[320], v[32] = "";
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/type", e->d_name);
+        FILE *f = e->d_name[0] == '.' ? NULL : fopen(p, "r");
+        if (!f) continue;
+        bool usb = fgets(v, sizeof v, f) && !strncmp(v, "USB", 3);
+        fclose(f);
+        snprintf(p, sizeof p, "/sys/class/power_supply/%s/online", e->d_name);
+        if (!usb || !(f = fopen(p, "r"))) continue;
+        if (fgets(v, sizeof v, f)) { any = true; on |= v[0] == '1'; }
+        fclose(f);
+    }
+    if (d) closedir(d);
+    return !any || on;
+}
+
 int rb_adb_read(rb_adb_state *s) {
     memset(s, 0, sizeof *s);
     char v[96];
@@ -232,7 +259,9 @@ int rb_adb_read(rb_adb_state *s) {
         char path[300];
         snprintf(path, sizeof path, "/sys/class/udc/%s/state", e->d_name);
         if ((f = fopen(path, "r"))) {
-            if (fgets(v, sizeof v, f) && !strncmp(v, "configured", 10)) s->usb_cable = true;
+            /* mainline's driver keeps "configured" after the cable is out, or with nothing attached: so also a gadget on
+             * the controller, and power on the plug */
+            if (fgets(v, sizeof v, f) && !strncmp(v, "configured", 10) && gadget_on() && usb_power()) s->usb_cable = true;
             fclose(f);
         }
     }
