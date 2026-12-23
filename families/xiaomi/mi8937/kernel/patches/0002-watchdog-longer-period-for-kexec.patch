@@ -1,0 +1,62 @@
+watchdog_v2: one longer period for a kexec (RobustBoot profile only)
+
+The apps watchdog resets the phone about 14 s after its last pet (bark 11 s, bite 3 s later; pets every 9.4 s).
+Nothing pets it from the kexec jump until the next kernel has its own driver, and the copy of that kernel and its
+ramdisk runs with the caches off. A precaution: the resets seen on santoni had another cause (patch 0003).
+
+diff --git a/drivers/soc/qcom/watchdog_v2.c b/drivers/soc/qcom/watchdog_v2.c
+index c9996ffaf..ed5bb9387 100644
+--- a/drivers/soc/qcom/watchdog_v2.c
++++ b/drivers/soc/qcom/watchdog_v2.c
+@@ -22,6 +22,7 @@
+ #include <linux/cpu.h>
+ #include <linux/cpu_pm.h>
+ #include <linux/platform_device.h>
++#include <linux/kexec.h>
+ #include <linux/wait.h>
+ #include <soc/qcom/scm.h>
+ #include <soc/qcom/memory_dump.h>
+@@ -1058,6 +1059,33 @@ static int msm_watchdog_probe(struct platform_device *pdev)
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_KEXEC_CORE
++/*
++ * kexec: nothing pets the watchdog from here until the next kernel has its own
++ * driver, and copying that kernel into place runs with the caches off. The time
++ * left may be a few seconds only: one longer period instead. It stays on, so a
++ * kernel that hangs still ends in a reset.
++ */
++#define WDT_KEXEC_SECONDS	30
++
++static void msm_watchdog_shutdown(struct platform_device *pdev)
++{
++	struct msm_watchdog_data *wdog_dd = platform_get_drvdata(pdev);
++
++	if (!kexec_in_progress || !enable || !wdog_dd)
++		return;
++	__raw_writel(WDT_HZ * WDT_KEXEC_SECONDS,
++			wdog_dd->base + WDT0_BARK_TIME);
++	__raw_writel(WDT_HZ * WDT_KEXEC_SECONDS,
++			wdog_dd->base + WDT0_BITE_TIME);
++	__raw_writel(1, wdog_dd->base + WDT0_RST);
++	/* The times must be set before the kernel goes on */
++	mb();
++	dev_info(wdog_dd->dev, "kexec: next pet within %d s\n",
++			WDT_KEXEC_SECONDS);
++}
++#endif
++
+ static const struct dev_pm_ops msm_watchdog_dev_pm_ops = {
+ 	.suspend_noirq = msm_watchdog_suspend,
+ 	.resume_noirq = msm_watchdog_resume,
+@@ -1066,6 +1094,9 @@ static const struct dev_pm_ops msm_watchdog_dev_pm_ops = {
+ static struct platform_driver msm_watchdog_driver = {
+ 	.probe = msm_watchdog_probe,
+ 	.remove = msm_watchdog_remove,
++#ifdef CONFIG_KEXEC_CORE
++	.shutdown = msm_watchdog_shutdown,
++#endif
+ 	.driver = {
+ 		.name = MODULE_NAME,
+ 		.owner = THIS_MODULE,

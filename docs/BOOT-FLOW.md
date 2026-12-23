@@ -20,9 +20,8 @@ yet: the bootloader's logo should stay on the panel for this short gap (to confi
 `rb-ui --splash`: the name, a progress bar, the newest lines of `/tmp/rb-start.log`. Meanwhile:
 1. misc: a "boot-recovery" left by another recovery or an installer is cleared (else every restart would land here);
 2. /cache (boot items and settings) and the SD card are mounted;
-3. **started from boot at power-up only**: if recovery holds a launched system's image, RobustBoot is put back into
-   recovery (read back and compared). If that image never reached its own /init, the last launch failed: noted,
-   and the menu will show with no countdown;
+3. **a system chosen before this restart** (`start-next`) starts now; recovery is not touched, whatever it holds
+   (docs/BOOT-MENU.md). A system started less than two minutes ago did not get going: the menu shows, no countdown;
 4. the phone model (`rb-model.sh`).
 
 ## 4. The first screen
@@ -37,10 +36,8 @@ The boot menu never asks for the PIN. Home and every other screen do when the lo
 If /data is encrypted, Home shows it as locked with **Unlock now** (docs/UNLOCK.md).
 
 ## 5. Starting a system
-- **Restart path** (default): the system's boot image is copied into recovery with a small first-stage script
-  (`rb1/start`) and the phone restarts into it. That script puts RobustBoot back into recovery before the system's
-  own /init runs; if it never ran, step 3.3 catches it at the next power-up.
-- **kexec** (Settings, experimental): the kernel is started from RAM, no restart. Not used after an unlock of /data
-  in the same boot (docs/UNLOCK.md): the restart path is taken instead.
+`rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree into memory, closes everything and jumps to
+it (kexec). No partition is written: RobustBoot in boot and recovery stays. When /data was unlocked or Wi-Fi was on in
+this start, RobustBoot restarts itself first and starts the system first thing (docs/BOOT-MENU.md, "A fresh start").
 
 If rb-ui stops, `rb-ui-start.sh` starts it again (at once the first times, then every 10 s); adb stays up meanwhile.

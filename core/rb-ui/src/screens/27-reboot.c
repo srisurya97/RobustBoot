@@ -31,7 +31,7 @@ static lv_obj_t *reboot_item(lv_obj_t *parent, const char *sym, const char *titl
 static void reboot_to(lv_obj_t *b, const char *how) { lv_obj_add_event_cb(b, reboot_cb, LV_EVENT_CLICKED, (void *)how); }
 
 /* System, with RobustBoot in boot: the default system starts now, as the boot menu starts it (its start screen,
- * the launch slot or kexec); a plain restart would only reach RobustBoot's own menu */
+ * from memory); a plain restart would only reach RobustBoot's own menu */
 static void start_default_cb(lv_event_t *e) {
     (void)e;
     if (!live || load_boots() == 0) return;
@@ -57,10 +57,10 @@ static lv_obj_t *build_reboot(void) {
         snprintf(t, sizeof t, "Restart into %s", held);
         reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", t, C_ACCENT), "reboot,");
     }
-    /* RobustBoot in boot: a plain restart reaches it (recovery is the launch slot, holding the last system started) */
+    /* RobustBoot in boot: a plain restart reaches it */
     reboot_to(reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT),
               rb_in_boot() ? "reboot" : "reboot,recovery");
-    if (rb_in_boot())   /* the recovery partition: RobustBoot again, or the last system started (the launch slot) */
+    if (rb_in_boot())   /* the recovery partition: its own RobustBoot */
         reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", "RobustBoot from the recovery partition",
                               C_ACCENT), "reboot,recovery");
     reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT), "reboot,bootloader");

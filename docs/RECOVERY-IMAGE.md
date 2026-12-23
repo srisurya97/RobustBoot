@@ -12,7 +12,7 @@ menu); it finds out which at run time (`rb.slot=boot` on boot's copy).
 | `/init` → busybox; `/system/etc/inittab` | `core/init/inittab` |
 | `/rb/init/rb-init.sh`, `rb-hotplug.sh`, `rb-adbd.sh` | `core/init/`: system start, partition links, USB gadget + adbd |
 | `/rb/bin/*` | the rb-tools bundle (busybox, kexec, e2fsprogs, f2fs-tools...), adbd, and the C tools `rb-lp`, `rb-props`, `rb-reboot` (built in Docker by make-image.sh) |
-| `/system/bin/*` | busybox applet links, `getprop`/`setprop` (rb-props), `reboot`; the scripts from `core/scripts/` (rb-do, rb-model, rb-wifi, rb-launch, rb-kexec-boot, rb-ui-start) and `rb-ui` |
+| `/system/bin/*` | busybox applet links, `getprop`/`setprop` (rb-props), `reboot`; the scripts from `core/scripts/` (rb-do, rb-model, rb-wifi, rb-kexec-boot, rb-ui-start) and `rb-ui` |
 | `/rb/devices/<codename>/` | each device's profile: `device.env` (family + device merged), `partitions.conf`, `model.txt` (splash), `prop.default` (product names zip installers check), its own `wifi/` and `rootfs/` |
 | `/rb/wifi/`, `/system/etc/recovery.fstab` etc. | the family's Wi-Fi config and `rootfs/` |
 | `/rb/label.txt`, `/rb/own-cmdline.txt` | version label, own command line |

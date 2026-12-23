@@ -18,7 +18,7 @@ rbd · **planned** = in docs/PLAN.md · **n/a** = does not apply, with the reaso
 | Zip queue (Add more Zips, Clear Zip Queue) | Install → Queue: Add zip, Clear | screen |
 | Zip signature verification | Install options; Settings → Install | screen |
 | Reboot after installation | Install options; Settings | screen |
-| Automatically reflash TWRP after a ROM / Inject TWRP after install | Automatic: RobustBoot lives in boot; recovery is the launch slot. While RobustBoot is only in recovery, an install that writes recovery puts it back | screen |
+| Automatically reflash TWRP after a ROM / Inject TWRP after install | Automatic: RobustBoot lives in boot and in recovery; starting a system writes neither. While RobustBoot is only in recovery, an install that writes recovery puts it back | screen |
 | Unmount System before installing a ZIP | Settings → Install | screen |
 | Skip digest check before installing zip | not offered: zips are always checked | by design |
 | Wipe Cache/Dalvik after flashing | Install options "Wipe caches afterwards" | screen |

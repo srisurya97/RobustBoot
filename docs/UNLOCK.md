@@ -50,8 +50,8 @@ Multi-boot: both LineageOS items share TrustZone, so one driver stack unlocks bo
 3. **One Keymaster setting per power cycle** (to verify): Qualcomm's Keymaster takes the OS version and patch level
    once until restart. So after an unlock no system may start by kexec: it would find Keymaster still set to the
    unlock's values and could upgrade its keys to them, then fail at its next real start. Done already:
-   `op_unlock_data` writes `/tmp/rb-keymaster-used`; `rb-kexec-boot.sh` refuses and the start screen takes the
-   restart path while it exists.
+   `op_unlock_data` writes `/tmp/rb-keymaster-used`; while it exists `rb-kexec-boot.sh` restarts
+   RobustBoot first and starts the system from that fresh start.
 4. **Metadata key**: unwrap the key in `<metadata>/vold/metadata_encryption/key`, set up dm-default-key over the
    data partition (same cipher and sector size as the ROM), then mount.
 5. **DE keys**: unwrap and install with the fscrypt ioctls (`FS_IOC_ADD_ENCRYPTION_KEY`, v2 policies). That already

@@ -79,7 +79,7 @@ zstd -dc "$RBT" | tar -x -C "$T"
 for f in "$T"/rb-tools/bin/*; do case " $NOT_IN_IMAGE " in *" ${f##*/} "*) continue ;; esac; cp "$f" "$R/rb/bin/"; done
 cp "$T/rb-tools/etc/mke2fs.conf" "$R/rb/etc/"
 [ -x "$R/rb/bin/adbd" ] || { echo "the rb-tools bundle has no adbd: rebuild rb-tools (ONLY=adbd)"; exit 1; }
-for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do
+for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/rb-fdt/rb-fdt.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do
     docker run --rm -v "$PWD/$(dirname $src):/src:ro" -v "$R/rb/bin:/out" "$RBT_IMAGE" sh -c \
         "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) && strip /out/$(basename $src .c)" ||
         { echo "cannot build $src"; exit 1; }
@@ -109,7 +109,7 @@ cp core/init/rb-init.sh core/init/rb-hotplug.sh core/init/rb-adbd.sh "$R/rb/init
 chmod 755 "$R"/rb/init/*.sh
 
 # 3. RobustBoot: the scripts, rb-ui, the family's shared files, then each device's profile
-for s in rb-kernel.sh rb-slot.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-launch.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
+for s in rb-kernel.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
