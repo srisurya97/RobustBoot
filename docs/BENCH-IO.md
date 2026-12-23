@@ -31,4 +31,9 @@ What the measuring found, and what was done:
 Open:
 - gzip on all cores slows down run by run on 7.4 only: it looks like the thermal limit (its first step is at 72 degrees), not
   proven. The memory clock is always at its maximum on 7.4 (no interconnect driver yet, docs/MAINLINE.md), which adds heat.
-- Small files are made 22 % slower and memory is cleared 22 % slower: not looked into.
+- Small files are made 22 % slower: still open. Transparent huge pages always, madvise or never make no difference (430-500 ms),
+  and the same files in tmpfs take 100 ms, so the time goes into ext4 or the eMMC. Memory is cleared 22 % slower: not looked into.
+
+Why eMMC reads do not go beyond 208 MB/s: a direct read (no page cache, no file system) gives 208 as well, read-ahead from 128 KB
+to 2 MB 207-208 (8 MB: 191), four readers at once 198. So the limit is below the file system: the chip, its bus or its driver.
+Which of them is not known.
