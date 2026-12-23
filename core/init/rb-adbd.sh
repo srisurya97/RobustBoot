@@ -43,7 +43,8 @@ echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget on '$(cat $G/UDC)' after $n retr
 # screen). Android's init attaches it again (sys.usb.ffs.ready); here this loop does, once the endpoints are back.
 while kill -0 $pid 2>/dev/null; do
     c=""; read -r c < $G/UDC 2>/dev/null
-    if [ -z "$c" ] && [ -e /dev/usb-ffs/adb/ep1 ]; then
+    # (rb-do.sh usb-drive changes the gadget: hands off while it does)
+    if [ -z "$c" ] && [ ! -e /tmp/rb-usb-hold ] && [ -e /dev/usb-ffs/adb/ep1 ]; then
         u=$($B ls /sys/class/udc 2>/dev/null | $B head -1)
         [ -n "$u" ] && echo "$u" 2>/dev/null > $G/UDC &&
             echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget attached again" >> /tmp/rb-adbd.log
