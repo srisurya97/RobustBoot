@@ -50,7 +50,7 @@ static void about_row(lv_obj_t *c, const char *k, const char *v) {
 static void credit(lv_obj_t *c, const char *who, const char *what) {
     lv_obj_t *l = column(box(c, C_CARD, 0), 2);
     lv_obj_set_size(l, LV_PCT(100), LV_SIZE_CONTENT);
-    text_as_is(l, who, &lv_font_montserrat_24, C_TEXT);
+    wrap_text_as_is(l, who, &lv_font_montserrat_24, C_TEXT);
     wrap_text_as_is(l, what, &lv_font_montserrat_20, C_MUTED);
 }
 static lv_obj_t *build_credits(void) {

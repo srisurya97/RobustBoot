@@ -10,5 +10,5 @@ for c in $C/cpu[1-9]*; do
     case $1 in low) v=0 ;; all) v=1 ;; *) echo "usage: rb-cores.sh low|all" >&2; exit 2 ;; esac
     [ "$(cat $c/online)" = $v ] || echo $v > $c/online 2>/dev/null
 done
-if [ "$1" = all ]; then for g in $C/cpu*/cpufreq/scaling_governor; do echo ondemand > $g 2>/dev/null; done; fi
+[ "$1" = all ] && { . /system/bin/rb-kernel.sh; k_cpu_governor; }
 exit 0

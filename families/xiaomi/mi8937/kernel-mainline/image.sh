@@ -4,4 +4,4 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); RB=$(cd "$H/../../../.." && pwd); . "$H/source.env"
 BOOTIMG_CMDLINE="$MAINLINE_CMDLINE" BOOTIMG_NAME="${3:-mainline}" python3 "$RB/tools/host/bootimg.py" swap-kernel "$1" \
-    "$RB/../build/kernel-dist/xiaomi/mi8937/mainline/Image.gz-dtb" "$2"
+    "$RB/../build/kernel-dist/xiaomi/mi8937/mainline-$MAINLINE_VERSION/Image.gz-dtb" "$2"
