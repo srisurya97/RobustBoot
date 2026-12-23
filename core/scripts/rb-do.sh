@@ -2064,6 +2064,7 @@ UDG=/config/usb_gadget/g1; UDF=$UDG/functions/mass_storage.rb; UDS=/tmp/rb-usb-d
 usb_detach() { : > /tmp/rb-usb-hold; echo "" > $UDG/UDC 2>/dev/null; sleep 1; }      # (rb-adbd.sh attaches it again
 usb_attach() { rm -f /tmp/rb-usb-hold; }                                             #  once the hold is gone)
 op_usb_drive() {
+    trap '' HUP PIPE; exec </dev/null   # asked for over the very cable it lets go of: it must finish all the same
     mp=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env)
     case $1 in
     on)
