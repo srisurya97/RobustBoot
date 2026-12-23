@@ -269,20 +269,24 @@ self_part() {   # boot and recovery start the phone: wiped or formatted only aft
     [ "$2" = table ] && fail "$1 cannot be deleted or resized: the phone's bootloader needs it, and could not start without it"
     [ "$RB_SELF_OK" = 1 ] || fail "$1 is what starts the phone: confirm it on the screen (or set RB_SELF_OK=1)"
 }
+# A card or drive that was in use as a storage is one again after a format or repair
+storage_was() { _sw=$(mnt_of $1); case " $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"' | tr '\n' ' ')" in *" $_sw "*) [ -n "$_sw" ] ;; *) _sw="" ;; esac; }
+storage_again() { [ -z "$_sw" ] || { run mount -t $(fs_of $1) $1 $_sw && say "ok mounted at $_sw again"; }; }
 op_format() {
     p=$1; fs=$2; l=$3
     say "title Format $p as $fs"; self_part "$p"
     d=$(dev_of "$p") || fail "no partition $p"
     guard $d
     [ "$(class_of "$(name_of $d)")" = identity ] && fail "refused: identity partitions are never formatted"
-    unmount_dev $d
+    storage_was $d; unmount_dev $d
     say "step Making the filesystem"
     mkfs_on $d $fs "$l" || fail "mkfs failed (see the log)"
     say "ok $fs on $(basename $d), $(( $(size_of $d) / 1048576 )) MiB"
     say "step Checking it mounts"
     check_mount $d $fs || fail "the new filesystem does not mount"
     say "ok mounts, a file written and read back"
-    say "done $p is an empty $fs filesystem"
+    storage_again $d
+    say "done $(basename $p) is an empty $fs filesystem"
 }
 
 op_wipe_cache() {
@@ -1970,7 +1974,7 @@ op_unmount() {
 }
 op_repair() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Repair $1"; guard $d
-    f=$(fs_of $d); unmount_dev $d
+    f=$(fs_of $d); storage_was $d; unmount_dev $d
     say "step Checking its $f filesystem"
     case $f in
     ext4|ext3|ext2) run $B/e2fsck -fy $d; r=$?; [ $r -le 1 ] || fail "e2fsck: errors left (code $r)" ;;
@@ -1979,7 +1983,8 @@ op_repair() {
     exfat) run $B/fsck.exfat -y $d || fail "fsck.exfat failed" ;;
     *) fail "no repair tool for ${f:-raw data}" ;;
     esac
-    say "done $1 checked and repaired"
+    storage_again $d
+    say "done $(basename $1) checked and repaired"
 }
 # resize.f2fs is fsck.f2fs called by that name (f2fs-tools picks the tool by its name): grows an unmounted f2fs
 f2fs_grow() {

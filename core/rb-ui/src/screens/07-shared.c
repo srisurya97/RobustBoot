@@ -125,7 +125,7 @@ static bool scr_has_navbar(lv_obj_t *s, int scr) {
     switch (scr) {   /* full-screen / self-contained flows have no room (or no need) for it */
     case SCR_SPLASH: case SCR_BOOTING: case SCR_OP:
     case SCR_HOME: case SCR_LOCK: case SCR_BOOTMENU:   /* top-level / full-screen: their own roots, no Back/Home */
-    case SCR_WIPE_CONFIRM: case SCR_PART_SHEET:   /* a dimmed sheet rises over these; a floating bar would sit on it */
+    case SCR_WIPE_CONFIRM: case SCR_PART_SHEET: case SCR_CARD_PART:   /* a dimmed sheet rises over these; a floating bar would sit on it */
         return false;
     case SCR_TERMINAL: return true;   /* build_terminal leaves the room, keyboard shown or not */
     default: break;
