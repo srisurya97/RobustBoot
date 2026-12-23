@@ -43,8 +43,8 @@ The fork is the base to use: upstream lacks the SoC variant (MSM8940) and both p
 
 **Official Linux 7.4 instead of the fork (compared 2026-12-23, not built)**. It has the MSM8937 base, clocks, pins, Wi-Fi
 and backlight drivers. To carry ourselves: `msm8940.dtsi` (small), the santoni and ugg trees, the CPU PLL nodes (without them no
-CPU speed control), charger and fuel gauge drivers (`qcom-smbchg`, `pmi8994_fg`), and our own patches. Five of our files need
-adapting: 7.3 moved `fs/crypto/inline_crypt.c` into `block.c`. The fork's newest is a 7.3 development branch; 7.1 no longer gets fixes.
+CPU speed control), charger and fuel gauge drivers (`qcom-smbchg`, `pmi8994_fg`), and our own patches. Six of our changed files need
+adapting (tried on 7.3): it moved `fs/crypto/inline_crypt.c` into `block.c`. The fork's newest is a 7.3 development branch; 7.1 no longer gets fixes.
 
 ## What RobustBoot needs, on mainline (README "Hardware RobustBoot uses")
 | Need | 4.19 today | Mainline (fork 7.1.3) | Work for RobustBoot |
