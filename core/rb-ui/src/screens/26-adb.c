@@ -5,6 +5,7 @@
 
 static void act_wireless(void *p) { rb_adb_set_wireless((int)(intptr_t)p); }
 
+static void act_usb_drive(void *p) { op_run(SCR_ADB, "usb-drive", (intptr_t)p ? "on" : "off", NULL); op_quick = true; }
 static void adb_tick(lv_timer_t *t);
 
 /* Disconnect = block the address and cut it (see adb.h for why a plain disconnect does not last) */
@@ -82,6 +83,23 @@ static lv_obj_t *build_adb(void) {
     wrap_text(rk, t, &lv_font_montserrat_24, C_ACCENT);
     wrap_text(rc, "Type the first line in the computer's terminal, open the second in its browser: this screen, with mouse "
               "and keyboard. By cable or wireless; only through adb.", &lv_font_montserrat_20, C_MUTED);
+
+    /* The SD card as an ordinary drive (rb-do.sh usb-drive); the cable only */
+    bool shown = live && access("/tmp/rb-usb-drive", F_OK) == 0;
+    lv_obj_t *dc = card(s);
+    lv_obj_t *dr = row(dc, 12);
+    text(dr, LV_SYMBOL_DRIVE, &lv_font_montserrat_28, shown ? C_GREEN : C_MUTED);
+    text(dr, "SD card as a USB drive", &lv_font_montserrat_28, C_TEXT);
+    spacer(dr);
+    lv_obj_t *ds = lv_switch_create(dr);
+    lv_obj_set_size(ds, 96, 52);
+    lv_obj_set_ext_click_area(ds, 12);
+    if (shown) lv_obj_set_checked(ds, true);
+    lv_obj_set_style_bg_color(ds, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    on_action(ds, LV_EVENT_VALUE_CHANGED, act_usb_drive, !shown);
+    wrap_text(dc, shown ? "The computer has the card; the phone does not see it meanwhile. Eject it on the computer first, then switch this off."
+              : "Over the cable the card shows up on the computer like a USB stick: Mac, Windows, Linux. adb stays on.",
+              &lv_font_montserrat_20, shown ? C_AMBER : C_MUTED);
 
     /* Wireless */
     lv_obj_t *w = card(s);

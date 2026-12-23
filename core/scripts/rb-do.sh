@@ -2050,6 +2050,58 @@ op_mount() {
     mounted_by_hand "$1"
     say "done mounted at $mp, listed in Storage"
 }
+# usb-drive on|off: the SD card as an ordinary USB drive on the computer (mass storage beside adb, any system reads it).
+# One side at a time: a card written by two at once is ruined, so the phone lets go of it first. /data cannot be shown this
+# way: it is encrypted, and the phone runs on it.
+UDG=/config/usb_gadget/g1; UDF=$UDG/functions/mass_storage.rb; UDS=/tmp/rb-usb-drive
+usb_detach() { : > /tmp/rb-usb-hold; echo "" > $UDG/UDC 2>/dev/null; sleep 1; }      # (rb-adbd.sh attaches it again
+usb_attach() { rm -f /tmp/rb-usb-hold; }                                             #  once the hold is gone)
+op_usb_drive() {
+    mp=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env)
+    case $1 in
+    on)
+        say "title The SD card as a USB drive"
+        [ -s $UDS ] && { say "done it is one already"; return; }
+        [ -d $UDG ] || fail "no USB gadget (is adb running?)"
+        c=""; for bd in /sys/block/mmcblk*; do [ "$(cat $bd/device/type 2>/dev/null)" = SD ] && c=$(basename $bd); done
+        [ -n "$c" ] || fail "no SD card"
+        # a card that also holds a system's partitions: only its storage partition is shown
+        sd_=$c; for pp in /sys/block/$c/$c*; do
+            pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent 2>/dev/null)
+            [ -n "$pn" ] && cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -q "^$pn:" && sd_=""
+        done
+        if [ -z "$sd_" ]; then
+            sd_=$(awk -v m="$mp" '$2 == m {sub(".*/", "", $1); print $1; exit}' /proc/mounts)
+            [ -n "$sd_" ] || fail "a system lives on this card and its storage is not mounted: mount it first"
+            say "ok only $sd_: the rest of the card holds a system"
+        fi
+        say "step Letting go of the card"
+        for pp in /sys/block/$c/$c* /sys/block/$c; do [ -e $pp/dev ] || continue; d=/dev/block/$(basename $pp)
+            [ "$sd_" = "$c" ] || [ "$(basename $pp)" = "$sd_" ] || continue
+            for m in $(mounts_of $d); do run umount "$m" || fail "the card is in use ($m)"; done; done
+        say "ok unmounted"
+        say "step Showing it to the computer"
+        usb_detach
+        if ! { mkdir -p $UDF && echo 1 > $UDF/lun.0/removable && echo 0 > $UDF/lun.0/ro && echo /dev/block/$sd_ > $UDF/lun.0/file &&
+               { [ -e $UDG/configs/b.1/f2 ] || ln -s $UDF $UDG/configs/b.1/f2; }; } 2>>$LOG; then
+            rm -f $UDG/configs/b.1/f2; rmdir $UDF 2>/dev/null; usb_attach; run sh $0 mount-storage sd
+            fail "this kernel cannot show a drive over USB (mass storage)"
+        fi
+        echo $sd_ > $UDS; usb_attach
+        say "done the computer sees the card as a drive. Eject it there before switching this off" ;;
+    off)
+        say "title The SD card back to the phone"
+        [ -s $UDS ] || { say "done it was not shown"; return; }
+        say "step Taking it from the computer"
+        usb_detach; rm -f $UDG/configs/b.1/f2; echo "" > $UDF/lun.0/file 2>/dev/null; rmdir $UDF 2>/dev/null
+        rm -f $UDS; usb_attach; sync; echo 3 > /proc/sys/vm/drop_caches
+        # the computer may have made a new table on it
+        c=$(for bd in /sys/block/mmcblk*; do [ "$(cat $bd/device/type 2>/dev/null)" = SD ] && basename $bd; done)
+        [ -n "$c" ] && { $BB blockdev --rereadpt /dev/block/$c 2>/dev/null; sleep 1; }
+        ( op_mount_storage sd ) || true ;;
+    *) fail "usage: usb-drive on|off" ;;
+    esac
+}
 op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with files, at the storage path
     case $1 in
     sd)  mp=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env); what="SD card" ;;
@@ -2059,6 +2111,7 @@ op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with 
     say "title Mount the $what"
     [ -n "$mp" ] || fail "this phone has no $what path (device.env)"
     grep -q " $mp " /proc/mounts && { say "done already mounted at $mp"; return; }
+    [ $1 = sd ] && [ -s /tmp/rb-usb-drive ] && fail "the computer has the card (ADB > SD card as a USB drive): switch that off first"
     for bd in /sys/block/*; do
         n=$(basename $bd)
         case $1 in
@@ -2496,7 +2549,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|can-write) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|can-write|usb-drive) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2528,6 +2581,7 @@ install-item) [ $# = 1 ] || fail "usage: install-item <plan file>"; op_install_i
 install-zip) [ $# = 1 ] || fail "usage: install-zip <plan file>"; op_install_zip "$1" ;;
 mount) op_mount "$1" ;;
 mount-storage) op_mount_storage "$1" ;;
+usb-drive) op_usb_drive "$1" ;;
 unmount) op_unmount "$1" ;;
 repair) op_repair "$1" ;;
 grow) op_grow "$1" ;;
