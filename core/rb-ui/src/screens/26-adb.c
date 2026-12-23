@@ -53,8 +53,7 @@ static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg) {
 
 static lv_obj_t *build_adb(void) {
     nactions = 0;
-    lv_obj_t *s = screen_base();
-    status_bar(s, "ADB", SCR_HOME);
+    lv_obj_t *s = scroll_screen("ADB", SCR_HOME);
     char t[160];
 
     /* USB: one line of state, one line of why */
@@ -67,6 +66,22 @@ static lv_obj_t *build_adb(void) {
     else chip(ur, ADB.usb_cable ? LV_SYMBOL_OK " Computer connected" : "No cable", ADB.usb_cable ? C_GREEN : C_MUTED);
     wrap_text(u, "Always on",
               &lv_font_montserrat_20, C_MUTED);
+
+    /* The screen on a computer (remote.c): over the cable or wireless, whatever adb goes through */
+    lv_obj_t *rc = card(s);
+    lv_obj_t *rr = row(rc, 12);
+    bool seen = live && rb_remote_seen();
+    text(rr, LV_SYMBOL_EYE_OPEN, &lv_font_montserrat_28, seen ? C_GREEN : C_MUTED);
+    text(rr, "Screen on a computer", &lv_font_montserrat_28, C_TEXT);
+    spacer(rr);
+    if (seen) chip(rr, LV_SYMBOL_OK " In use", C_GREEN);
+    lv_obj_t *rk = box(rc, C_BG, 12);
+    lv_obj_set_size(rk, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(rk, 16, 0);
+    snprintf(t, sizeof t, "adb forward tcp:%d tcp:%d\nhttp://localhost:%d", RB_REMOTE_PORT, RB_REMOTE_PORT, RB_REMOTE_PORT);
+    wrap_text(rk, t, &lv_font_montserrat_24, C_ACCENT);
+    wrap_text(rc, "Type the first line in the computer's terminal, open the second in its browser: this screen, with mouse "
+              "and keyboard. By cable or wireless; only through adb.", &lv_font_montserrat_20, C_MUTED);
 
     /* Wireless */
     lv_obj_t *w = card(s);

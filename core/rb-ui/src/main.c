@@ -13,6 +13,7 @@
 #include "settings.h"
 #include "touch.h"
 #include "vibrate.h"
+#include "remote.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -466,6 +467,7 @@ int main(int argc, char **argv) {
     if (getenv("RB_UI_BENCH")) return bench();
     keys_open(touch);
     hid_start(touch);
+    rb_remote_start(fb, !strcmp(fbfmt, "RGBX_8888"));   /* the screen on a computer, through adb */
     {   /* (the keypad also carries USB keyboards, so it exists even without the phone's keys) */
         lv_indev_t *kin = lv_indev_create();
         lv_indev_set_type(kin, LV_INDEV_TYPE_KEYPAD);
