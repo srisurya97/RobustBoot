@@ -27,7 +27,7 @@ static void op_poll_cb(lv_timer_t *t) {
              op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0, op_disk[0] ? sec : 0);
     if (strcmp(now, op_seen)) { snprintf(op_seen, sizeof op_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_OP); }
 }
-static bool op_show_log = true;
+static bool op_show_log = true, op_log_folded;
 static void op_log_cb(lv_event_t *e) {
     (void)e;
     op_show_log = !op_show_log;
@@ -77,9 +77,11 @@ static lv_obj_t *build_op(void) {
     /* a job this screen did not start (another one is shown instead) leaves no exit code here: over when its lock is gone */
     bool ended = !live || (op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0);
     if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
+    if (!ended && op_log_folded) { op_log_folded = false; op_show_log = true; }   /* the next one shows its log again */
     if (ended && !op_reloaded) {
         op_reloaded = true;
         model_reload();
+        if (live && !why[0]) { op_log_folded = op_show_log; op_show_log = false; }   /* it went well: what to do next comes first */
         /* felt with the phone face down or in a pocket; a quick one (rename, delete a file) only when it failed */
         if (live && !op_refused && (why[0] || !op_quick)) rb_buzz(why[0] ? RB_BUZZ_FAIL : RB_BUZZ_DONE);
     }

@@ -1659,7 +1659,7 @@ static void zip_skipped(char *out, size_t len) {
     size_t l = 0;
     out[0] = 0;
     for (int i = 0; i < nzw && l < len; i++)
-        if (zw_off[i] && !ZW[i].logical) l += snprintf(out + l, len - l, "%s%s", l ? " " : "", ZW[i].part);
+        if (zw_off[i]) l += snprintf(out + l, len - l, "%s%s", l ? " " : "", ZW[i].part);
 }
 static void zw_toggle_redraw(lv_event_t *e) { (void)e; lv_async_call(go_now, (void *)(intptr_t)current); }
 static void zw_toggle(lv_event_t *e) {
@@ -1748,6 +1748,13 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         if (live) wrap_text(c, "Choose a zip first.", &lv_font_montserrat_20, C_MUTED);
         return;
     }
+    int nlog = 0;
+    for (int i = 0; i < nzw; i++) nlog += ZW[i].logical;
+    int off = 0;
+    for (int i = 0; i < nzw; i++) off += ZW[i].logical && zw_off[i];
+    if (nlog > 1 && off && !multiboot)
+        wrap_text(c, LV_SYMBOL_WARNING "  The zip builds the whole system layout anew: what you leave out is copied aside first and put "
+                  "back after. Parts of two ROMs seldom start together.", &lv_font_montserrat_20, C_AMBER);
     int sys_slot = -1;
     for (int i = 0; i < nsl; i++) if (SL[i].role == R_SYSTEM || SL[i].role == R_ROOT) sys_slot = i;
     char lab[40], *q = lab;
@@ -1762,10 +1769,10 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         lv_obj_t *cb = lv_checkbox_create(r);
         row_taps(r, cb);
         lv_checkbox_set_text(cb, "");
-        if (w->logical) zw_off[i] = false;   /* inside super: the zip writes them together, none can be left out */
+        if (w->logical && multiboot) zw_off[i] = false;   /* a new super of its own: there is no old one to keep */
         if (w->never) zw_off[i] = true;      /* before RobustBoot in the chain (its recovery): never written */
         if (!zw_off[i]) lv_obj_add_state(cb, LV_STATE_CHECKED);
-        if (w->logical || w->never) lv_obj_add_state(cb, LV_STATE_DISABLED);
+        if ((w->logical && multiboot) || w->never) lv_obj_add_state(cb, LV_STATE_DISABLED);
         else lv_obj_add_event_cb(cb, zw_toggle, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
         lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -1778,7 +1785,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         text(hr, w->bytes ? a : "", &lv_font_montserrat_20, C_MUTED);
         bool is_boot = !w->logical && !strcmp(w->part, "boot");
         if (w->never) snprintf(t, sizeof t, "Never written: RobustBoot stays the recovery");
-        else if (zw_off[i]) snprintf(t, sizeof t, "Skipped");
+        else if (zw_off[i]) snprintf(t, sizeof t, w->logical ? "The one there now is kept" : "Skipped");
         else if (multiboot && w->logical)
             snprintf(t, sizeof t, sys_slot >= 0 ? "Inside rb-%s-system, its own super (%s)" :
                      "No system partition planned yet", lab, sys_slot >= 0 ? DK.disk[SL[sys_slot].disk].label : "");
@@ -1926,7 +1933,7 @@ static void inst_plan_make(inst_plan *P, int target) {
     if (!live) { sys = 3100ull << 20; need = sys + (2ull << 30); }
     P->zk = zip_kind(sys);
     const boot_entry *b = &BOOTS[target];
-    P->replace = !zk_same(P->zk, b->kind);
+    P->replace = !zk_updates(P->zk, target);
     bool own = item_own_parts(b->id);
     P->own = own;
     const rb_ostype *T;
@@ -2170,6 +2177,10 @@ static void fit_card(lv_obj_t *s) {
         else if (IP.datafs[0] && strcmp(IP.datafs, now))
             snprintf(sub, sizeof sub, "The zip expects %s there; it is %s now: format it, or the zip may stop.",
                      IP.datafs, now[0] ? now : "empty");
+        else if (IP.zk == ZK_ANDROID && zk_same(IP.zk, b->kind) && rom_vs(inst_target) != ROM_SAME)
+            snprintf(sub, sizeof sub, rom_vs(inst_target) == ROM_OLDER
+                     ? "This zip's Android is older than %s's: it does not start with the newer one's data."
+                     : "Another ROM than %s: it seldom starts with that one's data.", b->name);
         else sub[0] = 0;
         /* on at first when the zip needs it (another filesystem there than the zip expects); the user may turn it off */
         if (!inst_fmt_set) { if (sub[0]) inst_fmt_data = true; inst_fmt_set = true; }

@@ -279,6 +279,7 @@ for it in $ITEMS/*/item; do
     def=""; [ "$(get_set boot_default "")" = "$id" ] && def=default
     echo "bootentry=$id|$(v name)|$(v kind)|$(v kernel)|$(v where)|$def"
     echo "bootimg=$id|$d/boot.img"
+    [ -n "$(v rom)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
 done
 echo "bootmenu_show=$(get_set bootmenu_show always)"
