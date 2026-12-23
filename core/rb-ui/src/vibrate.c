@@ -59,10 +59,12 @@ void rb_buzz_open(void) {
     else if (!access(TIMED, W_OK)) how = TIMED_OUTPUT;
     else if (ff_open(), ff >= 0) how = RUMBLE;
 }
+/* The lengths are for a motor with a spinning weight (ERM), the usual one in these phones: it needs some 40 ms only to get
+ * going, and longer on a lower voltage. 22 ms at 80 % ran the driver and moved nothing (2026-12-24). */
 static void pulse(int ms) {
     const char *st = rb_setting_str("vibrate_strength", "medium");
     int lvl = !strcmp(st, "light") ? 0 : !strcmp(st, "strong") ? 2 : 1;
-    int pct = (const int[]){60, 80, 100}[lvl];
+    int pct = (const int[]){85, 100, 100}[lvl];
     ms = ms * (const int[]){70, 100, 150}[lvl] / 100;
     if (how == LED && vmax && vmax_now != vmax * pct / 100 && put(LEDS "/vmax_mv", vmax * pct / 100)) vmax_now = vmax * pct / 100;
     if (how == LED) { if (put(LEDS "/duration", ms)) put(LEDS "/activate", 1); }
@@ -81,11 +83,11 @@ static void pulse(int ms) {
         if (write(ff, &ev, sizeof ev) != sizeof ev) ff_id = -1;
     }
 }
-static void again(lv_timer_t *t) { (void)t; pulse(90); }
+static void again(lv_timer_t *t) { (void)t; pulse(120); }
 bool rb_buzz_there(void) { return how != NONE; }
 void rb_buzz(rb_buzz_kind k) {
     if (how == NONE || !rb_setting_int("vibrate", 1)) return;
-    if (k == RB_BUZZ_TAP) { pulse(22); return; }
-    pulse(k == RB_BUZZ_DONE ? 180 : 90);
-    if (k == RB_BUZZ_FAIL) lv_timer_set_repeat_count(lv_timer_create(again, 190, NULL), 2);   /* three short ones */
+    if (k == RB_BUZZ_TAP) { pulse(60); return; }
+    pulse(k == RB_BUZZ_DONE ? 300 : 120);
+    if (k == RB_BUZZ_FAIL) lv_timer_set_repeat_count(lv_timer_create(again, 330, NULL), 2);   /* three short ones */
 }
