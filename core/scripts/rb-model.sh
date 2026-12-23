@@ -282,7 +282,7 @@ for it in $ITEMS/*/item; do
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
 done
 echo "bootmenu_show=$(get_set bootmenu_show always)"
-echo "bootmenu_wait=$(get_set bootmenu_wait 5)"
+echo "bootmenu_wait=$(get_set bootmenu_wait 30)"
 echo "bootmenu_remember=$(get_set bootmenu_remember 1)"
 echo "os_name=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")"
 echo "recovery_name=RobustBoot"
