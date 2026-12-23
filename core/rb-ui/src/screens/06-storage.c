@@ -207,50 +207,161 @@ static void new_folder_cb(lv_event_t *e) {
     for (int n = 1; n < 100; n++) {
         if (n == 1) snprintf(p, sizeof p, "%s/New folder", cwd);
         else snprintf(p, sizeof p, "%s/New folder %d", cwd, n);
-        if (stat(p, &st)) { if (mkdir(p, 0775)) fprintf(stderr, "rb-ui: mkdir %s failed\n", p); break; }
+        if (stat(p, &st)) {
+            if (mkdir(p, 0775)) fprintf(stderr, "rb-ui: mkdir %s failed\n", p);
+            else if (!stat(cwd, &st) && st.st_uid) {   /* internal storage: Android's apps have to open it (rb-do.sh, like_folder) */
+                char x[256];
+                ssize_t n_ = getxattr(cwd, "security.selinux", x, sizeof x);
+                if (chown(p, st.st_uid, st.st_gid) || chmod(p, st.st_mode & 07777) ||
+                    (n_ > 0 && setxattr(p, "security.selinux", x, (size_t)n_, 0))) fprintf(stderr, "rb-ui: %s stays root's\n", p);
+            }
+            break;
+        }
     }
     lv_async_call(go_now, (void *)(intptr_t)SCR_FILES);
 }
 
-/* Copy / Move: the file or folder is kept here while the user goes to where it goes, then pasted there */
-static char clip[700];
+/* Copy / Move: what was chosen (one, or several with Select) is kept here while the user goes to where it goes, on any
+ * storage, then pasted there: rb-do.sh copy-list / move-list */
+static char clip_dir[512], clip_from[32];
+static rb_entry CLIP[RB_MAX_ENTRIES];
+static int nclip;
 static bool clip_move;
-static void clip_cancel_cb(lv_event_t *e) {
-    (void)e;
-    clip[0] = 0;
-    lv_async_call(go_now, (void *)(intptr_t)SCR_FILES);
+static int clip_same;   /* a name that is there already: keep both, replace, skip */
+static uint64_t clip_size;
+static bool clip_more;  /* too many files to count at once: at least clip_size */
+static int clip_files;
+static int clip_count(const char *p, const struct stat *st, int type, struct FTW *w) {
+    (void)p; (void)w;
+    if (type == FTW_F) clip_size += (uint64_t)st->st_size;
+    return ++clip_files > 20000 ? (clip_more = true) : 0;
 }
+static void clip_add(int i) {
+    if (nclip >= RB_MAX_ENTRIES) return;
+    CLIP[nclip++] = ENT[i];
+    char p[800];
+    snprintf(p, sizeof p, "%s/%s", cwd, ENT[i].name);
+    if (!ENT[i].dir) clip_size += ENT[i].size;
+    else if (live && !clip_more) nftw(p, clip_count, 16, FTW_PHYS | FTW_MOUNT);
+}
+static void clip_begin(bool move) {
+    nclip = clip_files = clip_same = 0;
+    clip_size = 0;
+    clip_more = false;
+    clip_move = move;
+    snprintf(clip_dir, sizeof clip_dir, "%s", cwd);
+    snprintf(clip_from, sizeof clip_from, "%s", cwd_stor >= 0 ? STOR[cwd_stor].name : "");
+}
+static void files_again(void) { lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
+static void clip_cancel_cb(lv_event_t *e) { (void)e; nclip = 0; files_again(); }
+static void clip_same_cb(lv_event_t *e) { (void)e; clip_same = (clip_same + 1) % 3; files_again(); }
 static void clip_paste_cb(lv_event_t *e) {
     (void)e;
-    static char src[700], dst[700];
-    if (!clip[0] || !cwd[0]) return;
-    snprintf(src, sizeof src, "%s", clip);
-    snprintf(dst, sizeof dst, "%s", cwd);
-    bool mv = clip_move;
-    clip[0] = 0;
-    op_run(SCR_FILES, mv ? "move-file" : "copy-file", src, dst, NULL);
+    if (!nclip || !cwd[0]) return;
+    FILE *f = live ? fopen("/tmp/rb-copy.list", "w") : NULL;
+    if (!f) return;
+    fprintf(f, "%s\n%s\n", clip_dir, cwd);
+    for (int i = 0; i < nclip; i++) fprintf(f, "%s\n", CLIP[i].name);
+    if (fclose(f)) return;
+    nclip = 0;
+    op_run(SCR_FILES, clip_move ? "move-list" : "copy-list", (const char *[]){"both", "replace", "skip"}[clip_same], NULL);
 }
-static void clip_set(bool move) {
+static void clip_one(bool move) {
     if (sel_entry < 0 || sel_entry >= nent) return;
-    snprintf(clip, sizeof clip, "%s/%s", cwd, ENT[sel_entry].name);
-    clip_move = move;
+    clip_begin(move);
+    clip_add(sel_entry);
     sel_entry = -1;
+    files_again();
 }
-static void clip_copy_cb(lv_event_t *e) { (void)e; clip_set(false); lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
-static void clip_move_cb(lv_event_t *e) { (void)e; clip_set(true); lv_async_call(go_now, (void *)(intptr_t)SCR_FILES); }
+static void clip_copy_cb(lv_event_t *e) { (void)e; clip_one(false); }
+static void clip_move_cb(lv_event_t *e) { (void)e; clip_one(true); }
+/* What is on its way, whether it fits here, and Paste */
+static void clip_card(lv_obj_t *s, const rb_storage *st) {
+    lv_obj_t *c = card(s);
+    char t[400], sz[32], fr[32];
+    lv_obj_t *h = row(c, 14);
+    text(h, clip_move ? LV_SYMBOL_CUT : LV_SYMBOL_COPY, &lv_font_montserrat_28, C_ACCENT);
+    if (nclip == 1) snprintf(t, sizeof t, "%s", CLIP[0].name);
+    else snprintf(t, sizeof t, "%d items", nclip);
+    lv_obj_t *l = text_as_is(h, t, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_set_flex_grow(l, 1);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    int there = 0;
+    bool same_dir = !strcmp(clip_dir, cwd), fits = clip_size <= st->avail;
+    struct stat a, b;
+    if (clip_move && !stat(clip_dir, &a) && !stat(cwd, &b) && a.st_dev == b.st_dev) fits = true;   /* only renamed */
+    for (int i = 0; i < nclip; i++) for (int k = 0; k < nent; k++) there += !strcmp(CLIP[i].name, ENT[k].name);
+    rb_human_size(clip_size, sz, sizeof sz);
+    rb_human_size(st->avail, fr, sizeof fr);
+    snprintf(t, sizeof t, "%s%s from %s  " LV_SYMBOL_BULLET "  %s free here", clip_more ? "over " : "", sz, clip_from, fr);
+    wrap_text(c, t, &lv_font_montserrat_20, fits ? C_MUTED : C_RED);
+    bool can = fits && !(same_dir && clip_move);
+    if (!fits) wrap_text(c, "It does not fit here.", &lv_font_montserrat_20, C_RED);
+    else if (same_dir) wrap_text(c, clip_move ? "This is where it is now: open another folder or storage."
+                                              : "Open another folder or storage, or paste a second copy here.", &lv_font_montserrat_20, C_MUTED);
+    else if (there) {
+        lv_obj_t *r = row(c, 12);
+        snprintf(t, sizeof t, there == 1 && nclip == 1 ? "This name is here already" : "%d names are here already", there);
+        lv_obj_set_flex_grow(wrap_text(r, t, &lv_font_montserrat_20, C_AMBER), 1);
+        lv_obj_add_event_cb(small_button(r, (const char *[]){"Keep both", "Replace", "Leave out"}[clip_same], clip_same == 1 ? C_RED : C_ACCENT),
+                            clip_same_cb, LV_EVENT_CLICKED, NULL);
+    }
+    lv_obj_t *r = row(c, 12);
+    lv_obj_t *p = button(r, clip_move ? LV_SYMBOL_PASTE "  Move here" : LV_SYMBOL_PASTE "  Paste here", can ? C_ACCENT : C_CARD2, can ? 0xffffff : C_MUTED, 64);
+    lv_obj_set_flex_grow(p, 1);
+    if (can) lv_obj_add_event_cb(p, clip_paste_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_t *x = button(r, LV_SYMBOL_CLOSE "  Cancel", C_CARD2, C_TEXT, 64);
+    lv_obj_set_flex_grow(x, 1);
+    lv_obj_add_event_cb(x, clip_cancel_cb, LV_EVENT_CLICKED, NULL);
+}
+/* One button a storage: from one to another in a tap, each where it was left */
+static char stor_cwd[RB_MAX_STORAGE][512];
+static void stor_go_cb(lv_event_t *e) {
+    int k = (int)(intptr_t)lv_event_get_user_data(e);
+    if (k == cwd_stor || k >= nstor || stray_tap()) return;
+    if (cwd_stor >= 0) snprintf(stor_cwd[cwd_stor], sizeof stor_cwd[0], "%s", cwd);
+    size_t n = strlen(STOR[k].path);
+    struct stat st;
+    bool back = !strncmp(stor_cwd[k], STOR[k].path, n) && (!stor_cwd[k][n] || stor_cwd[k][n] == '/') && !stat(stor_cwd[k], &st);
+    snprintf(cwd, sizeof cwd, "%s", back ? stor_cwd[k] : STOR[k].path);
+    cwd_stor = k;
+    sel_entry = open_entry = -1;
+    files_again();
+}
+static void stor_buttons(lv_obj_t *s) {
+    int n = 0;
+    for (int k = 0; k < nstor; k++) n += STOR[k].mounted && strcmp(STOR[k].kind, "pc");
+    if (n < 2) return;
+    lv_obj_t *r = row(s, 10);
+    for (int k = 0; k < nstor; k++) {
+        const rb_storage *st = &STOR[k];
+        if (!st->mounted || !strcmp(st->kind, "pc")) continue;
+        char t[64];
+        snprintf(t, sizeof t, "%s  %s", storage_symbol(st->kind), !strcmp(st->kind, "internal") && n > 2 ? "Internal" : st->name);
+        bool on = k == cwd_stor;
+        lv_obj_t *b = button(r, t, on ? C_ACCENT : C_CARD2, on ? 0xffffff : C_TEXT, 60);
+        lv_obj_set_flex_grow(b, 1);
+        lv_obj_set_width(b, 1);
+        lv_obj_set_style_text_font(lv_obj_get_child(b, 0), &lv_font_montserrat_20, 0);
+        lv_label_set_long_mode(lv_obj_get_child(b, 0), LV_LABEL_LONG_DOT);
+        lv_obj_add_event_cb(b, stor_go_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
+    }
+}
 
-/* Several at once: Select turns the rows into tick boxes; what is ticked is deleted together (rb-do.sh delete-list) */
+/* Several at once: Select turns the rows into tick boxes; what is ticked is copied, moved or deleted together */
 static bool sel_mode, ticked[RB_MAX_ENTRIES], sel_armed;
-static lv_obj_t *sel_btn, *sel_boxes[RB_MAX_ENTRIES];
+static lv_obj_t *sel_btn, *sel_cp, *sel_mv, *sel_boxes[RB_MAX_ENTRIES];
 static int nticked(void) { int n = 0; for (int i = 0; i < nent; i++) n += ticked[i]; return n; }
 static void sel_show(void) {   /* in place: a rebuilt screen would lose the list's position */
     int n = nticked();
     char t[64];
-    if (sel_armed) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  tap again: delete %d", n);
-    else snprintf(t, sizeof t, LV_SYMBOL_TRASH "  delete %d", n);
+    if (sel_armed) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  sure? %d", n);
+    else snprintf(t, sizeof t, LV_SYMBOL_TRASH "  %d", n);
     lv_label_set_text(lv_obj_get_child(sel_btn, 0), t);
     lv_obj_set_style_bg_color(sel_btn, lv_color_hex(n ? C_RED : C_CARD2), 0);
     lv_obj_set_style_text_color(lv_obj_get_child(sel_btn, 0), lv_color_hex(n ? th_on(C_RED) : C_MUTED), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(sel_cp, 0), lv_color_hex(n ? C_TEXT : C_MUTED), 0);
+    lv_obj_set_style_text_color(lv_obj_get_child(sel_mv, 0), lv_color_hex(n ? C_TEXT : C_MUTED), 0);
     for (int i = 0; i < nent; i++) if (sel_boxes[i]) lv_obj_set_checked(sel_boxes[i], ticked[i]);
 }
 static void sel_mode_cb(lv_event_t *e) {
@@ -274,6 +385,12 @@ static void sel_all_cb(lv_event_t *e) {
     sel_armed = false;
     sel_show();
 }
+static void sel_clip_cb(lv_event_t *e) {
+    if (!nticked()) return;
+    clip_begin(lv_event_get_user_data(e) != NULL);
+    for (int i = 0; i < nent; i++) if (ticked[i]) clip_add(i);
+    sel_mode_cb(NULL);   /* the plain list again, with what was taken on top */
+}
 static void sel_delete_cb(lv_event_t *e) {
     (void)e;
     if (!nticked()) return;
@@ -296,23 +413,8 @@ static lv_obj_t *build_files(void) {
     if (strcmp(was, cwd) || nent <= 0) { sel_mode = sel_armed = false; memset(ticked, 0, sizeof ticked); }
     memset(sel_boxes, 0, sizeof sel_boxes);
     if (!st) { wrap_text(s, "No storage is mounted.", &lv_font_montserrat_24, C_MUTED); return s; }
-    if (clip[0]) {   /* a copy or move under way: paste it in whichever folder is open */
-        lv_obj_t *cc = card(s);
-        const char *b = strrchr(clip, '/');
-        char ct[800];
-        snprintf(ct, sizeof ct, "%s %s", clip_move ? "Moving" : "Copying", b ? b + 1 : clip);
-        lv_obj_t *cl = text(cc, ct, &lv_font_montserrat_24, C_TEXT);
-        lv_obj_set_width(cl, LV_PCT(100));
-        lv_label_set_long_mode(cl, LV_LABEL_LONG_DOT);
-        wrap_text(cc, "Open the folder it goes to (any storage), then paste it there.", &lv_font_montserrat_16, C_MUTED);
-        lv_obj_t *cr = row(cc, 12);
-        lv_obj_t *pb = button(cr, LV_SYMBOL_PASTE "  Paste here", C_ACCENT, 0xffffff, 64);
-        lv_obj_set_flex_grow(pb, 1);
-        lv_obj_add_event_cb(pb, clip_paste_cb, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *xb = button(cr, LV_SYMBOL_CLOSE "  Cancel", C_CARD2, C_TEXT, 64);
-        lv_obj_set_flex_grow(xb, 1);
-        lv_obj_add_event_cb(xb, clip_cancel_cb, LV_EVENT_CLICKED, NULL);
-    }
+    if (!sel_mode) stor_buttons(s);
+    if (nclip) clip_card(s, st);
 
     lv_obj_t *pb = row_box(s, C_CARD, R_IN, 12);
     lv_obj_set_style_pad_all(pb, 16, 0);
@@ -370,8 +472,14 @@ static lv_obj_t *build_files(void) {
     }
     if (sel_mode) {
         lv_obj_t *ar = row(s, 12);
-        lv_obj_t *ab = button(ar, LV_SYMBOL_LIST "  All", C_CARD2, C_TEXT, 76);
-        lv_obj_set_width(ab, 200);
+        lv_obj_t *ab = button(ar, LV_SYMBOL_LIST " All", C_CARD2, C_TEXT, 76);
+        lv_obj_set_flex_grow(ab, 1);
+        sel_cp = button(ar, LV_SYMBOL_COPY " Copy", C_CARD2, C_MUTED, 76);
+        lv_obj_set_flex_grow(sel_cp, 1);
+        lv_obj_add_event_cb(sel_cp, sel_clip_cb, LV_EVENT_CLICKED, NULL);
+        sel_mv = button(ar, LV_SYMBOL_CUT " Move", C_CARD2, C_MUTED, 76);
+        lv_obj_set_flex_grow(sel_mv, 1);
+        lv_obj_add_event_cb(sel_mv, sel_clip_cb, LV_EVENT_CLICKED, (void *)1);
         lv_obj_add_event_cb(ab, sel_all_cb, LV_EVENT_CLICKED, NULL);
         sel_btn = button(ar, "", C_CARD2, C_MUTED, 76);
         lv_obj_set_flex_grow(sel_btn, 1);
@@ -409,6 +517,7 @@ static void file_delete_cb(lv_event_t *e) {
     op_quick = true;
 }
 
+static lv_obj_t *sheet_over(lv_obj_t *s, int close_to);   /* 07-shared.c */
 /* Actions for one file, as a sheet over the file list */
 static lv_obj_t *build_file(void) {
     lv_obj_t *s = build_files();
@@ -417,19 +526,7 @@ static lv_obj_t *build_file(void) {
     const char *k = e->dir ? "" : rb_file_kind(e->name);
     flash_part = -1;   /* a new file: the flash target is guessed again from its name */
 
-    lv_obj_t *dim = box(s, 0x000000, 0);
-    lv_obj_set_ignore_layout(dim, true);
-    lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
-    lv_obj_set_size(dim, W, H);
-    lv_obj_set_pos(dim, -PAD, -lv_obj_get_style_pad_top(s, 0));   /* a scrolling screen has more room at its top */
-    on_tap(dim, SCR_FILES);   /* tapping outside the sheet closes it */
-
-    lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
-    lv_obj_set_size(d, W, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(d, 28, 0);
-    lv_obj_set_style_pad_bottom(d, 40, 0);
-    lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, 26);
-    lv_obj_set_clickable(d, true);   /* taps on the sheet itself do not close it */
+    lv_obj_t *d = sheet_over(s, SCR_FILES);
 
     const char *sym;
     uint32_t color;

@@ -667,6 +667,14 @@ mounts_restore() {   # an installer with its own umount took some away all the s
     done < $w/mounts.before
 }
 df_mount0() { awk -v f="$1" 'index(f, $2 "/") == 1 && length($2) > l {l = length($2); m = $2} END {print m}' $w/mounts.before; }
+# An installer reads a piece, unpacks it, writes it, reads the next: the card waits while the eMMC works and the other way
+# round. So the zip is read into free memory ahead of it (the page cache: given up by itself when memory is needed).
+zip_ahead() {
+    ahead=""; [ -z "$TITLE" ] || return 0   # sideload: the zip comes from the computer piece by piece
+    [ $(( $(stat -c %s "$1") / 1024 + 600000 )) -lt $(awk '/^MemAvailable/ {print $2}' /proc/meminfo) ] || return 0
+    $BB dd if="$1" of=/dev/null bs=1048576 2>/dev/null &
+    ahead=$!
+}
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
     say "title ${TITLE:-Install $(basename "$z")}"
@@ -712,7 +720,9 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     super_open
     # a sideload can be stopped: rb-sideload then stops handing out the zip. CANCEL stays 0: no write of ours is ever cut
     [ -z "$TITLE" ] || echo "cancel 2" >> $ST
+    zip_ahead "$z"
     run_updater "$z" $f; r=$?
+    [ -z "$ahead" ] || kill $ahead 2>/dev/null
     [ -z "$TITLE" ] || echo "cancel 0" >> $ST
     unlock_parts; super_back; lp_back
     [ $r = 0 ] || boot_ours
@@ -782,8 +792,22 @@ fake_byname() {   # $w/by-name: the phone's partition links, for the installer t
     f=$w/by-name; mkdir -p $f
     for l in $BYNAME/*; do ln -s "$(readlink -f $l)" $f/$(basename $l); done
 }
+# After rb-writeback: everything really onto the storage, and nothing went wrong on the way (the installer was told "done"
+# before it was). The kernel's log is asked too: a device closed in between has forgotten its error.
+io_errors() { dmesg 2>/dev/null | grep -cE 'I/O error|EXT4-fs error|mmc[0-9]+: .*(error|timeout)'; }
+flush_checked() {   # errors before
+    say "step Writing the rest to the storage"
+    sync; _fe=0
+    for _d in /dev/block/mapper/* $(readlink -f $BYNAME/* | sort -u); do
+        [ -b "$_d" ] && [ "$($BB blockdev --getro "$_d" 2>/dev/null)" = 0 ] || continue
+        $BB dd if=/dev/null of="$_d" bs=512 conv=notrunc,fsync 2>/dev/null || { echo "flush: error on $_d" >> $LOG; _fe=1; }
+    done
+    [ "$(io_errors)" -gt "$1" ] && { dmesg | grep -E 'I/O error|EXT4-fs error|mmc[0-9]+: .*(error|timeout)' | tail -5 >> $LOG; _fe=1; }
+    [ $_fe = 0 ] && say "ok all of it is written" || say "ok note: the storage reported an error (see the log)"
+    return $_fe
+}
 run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir, in a namespace where by-name is it
-    mkfifo $w/pipe
+    mkfifo $w/pipe; _ioe=$(io_errors)
     umount_guard $w/bin; mounts_keep
     updater_reader $w/pipe &
     reader=$!
@@ -808,16 +832,17 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         trim="/dev/blkio /dev/cg2_bpf /dev/cpuctl /acct /dev/cpuset /dev/memcg /dev/stune /apex /linkerconfig"
         trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /data"
         untrim=""; for m in $trim; do untrim="$untrim $BB umount -l $m 2>/dev/null;"; done
-        PATH=$w/bin:/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && ./update-binary 3 3 '$1'" \
+        PATH=$w/bin:/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && rb-writeback ./update-binary 3 3 '$1'" \
             3>$w/pipe >> $LOG 2>&1; _r=$?
         [ -n "$pc" ] && rm -f /property_contexts
         links_back
     else
-        ( cd $w && PATH=$w/bin:$PATH ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
+        ( cd $w && PATH=$w/bin:$PATH rb-writeback ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
         mounts_restore
     fi
     wait $reader
     rm -f $w/pipe
+    flush_checked $_ioe || { [ $_r = 0 ] && _r=5; }
     return $_r
 }
 # The queue (TWRP's "Add more zips"): RB_EXTRA, zip paths separated by |, each run after the main one, in order, with
@@ -2447,47 +2472,99 @@ op_unlock_files() {   # [data partition of another Android]
     say "done the files are unlocked"
 }
 
-# copy-file / move-file <file or folder> <folder>: from one storage to another, or within one
-op_copy_file() {
-    _s=${1%/}; _dd=${2%/}; _mv=$3; _n=$(basename "$_s"); _t="$_dd/$_n"
-    if [ -n "$_mv" ]; then say "title Move $_n"; else say "title Copy $_n"; fi
-    on_storage "$_s" || fail "refused: only files on a storage (SD card, USB, internal) are copied or moved"
-    on_storage "$_dd" root || fail "refused: the destination is not on a storage"
-    [ -e "$_s" ] || fail "$_n is no longer there"
-    [ -d "$_dd" ] || fail "no folder $_dd"
-    case "$_dd/" in "$_s"/*) fail "a folder cannot go into itself" ;; esac
-    [ -e "$_t" ] && fail "$_dd already has a $_n: rename one of them first"
-    if [ -n "$_mv" ] && [ "$(stat -c %d "$_s")" = "$(stat -c %d "$_dd")" ]; then   # the same storage: renamed in place
-        say "step Moving"; run mv "$_s" "$_t" || fail "cannot move (see the log)"
-        sync; say "done moved to $_dd"; return
-    fi
-    _need=$($BB du -sk "$_s" | cut -f1); _free=$($BB df -k "$_dd" | awk 'NR == 2 {print $4}')
-    [ "${_need:-0}" -le "${_free:-0}" ] ||
-        fail "it needs $((_need / 1024)) MiB; $_dd has $((${_free:-0} / 1024)) MiB free"
-    _fat=""; grep " $($BB df "$_dd" | awk 'NR == 2 {print $6}') vfat " /proc/mounts >/dev/null && _fat=1
-    if [ -n "$_fat" ] && $BB find "$_s" -type f -size +4194303k 2>/dev/null | grep -q .; then
-        fail "$_dd is FAT32, which holds no file of 4 GiB or more"
-    fi
-    if [ -f "$_s" ]; then
-        say "step Copying $((_need / 1024)) MiB"; can_cancel 1
-        copy if="$_s" of="$_t" bs=1048576 || { rm -f "$_t"; asked_to_stop && fail "Cancelled. The unfinished copy was removed."; fail "copy failed (see the log)"; }
-        can_cancel 0
-        sync
-        [ "$(stat -c %s "$_s")" = "$(stat -c %s "$_t")" ] || { rm -f "$_t"; fail "the copy is not the same size"; }
-    else
-        say "step Copying $((_need / 1024)) MiB ($($BB find "$_s" -type f | wc -l) files)"
-        can_cancel 1; $BB cp -r "$_s" "$_t" >> $LOG 2>&1 & finish $! ||
-            { rm -rf "${_t:?}"; asked_to_stop && fail "Cancelled. The unfinished copy was removed."; fail "copy failed (see the log)"; }
-        can_cancel 0
-        sync
-        [ "$($BB find "$_s" | wc -l)" = "$($BB find "$_t" | wc -l)" ] || { rm -rf "${_t:?}"; fail "the copy is not complete"; }
-    fi
-    say "ok copied and checked"
-    if [ -n "$_mv" ]; then
-        say "step Removing the original"; rm -rf "${_s:?}" || fail "copied, but the original could not be removed"
-        sync; say "done moved to $_dd"
-    else say "done copied to $_dd"; fi
+# Several files and folders from one folder to another, on the same storage or not (rb-ui, Files):
+#   copy-list / move-list [both|replace|skip]   /tmp/rb-copy.list: the folder they are in, the folder they go to, then a name
+#                                               a line. For a name that is there already: keep both ("name (2)", the default),
+#                                               replace it (only once the new one is complete) or leave it out
+#   copy-file / move-file <file or folder> <folder>     one of them, keeping both
+like_folder() {   # new things <$1> get the owner, the rights and the label of the folder <$2> they are in: Android's apps cannot
+    # open what belongs to root (internal storage). FAT, exFAT and NTFS have none of that
+    case "$(fs_at "$2")" in ext4|f2fs) ;; *) return 0 ;; esac
+    _lo=$(stat -c %u:%g "$2"); _lm=$(stat -c %a "$2"); _lx=$(getfattr -n security.selinux --only-values "$2" 2>/dev/null | tr -d '\000')
+    [ "$_lo" = 0:0 ] && return 0
+    $BB chown -R "$_lo" "$1"
+    $BB find "$1" -type d -exec chmod "$_lm" {} +
+    $BB find "$1" -type f -exec chmod 660 {} +
+    [ -z "$_lx" ] || $BB find "$1" -exec setfattr -n security.selinux -v "$_lx" {} + 2>/dev/null
+    return 0
 }
+fs_at() { awk -v m="$(df_mount "$1")" '$2 == m {t = $3} END {print t}' /proc/mounts; }
+free_name() {   # folder name: "name (2).ext", the first that is free
+    _fb=$2; _fe=""; [ -d "$1/$2" ] || case "$2" in ?*.*) _fb=${2%.*}; _fe=.${2##*.} ;; esac
+    _fn=2; while [ -e "$1/$_fb ($_fn)$_fe" ]; do _fn=$((_fn + 1)); done
+    echo "$_fb ($_fn)$_fe"
+}
+copy_tree() {   # from to: with the whole job's progress ($_done and $_need, KiB); can be stopped
+    $BB cp -r "$1" "$2" >> $LOG 2>&1 &
+    _tp=$!; _tl=-1; _tk=0
+    while kill -0 $_tp 2>/dev/null; do
+        asked_to_stop && { kill $_tp 2>/dev/null; wait $_tp 2>/dev/null; return 130; }
+        sleep 0.3; _tr=$(sed -n 's/^rchar: //p' /proc/$_tp/io 2>/dev/null); _tk=$((${_tr:-0} / 1024))
+        _tc=$(( (_done + _tk) * 100 / (_need + 1) )); [ $_tc -gt 100 ] && _tc=100
+        [ $_tc = $_tl ] || { _tl=$_tc; echo "step $_verb $_k of $_cnt: $(basename "$1")  $_tc%" >> $ST; }
+    done
+    wait $_tp
+}
+op_copy_list() {   # move|"" both|replace|skip
+    _mv=$1; _same=${2:-both}; _l=/tmp/rb-copy.now; _verb=Copying; [ -z "$_mv" ] || _verb=Moving
+    mv /tmp/rb-copy.list $_l 2>/dev/null || fail "nothing was chosen"
+    _sd=$(sed -n 1p $_l); _dd=$(sed -n 2p $_l); tail -n +3 $_l > $_l.names; _cnt=$(wc -l < $_l.names)
+    _what="$_cnt items"; [ "$_cnt" = 1 ] && _what=$(cat $_l.names)
+    if [ -n "$_mv" ]; then say "title Move $_what"; else say "title Copy $_what"; fi
+    case $_same in both|replace|skip) ;; *) fail "not a choice: $_same" ;; esac
+    [ "$_cnt" -gt 0 ] || fail "nothing was chosen"
+    on_storage "$_dd" root || fail "refused: the destination is not on a storage"
+    [ -d "$_dd" ] || fail "no folder $_dd"
+    _sd=${_sd%/}; _dd=${_dd%/}
+    [ -n "$_mv" ] && [ "$_sd" = "$_dd" ] && fail "they are in this folder already"
+    _onedev=""; [ -n "$_mv" ] && [ "$(stat -c %d "$_sd")" = "$(stat -c %d "$_dd")" ] && _onedev=1
+    # everything is looked at before the first byte is written
+    _need=0; _fat=""; [ "$(fs_at "$_dd")" = vfat ] && _fat=1
+    while IFS= read -r _n; do
+        case "$_n" in ""|.|..|*/*) fail "not a name: $_n" ;; esac
+        on_storage "$_sd/$_n" || fail "refused: only files on a storage (SD card, USB, internal) are copied or moved"
+        [ -e "$_sd/$_n" ] || fail "$_n is no longer there"
+        case "$_dd/" in "$_sd/$_n"/*) fail "a folder cannot go into itself: $_n" ;; esac
+        [ -e "$_dd/$_n" ] && [ $_same = skip ] && continue
+        [ -n "$_onedev" ] && continue
+        [ -n "$_fat" ] && $BB find "$_sd/$_n" -type f -size +4194303k 2>/dev/null | grep -q . &&
+            fail "$_n: the destination is FAT32, which holds no file of 4 GiB or more"
+        _need=$((_need + $($BB du -sk "$_sd/$_n" | cut -f1)))
+    done < $_l.names || exit 1
+    _free=$($BB df -k "$_dd" | awk 'NR == 2 {print $4}')
+    [ $_need -le "${_free:-0}" ] || fail "it needs $((_need / 1024)) MiB; there are $((${_free:-0} / 1024)) MiB free"
+    _done=0; _k=0; _left=0; _ok=0
+    say "step $_verb"; can_cancel 1
+    while IFS= read -r _n <&7; do
+        _k=$((_k + 1)); _s="$_sd/$_n"; _t="$_dd/$_n"; _old=""
+        if [ -e "$_t" ]; then
+            if [ $_same = skip ]; then _left=$((_left + 1)); continue
+            elif [ $_same = both ] || [ "$_sd" = "$_dd" ]; then _t="$_dd/$(free_name "$_dd" "$_n")"
+            else _old=1; fi
+        fi
+        if [ -n "$_onedev" ]; then
+            if [ -n "$_old" ]; then _o="$_dd/.rb-old.$$"; mv "$_t" "$_o" || fail "cannot replace $_n"; fi
+            mv "$_s" "$_t" 2>> $LOG || { [ -z "$_old" ] || mv "$_o" "$_t"; fail "cannot move $_n ($_ok of $_cnt moved)"; }
+            [ -z "$_old" ] || rm -rf "${_o:?}"
+            _ok=$((_ok + 1)); continue
+        fi
+        # under another name until it is complete: what is there is never half overwritten
+        _p="$_dd/.rb-new.$$"; rm -rf "${_p:?}"
+        copy_tree "$_s" "$_p" || { rm -rf "${_p:?}"; asked_to_stop && fail "Cancelled: $_ok of $_cnt done, the unfinished one was removed."; fail "cannot copy $_n (see the log); $_ok of $_cnt done"; }
+        [ "$(tree_sum "$_s")" = "$(tree_sum "$_p")" ] || { rm -rf "${_p:?}"; fail "the copy of $_n is not complete; $_ok of $_cnt done"; }
+        like_folder "$_p" "$_dd"
+        [ -z "$_old" ] || rm -rf "${_t:?}"
+        mv "$_p" "$_t" || fail "cannot name the copy of $_n"
+        _done=$((_done + $($BB du -sk "$_s" | cut -f1)))
+        if [ -n "$_mv" ]; then sync; rm -rf "${_s:?}" || fail "$_n was copied, but the original could not be removed"; fi
+        _ok=$((_ok + 1))
+    done 7< $_l.names || exit 1
+    can_cancel 0; say "step Writing the rest to the storage"; sync; rm -f $_l $_l.names
+    _w=copied; [ -z "$_mv" ] || _w=moved
+    if [ $_left -gt 0 ]; then say "done $_ok $_w, $_left left out (already there)"; else say "done $_what $_w"; fi
+}
+tree_sum() { $BB find "$1" -type f -exec stat -c %s {} + 2>/dev/null | awk '{n++; s += $1} END {printf "%d %.0f\n", n, s}'; }
+op_copy_file() { printf '%s\n%s\n%s\n' "$(dirname "${1%/}")" "$2" "$(basename "$1")" > /tmp/rb-copy.list; op_copy_list "$3" both; }
 op_rename_item() {   # id new-name: the name the boot menu shows
     say "title Rename a system"
     need_cache
@@ -2530,7 +2607,7 @@ mount|mount-storage) ;;
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
     trap 'links_back; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
-    sh /system/bin/rb-cores.sh all ;;
+    sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
 # (the screen, for the next one) cannot change this one halfway
@@ -2558,7 +2635,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|can-write|usb-drive) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2572,6 +2649,8 @@ wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset ;; everything
 backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
 restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;
+copy-list) op_copy_list "" "$1" ;;
+move-list) op_copy_list move "$1" ;;
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
 unlock-files) op_unlock_files "$1" ;;

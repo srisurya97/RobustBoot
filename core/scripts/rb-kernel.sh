@@ -20,9 +20,14 @@ k_sd_slot() { [ ! -e /sys/kernel/sdhci_msm/add_host ] || echo 1 > /sys/kernel/sd
 # --- CPU
 # The governor that rises at once: ondemand in Android's kernel; where there is none the kernel's own choice stays
 # (schedutil in Linux)
+# k_cpu_governor [governor]
 k_cpu_governor() {
+    _kg=${1:-ondemand}
     for _g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-        grep -qw ondemand ${_g%/*}/scaling_available_governors 2>/dev/null && echo ondemand 2>/dev/null > $_g
+        _kw=$_kg
+        # leaving "performance" where there is no ondemand
+        grep -qw $_kw ${_g%/*}/scaling_available_governors 2>/dev/null || { [ "$(cat $_g 2>/dev/null)" = performance ] && _kw=schedutil; }
+        grep -qw $_kw ${_g%/*}/scaling_available_governors 2>/dev/null && echo $_kw 2>/dev/null > $_g
     done; return 0
 }
 
