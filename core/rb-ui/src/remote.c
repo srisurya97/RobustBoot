@@ -40,6 +40,7 @@ static const char PAGE[] =
 enum { TILE = 40, QN = 128 };
 static int fbfd = -1, W, H, STRIDE;
 static const uint8_t *fbmem;
+static bool packed;                           /* 3 bytes a pixel (the bootloader's own screen, simplefb) */
 static bool swap_rb;                          /* the framebuffer is R G B x (else B G R x) */
 static atomic_uint drawn = 1;                 /* counts LVGL's finished pictures */
 static atomic_long looked;                    /* when a viewer last asked, in seconds */
@@ -92,7 +93,14 @@ static void drawn_cb(lv_event_t *e) { (void)e; atomic_fetch_add(&drawn, 1); }
 static void grab(uint32_t *to) {
     struct fb_var_screeninfo v;
     int yo = ioctl(fbfd, FBIOGET_VSCREENINFO, &v) ? 0 : (int)v.yoffset;
-    for (int y = 0; y < H; y++) memcpy(to + (size_t)y * (size_t)W, fbmem + (size_t)(y + yo) * (size_t)STRIDE, (size_t)W * 4);
+    for (int y = 0; y < H; y++, to += W) {
+        const uint8_t *l = fbmem + (size_t)(y + yo) * (size_t)STRIDE;
+        if (!packed) { memcpy(to, l, (size_t)W * 4); continue; }
+        /* a line at a time out of the slow, uncached screen memory, then pixel by pixel */
+        static uint8_t row[4096 * 3];
+        memcpy(row, l, (size_t)W * 3);
+        for (int x = 0; x < W; x++) to[x] = row[x * 3] | (uint32_t)row[x * 3 + 1] << 8 | (uint32_t)row[x * 3 + 2] << 16;
+    }
 }
 static size_t tile(uint8_t *p, int tx, int ty) {   /* its bytes, or 0 when the viewer has it */
     int w = W - tx < TILE ? W - tx : TILE, h = H - ty < TILE ? H - ty : TILE;
@@ -238,12 +246,17 @@ static void *listener(void *arg) {
     return NULL;
 }
 void rb_remote_start(const char *fb, bool rgbx) {
-    struct fb_var_screeninfo v;
+    struct fb_var_screeninfo v = {0};
     struct fb_fix_screeninfo f;
     fbfd = open(fb, O_RDWR | O_CLOEXEC);
-    if (fbfd < 0 || ioctl(fbfd, FBIOGET_VSCREENINFO, &v) || ioctl(fbfd, FBIOGET_FSCREENINFO, &f) || v.bits_per_pixel != 32) return;
+    if (fbfd < 0 || ioctl(fbfd, FBIOGET_VSCREENINFO, &v) || ioctl(fbfd, FBIOGET_FSCREENINFO, &f) ||
+        (v.bits_per_pixel != 32 && (v.bits_per_pixel != 24 || v.xres > 4096))) {
+        fprintf(stderr, "rb-ui: the screen remote does not know this screen (%u bits)\n", fbfd < 0 ? 0 : v.bits_per_pixel);
+        return;
+    }
+    packed = v.bits_per_pixel == 24;
     W = (int)v.xres; H = (int)v.yres; STRIDE = (int)f.line_length;
-    swap_rb = rgbx;
+    swap_rb = packed ? v.red.offset == 0 : rgbx;
     fbmem = mmap(NULL, f.smem_len, PROT_READ, MAP_SHARED, fbfd, 0);
     if (fbmem == MAP_FAILED) return;
     size_t px = (size_t)W * (size_t)H, tiles = (size_t)(W / TILE + 1) * (size_t)(H / TILE + 1);
