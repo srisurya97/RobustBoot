@@ -140,7 +140,9 @@ B=/rb/bin/busybox
 case $1 in
 bound|renew) $B ifconfig $interface $ip netmask ${subnet:-255.255.255.0}
              for r in $router; do $B route add default gw $r dev $interface 2>/dev/null; break; done
-             for d in $dns; do setprop net.dns1 $d; break; done ;;
+             for d in $dns; do setprop net.dns1 $d; break; done
+             for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
+             [ $1 = bound ] && sh /system/bin/rb-clock.sh sync ${ntpsrv%% *} </dev/null >/dev/null 2>&1 & ;;
 deconfig) $B ifconfig $interface 0.0.0.0 ;;
 esac
 EOF

@@ -123,6 +123,25 @@ static const char *new_backup_dir(const char *what) {
              what ? what : "");
     return dir;
 }
+/* "18 partitions, 4.1 GiB": what Start backup will really read, the critical ones that always come along included */
+static lv_obj_t *bk_sum;
+static void bk_sum_now(void) {
+    int n = 0, ni = 0;
+    uint64_t t = class_total(RB_PART_IDENTITY, &ni);
+    bool data = false;
+    for (int i = 0; i < M->nparts; i++) {
+        if (M->parts[i].cls != RB_PART_NORMAL || part_off[i]) continue;
+        t += M->parts[i].bytes;
+        n++;
+        if (!strcmp(M->parts[i].name, "userdata")) data = true;
+    }
+    char sz[32], b[200];
+    rb_human_size(t, sz, sizeof sz);
+    snprintf(b, sizeof b, "%d + %d critical  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", n, ni, sz,
+             data ? "with your files and apps" : "without your files and apps");
+    lv_label_set_text(bk_sum, b);
+}
+static void bk_sum_cb(lv_event_t *e) { (void)e; bk_sum_now(); }
 /* Back up: the ticked ordinary partitions, and always this phone's identity ones (small, irreplaceable) */
 static void backup_cb(lv_event_t *e) {
     (void)e;
@@ -175,22 +194,26 @@ static lv_obj_t *build_backup(void) {
     char di[160], fr[32];
     if (dk >= 0) {
         rb_human_size(STOR[dk].avail, fr, sizeof fr);
-        snprintf(di, sizeof di, "%s: %s free. Into RobustBoot-backup there.", STOR[dk].name, fr);
+        snprintf(di, sizeof di, "%s: %s free. Compressed: empty space takes no room.", STOR[dk].name, fr);
     } else snprintf(di, sizeof di, "No storage mounted.");
     wrap_text(dest, di, dk >= 0 ? &lv_font_montserrat_20 : &lv_font_montserrat_24, dk >= 0 ? C_MUTED : C_AMBER);
 
-    int n;
-    uint64_t total = class_total(RB_PART_NORMAL, &n);
-    char tot[32], t[160];
-    rb_human_size(total, tot, sizeof tot);
+    char t[160];
     lv_obj_t *lc = grow_card(s);
-    snprintf(t, sizeof t, "New snapshot  %s", rb_get("today", ""));
+    char day[16];
+    time_t now = time(NULL);
+    strftime(day, sizeof day, "%Y-%m-%d", localtime(&now));
+    snprintf(t, sizeof t, "New snapshot  %s", live ? day : rb_get("today", ""));
     text(lc, t, &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "%d partitions  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  userdata not included", n, tot);
-    text(lc, t, &lv_font_montserrat_20, C_MUTED);
+    bk_sum = text(lc, "", &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *list = scroll_list(lc);
-    for (int i = 0; i < M->nparts; i++)
-        if (M->parts[i].cls == RB_PART_NORMAL) tick_bind(part_row(list, &M->parts[i], !part_off[i], NULL, 0), &part_off[i], true);
+    for (int i = 0; i < M->nparts; i++) {
+        if (M->parts[i].cls != RB_PART_NORMAL) continue;
+        lv_obj_t *cb = part_row(list, &M->parts[i], !part_off[i], NULL, 0);
+        tick_bind(cb, &part_off[i], true);
+        if (cb) lv_obj_add_event_cb(cb, bk_sum_cb, LV_EVENT_VALUE_CHANGED, NULL);   /* after tick_bind's */
+    }
+    bk_sum_now();
 
     advanced_link(s, SCR_ADV_BACKUP);
     if (dk >= 0)

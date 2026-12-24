@@ -5,7 +5,7 @@
 #   rb-do.sh flash   <image file> <partition>          write a raw image, then read it back and compare sha256
 #   rb-do.sh format  <partition|/dev/block/X> <ext4|f2fs|vfat|exfat> [label]
 #   rb-do.sh wipe    <cache|data>                     cache: format, keeping /cache/robustboot; data: factory reset
-#   rb-do.sh backup  <folder> <partition>...           raw images + SHA256SUMS, each read back and checked
+#   rb-do.sh backup  <folder> <partition>...           compressed images + SHA256SUMS, each read back and checked
 #   rb-do.sh restore <folder> <partition>...           checks the files first, writes, reads back
 #   rb-do.sh install <zip>                             runs the zip's own installer (update-binary), like TWRP
 #   rb-do.sh install-sysimg <plan>                     Ubuntu Touch's signed archives into a boot item (pkg=<device-*.tar.xz>)
@@ -91,8 +91,12 @@ hash_of() {   # file or device [bytes]: its sha256 in $HASH, stoppable
 copy() {   # its variables are _c*: callers keep theirs (b, r, a ...)
     _csrc=""; for _ca in "$@"; do case $_ca in if=*) _csrc=${_ca#if=} ;; esac; done
     if [ -b "$_csrc" ]; then _ctotal=$(size_of "$_csrc"); else _ctotal=$(stat -c %s "$_csrc" 2>/dev/null); fi
-    echo "[$(date +%T)] + dd $*" >> $LOG
-    dd "$@" >> $LOG 2>&1 &
+    track "$_ctotal" dd "$@"
+}
+track() {   # bytes it will read, command...: runs it with its progress on the screen, stoppable (130)
+    _ctotal=$1; shift
+    echo "[$(date +%T)] + $*" >> $LOG
+    "$@" >> $LOG 2>&1 &
     _cpid=$!; _cbase=$STEP; _clast=-1
     _ct=0
     while kill -0 $_cpid 2>/dev/null; do
@@ -414,75 +418,125 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
 
 backup_undo() {   # cancelled: what this backup wrote goes, finished partitions too: part of a backup must not pass for one
     CANCEL=0; say "step Removing the unfinished backup"
-    for q in $made; do
-        rm -f "$dir/$q.img"
-        [ -f "$sums" ] && { grep -v "  $q.img\$" "$sums" > "$sums.new"; mv "$sums.new" "$sums"; }
-    done
-    [ -s "$sums" ] || rm -f "$sums"
+    for q in $made; do rm -f "$dir/$q.img.gz" "$dir/$q.img.gz".[0-9]*; bk_forget $q; done
+    [ -s "$sums" ] || rm -f "$sums" "$dir/IMAGES"
     rmdir "$dir" 2>/dev/null; sync
-    fail "Cancelled. The unfinished backup was removed."
+    fail "${1:-Cancelled.} The unfinished backup was removed."
 }
+# A snapshot folder: <partition>.img.gz for each (gzip of the raw partition; past 4 GB it goes on in .img.gz.1, .2 ...),
+#   SHA256SUMS   of the files, as sha256sum -c reads it
+#   IMAGES       "<sha256> <bytes> <partition>" of the raw contents: what a restored partition must read as
+# Snapshots up to 0.5.8 hold <partition>.img, uncompressed, and no IMAGES: they are restored the same.
+bk_forget() {   # partition: its lines go from both lists
+    for _bl in "$dir/SHA256SUMS" "$dir/IMAGES"; do
+        [ -f "$_bl" ] || continue
+        awk -v p="$1" '$2 != p ".img" && $2 != p ".img.gz" && index($2, p ".img.gz.") != 1 && $3 != p' "$_bl" > "$_bl.new"; mv "$_bl.new" "$_bl"
+    done
+}
+bk_size() { [ "$1" -ge 1048576 ] && echo "$(($1 / 1048576)) MiB" || echo "$((($1 + 1023) / 1024)) KiB"; }
+bk_still() {   # device: its mounted file system stops being written while it is read (bk_go undoes it)
+    STILL=""
+    _bh=""; for _bd in /sys/class/block/$(basename "$1")/holders/*; do [ -e "$_bd" ] && _bh="$_bh $(mounts_of /dev/block/${_bd##*/})"; done
+    for _bm in $(mounts_of $1) $_bh; do
+        case " $STILL " in *" $_bm "*) continue ;; esac
+        awk -v m="$_bm" '$2 == m {print $4}' /proc/mounts | grep -q '^rw' || continue
+        $BB mount -o remount,ro "$_bm" 2>>$LOG && STILL="$STILL $_bm"
+    done
+    sync
+}
+bk_go() { for _bm in $STILL; do $BB mount -o remount,rw "$_bm" 2>>$LOG; done; STILL=""; }
 op_backup() {
     dir=$1; shift
     say "title Back up $# partitions"
     mkdir -p "$dir" || fail "cannot make $dir"
-    need=0; for p in "$@"; do d=$(dev_of "$p") || fail "no partition $p"; need=$((need + $(size_of $d))); done
-    free=$(( $($BB df -kP "$dir" | awk 'NR==2 {print $4}') * 1024 ))
-    [ $need -lt $free ] || { rmdir "$dir" 2>/dev/null; fail "not enough space: $((need / 1048576)) MiB needed, $((free / 1048576)) MiB free"; }
-    sums=$dir/SHA256SUMS; made=""
-    can_cancel 1
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
+        case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) rmdir "$dir" 2>/dev/null; fail "$p holds the backup itself: leave it out, or save to the SD card or a USB drive" ;; esac
+    done
+    sums=$dir/SHA256SUMS; made=""; STILL=""; all=0; packed=0
+    can_cancel 1
+    stopped() { bk_go; asked_to_stop && backup_undo; [ "$1" = 3 ] && backup_undo "The storage is full."; fail "$2"; }
+    for p in "$@"; do
+        d=$(dev_of "$p"); sz=$(size_of $d)
         say "step $p"
-        made="$made $p"
-        copy if=$d of="$dir/$p.img" bs=1048576 || { asked_to_stop && backup_undo; fail "read of $p failed"; }
+        made="$made $p"; bk_forget $p
+        bk_still $d
+        track $sz rb-pack c $d "$dir/$p.img.gz" || stopped $? "$p could not be saved (see the log)"
         say "step $p  (checking)"
-        hash_of "$dir/$p.img" || { asked_to_stop && backup_undo; fail "cannot read $p.img back"; }
-        h=$HASH
-        hash_of $d $(stat -c %s "$dir/$p.img") || { asked_to_stop && backup_undo; fail "read of $p failed"; }
-        [ "$HASH" = "$h" ] || fail "$p changed while it was read"
-        grep -v "  $p.img\$" "$sums" > "$sums.new" 2>/dev/null; echo "$h  $p.img" >> "$sums.new"; mv "$sums.new" "$sums"
-        say "ok $p $(( $(stat -c %s "$dir/$p.img") / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
+        sync; echo 3 > /proc/sys/vm/drop_caches   # read back from the storage, not from memory
+        gz=0; for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do [ -f "$g" ] && gz=$((gz + $(stat -c %s "$g"))); done
+        rb-pack d "$dir/$p.img.gz" - 2>>$LOG | sha256sum > /tmp/rb-op.raw &
+        finish $! || stopped $? "cannot read $p back"
+        h=$(cut -d' ' -f1 /tmp/rb-op.raw); rm -f /tmp/rb-op.raw
+        hash_of $d $sz || stopped $? "read of $p failed"
+        bk_go
+        [ "$HASH" = "$h" ] || { [ -z "$(mounts_of $d)" ] && fail "$p reads back differently"; fail "$p changed while it was read"; }
+        for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do
+            [ -f "$g" ] || continue
+            hash_of "$g" || stopped $? "cannot read ${g##*/} back"
+            echo "$HASH  ${g##*/}" >> "$sums"
+        done
+        echo "$h $sz $p" >> "$dir/IMAGES"
+        all=$((all + sz)); packed=$((packed + gz))
+        say "ok $p $(bk_size $sz), $(bk_size $gz) saved"
     done
     asked_to_stop && backup_undo
     can_cancel 0
     sync
-    say "done $# partitions in $dir"
+    say "done $# partitions, $(bk_size $all) in $(bk_size $packed): $dir"
 }
 
 op_restore() {
     dir=$1; shift
+    [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
+    has() { grep -qE "  $1\.img(\.gz)?\$" "$dir/SHA256SUMS"; }
     if [ $# = 0 ]; then   # every ordinary partition in it (identity ones are restored only by name, from Advanced)
-        [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
-        set -- $(for f in $(awk '{print $2}' "$dir/SHA256SUMS"); do p=${f%.img}
+        set -- $(for f in $(awk '{print $2}' "$dir/SHA256SUMS"); do case $f in *.gz.[0-9]*) continue ;; esac
+                 p=${f%.gz}; p=${p%.img}
                  [ "$(class_of $p)" = other ] && dev_of $p >/dev/null && echo $p; done)
         [ $# -gt 0 ] || fail "nothing to restore in $dir"
     fi
     say "title Restore $# partitions"
-    [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
     say "step Checking the backup files"
     keep=""
-    for p in "$@"; do grep -q "  $p.img\$" "$dir/SHA256SUMS" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
+    for p in "$@"; do has "$p" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
     set -- $keep
     [ $# -gt 0 ] || fail "none of them is in this backup"
+    # everything is checked before anything is written
     for p in "$@"; do
-        want=$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")
-        [ "$(sha256sum "$dir/$p.img" | cut -d' ' -f1)" = "$want" ] || fail "$p.img does not match its sha256"
+        d=$(dev_of "$p") || fail "no partition $p"
+        for f in $(awk -v p="$p" '$2 == p ".img" || $2 == p ".img.gz" || index($2, p ".img.gz.") == 1 {print $2}' "$dir/SHA256SUMS"); do
+            say "step Checking $f"
+            want=$(awk -v f="$f" '$2==f {print $1}' "$dir/SHA256SUMS" | tail -1)
+            [ "$(sha256sum "$dir/$f" 2>/dev/null | cut -d' ' -f1)" = "$want" ] || fail "$f does not match its sha256: nothing was written"
+        done
+        if [ -f "$dir/$p.img.gz" ]; then
+            sz=$(awk -v p="$p" '$3 == p {print $2}' "$dir/IMAGES" 2>/dev/null | tail -1)
+            [ -n "$sz" ] || fail "IMAGES in the backup does not name $p: nothing was written"
+        else sz=$(stat -c %s "$dir/$p.img"); fi
+        [ "$sz" -le "$(size_of $d)" ] || fail "$p was $(bk_size $sz) and the partition is $(bk_size $(size_of $d)) now: nothing was written"
+        case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) fail "$p holds the backup itself: copy it to the SD card first" ;; esac
     done
-    say "ok all $# files match"
+    say "ok all files match"
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
         RB_IDENTITY_OK=1 guard $d    # a restore of the phone's own backup may write identity partitions
-        sz=$(stat -c %s "$dir/$p.img")
-        [ "$sz" -le "$(size_of $d)" ] || fail "$p.img is bigger than the partition"
         unmount_dev $d
         say "step $p"
         # identity partitions are read-only in the kernel (rb-part-class.sh --apply): lifted for this write only,
         # put back when rb-do ends
         [ "$(class_of $p)" = identity ] && $BB blockdev --setrw $d
-        copy if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
+        if [ -f "$dir/$p.img.gz" ]; then
+            sz=$(awk -v p="$p" '$3 == p {print $2}' "$dir/IMAGES" | tail -1); want=$(awk -v p="$p" '$3 == p {print $1}' "$dir/IMAGES" | tail -1)
+            gz=0; for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do [ -f "$g" ] && gz=$((gz + $(stat -c %s "$g"))); done
+            track $gz rb-pack d "$dir/$p.img.gz" $d || fail "write of $p failed"
+        else
+            sz=$(stat -c %s "$dir/$p.img"); want=$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")
+            copy if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
+        fi
         echo 3 > /proc/sys/vm/drop_caches
-        [ "$(sha_of_dev $d $sz)" = "$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")" ] || fail "$p reads back differently"
+        say "step $p  (checking)"
+        [ "$(sha_of_dev $d $sz)" = "$want" ] || fail "$p reads back differently"
         say "ok $p written and read back"
     done
     say "done $# partitions restored"
@@ -2432,8 +2486,13 @@ op_unlock_data() {
     bad=""; end="/data is mounted already"
     # a wiped /data that no Android has encrypted yet is mounted as it is
     if ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
-        say "step Mounting the new, empty /data"
-        if mount_plain_data $ud; then end="/data is mounted (new and not encrypted yet)"; else bad="the new /data does not mount (see the log)"; fi
+        say "step Mounting /data: it is not encrypted"
+        rm -f /tmp/rb-data-plain
+        # used already (an Android has started on it): that system does not encrypt at all. Else it is new
+        if mount_plain_data $ud; then
+            if [ -e /data/system/packages.xml ]; then end="/data is mounted: the installed system does not encrypt it"; : > /tmp/rb-data-plain
+            else end="/data is mounted (new and not encrypted yet)"; fi
+        else bad="the new /data does not mount (see the log)"; fi
     elif ! grep -q " /data " /proc/mounts; then
         why=$(k_unlock_ready) || fail "$why"
         [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
