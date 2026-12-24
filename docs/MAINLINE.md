@@ -12,7 +12,7 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/RobustBoo
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
 | Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | charging speed; the watchdog |
-| battery level, temperatures, cable detection | ugg: built and simulated only, never started on a real phone |
+| battery level, temperatures, cable detection | ugg: release 3 flashed by a tester (2026-12-25) and works; no log or details of single functions yet |
 | 2026-12-24: full backup and restore, installing a ROM, PIN, pattern and password, NTFS, the SD card as a USB drive | the display driver, the graphics chip: not there yet |
 | 2026-12-24: starting Android (4.19) and Sailfish OS (3.18) by kexec; fastbootd over USB, writing inside super too | fastbootd: `flashall`, `update`, Windows |
 | ready 4 s after the kernel starts | |

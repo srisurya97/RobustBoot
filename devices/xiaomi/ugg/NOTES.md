@@ -32,3 +32,4 @@ name on their unit, the key devices, the framebuffer geometry, Wi-Fi, /data unlo
 - Panel: `qcom,mdss_dsi_hx_otm1901a_720p_video` (one of the three in the sources).
 - Still to measure, with a RAM-only RobustBoot: fastboot boot, RAMDISK_END_MAX, the display and touch under
   RobustBoot's kernel, Wi-Fi, keys.
+- 2026-12-25: RobustBoot 0.5.9 with Linux 7.4, release 3, flashed on a tester's phone: works. (No log or list of functions yet.)
