@@ -136,6 +136,104 @@ static void adb_summary(char *out, int len) {
 
 static bool watch_unlock(int scr);
 static const char *files_locked(void);
+/* The cores: a bar each with how busy it was since the last look, dimmed when switched off (rb-cores.sh leaves one on while
+ * nothing works). Looked at every two seconds, and only while Home is shown. */
+#define MAX_CPU 16
+static lv_obj_t *cpu_bar[MAX_CPU], *cpu_txt, *cpu_ma;
+static lv_timer_t *cpu_timer;
+static unsigned long long cpu_was[MAX_CPU][2];   /* all, idle */
+static int ncpu;
+static bool cpu_card;   /* a card of its own: with words; else the bars beside the phone's name */
+static void cpu_gone(lv_event_t *e) { (void)e; cpu_txt = cpu_ma = NULL; if (cpu_timer) { lv_timer_delete(cpu_timer); cpu_timer = NULL; } }
+static void cpu_tick(lv_timer_t *t) {
+    (void)t;
+    if (!cpu_txt || current != SCR_HOME) return;
+    bool on[MAX_CPU] = {false};
+    int busy[MAX_CPU] = {0}, sum = 0, non = 0;
+    char l[256], b[64];
+    FILE *f = live ? fopen("/proc/stat", "r") : NULL;
+    while (f && fgets(l, sizeof l, f)) {
+        int c; unsigned long long v[8] = {0}, all = 0;
+        if (strncmp(l, "cpu", 3)) break;   /* they come first */
+        if (!isdigit((unsigned char)l[3])) continue;
+        if (sscanf(l + 3, "%d %llu %llu %llu %llu %llu %llu %llu %llu", &c, v, v + 1, v + 2, v + 3, v + 4, v + 5, v + 6, v + 7) < 5 || c < 0 || c >= ncpu) continue;
+        for (int i = 0; i < 8; i++) all += v[i];
+        unsigned long long idle = v[3] + v[4], da = all - cpu_was[c][0], di = idle - cpu_was[c][1];
+        /* a core that was off starts again with old counts: nothing to compare the first time */
+        if (cpu_was[c][0] && all > cpu_was[c][0] && di <= da) busy[c] = (int)((da - di) * 100 / da);
+        cpu_was[c][0] = all; cpu_was[c][1] = idle; on[c] = true;
+    }
+    if (f) fclose(f);
+    if (!live) for (int i = 0; i < ncpu; i++) { on[i] = i < 4; busy[i] = (i * 37 + 18) % 90; }
+    for (int i = 0; i < ncpu; i++) {
+        lv_bar_set_value(cpu_bar[i], on[i] ? busy[i] : 0, LV_ANIM_OFF);
+        lv_obj_set_style_bg_opa(cpu_bar[i], on[i] ? LV_OPA_COVER : LV_OPA_30, 0);
+        if (!on[i]) { cpu_was[i][0] = 0; continue; }
+        non++; sum += busy[i];
+    }
+    int pc = non ? sum / non : 0;   /* of the ones that are on */
+    if (cpu_card) snprintf(b, sizeof b, "%d of %d core%s on  " LV_SYMBOL_BULLET "  %d%%", non, ncpu, ncpu == 1 ? "" : "s", pc);
+    else snprintf(b, sizeof b, "%d%%", pc);
+    lv_label_set_text(cpu_txt, b);
+    if (!cpu_ma) return;
+    /* what goes into the battery (+) or out of it (-): battery_current=<file>|<1 or -1: kernels count either way>.
+     * On the cable the phone lives off the charger first, so without it this is what the phone uses. */
+    char p[160] = ""; int sign = 1; long ma = -148;
+    if (live) {
+        ma = 0;
+        if (sscanf(rb_get("battery_current", ""), "%159[^|]|%d", p, &sign) != 2 || rb_read_line(p, l, sizeof l)) { lv_label_set_text(cpu_ma, ""); return; }
+        ma = atol(l) / 1000 * sign;
+    }
+    snprintf(b, sizeof b, "%s%ld mA", ma > 0 ? "+" : "", ma);
+    lv_label_set_text(cpu_ma, b);
+    lv_obj_set_style_text_color(cpu_ma, lv_color_hex(ma < 0 ? C_AMBER : C_GREEN), 0);
+}
+static bool cpu_bars(lv_obj_t *r, int w, int h) {
+    char p[64];
+    for (ncpu = 0; ncpu < MAX_CPU; ncpu++) {
+        snprintf(p, sizeof p, "/sys/devices/system/cpu/cpu%d", ncpu);
+        if (live ? access(p, F_OK) != 0 : ncpu == 8) break;
+    }
+    for (int i = 0; i < ncpu; i++) {
+        lv_obj_t *b = cpu_bar[i] = lv_bar_create(r);
+        lv_obj_set_size(b, w, h);   /* taller than wide: it fills upwards */
+        lv_obj_set_style_radius(b, 4, 0);
+        lv_obj_set_style_radius(b, 4, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(b, lv_color_hex(th_mix(C_CARD, C_TEXT, 25)), 0);
+        lv_obj_set_style_bg_color(b, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+        lv_obj_set_clickable(b, false);
+    }
+    return ncpu > 0;
+}
+static void cpu_watch(lv_obj_t *label) {
+    cpu_txt = label;
+    lv_obj_add_event_cb(cpu_txt, cpu_gone, LV_EVENT_DELETE, NULL);
+    cpu_tick(NULL);
+    if (live && !cpu_timer) cpu_timer = lv_timer_create(cpu_tick, 2000, NULL);
+}
+static void cpu_beside(lv_obj_t *r) {
+    if (!cpu_bars(r, 12, 36)) return;
+    cpu_card = false;
+    lv_obj_t *l = text(r, "", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(l, 58);   /* "100%": the bars do not move with it */
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+    cpu_watch(l);
+}
+static void cpu_tile(lv_obj_t *grid) {
+    lv_obj_t *t = tile_base(grid, (W - 2 * PAD - 16) / 2, 172, SCR_HOME);
+    lv_obj_set_clickable(t, false);   /* it only shows */
+    if (!cpu_bars(row(t, 8), 16, 52)) { lv_obj_delete(t); return; }
+    cpu_card = true;
+    spacer(t);
+    lv_obj_t *tr = row(t, 8);
+    text(tr, th_lower("CPU"), &lv_font_montserrat_28, C_TEXT);
+    spacer(tr);
+    cpu_ma = text(tr, "", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *l = text(t, "", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_set_width(l, LV_PCT(100));
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    cpu_watch(l);
+}
 static lv_obj_t *build_home(void) {
     if (live && access("/tmp/rb-home", F_OK)) {   /* the menu was left: remembered Wi-Fi may start (rb-ui-start.sh) */
         FILE *f = fopen("/tmp/rb-home", "w");
@@ -145,7 +243,12 @@ static lv_obj_t *build_home(void) {
     status_bar(s, "RobustBoot", -1);
 
     lv_obj_t *c = card(s);
-    text(c, rb_get("device_name", "Unknown device"), &lv_font_montserrat_36, C_TEXT);
+    lv_obj_t *hr = row(c, 5);
+    lv_obj_t *dn = text(hr, rb_get("device_name", "Unknown device"), &lv_font_montserrat_36, C_TEXT);
+    lv_obj_set_size(dn, 1, lv_font_get_line_height(&lv_font_montserrat_36));
+    lv_obj_set_flex_grow(dn, 1);
+    lv_label_set_long_mode(dn, LV_LABEL_LONG_DOT);
+    if (magisk_installed()) cpu_beside(hr);   /* else a card of its own, next to ADB */
     char line[160];
     snprintf(line, sizeof line, "%s  " LV_SYMBOL_BULLET "  kernel %s", rb_get("codename", "?"), rb_get("kernel", "?"));
     lv_obj_t *kl = text(c, line, &lv_font_montserrat_20, C_MUTED);
@@ -161,15 +264,12 @@ static lv_obj_t *build_home(void) {
      * lacks: the profile may be for another layout (rb-part-class.sh) */
     if (rb_get("parts_unknown", NULL) || rb_get("parts_missing", NULL))
         chip(chips, LV_SYMBOL_WARNING " Unknown partitions: left alone", C_AMBER);
-    if (!strcmp(rb_get("guard", "on"), "on")) chip(chips, LV_SYMBOL_OK " Write guard on", C_GREEN);
-    else chip(chips, LV_SYMBOL_WARNING " Write guard OFF", C_RED);
+    if (strcmp(rb_get("guard", "on"), "on")) chip(chips, LV_SYMBOL_WARNING " Write guard OFF", C_RED);
     snprintf(line, sizeof line, !strcmp(rb_get("booted_from", "boot partition"), "recovery") ? "Running in recovery mode"
              : "Running from the %s", rb_get("booted_from", "boot partition"));
     chip(chips, line, C_ACCENT);
     if (watch_unlock(SCR_HOME)) chip(chips, LV_SYMBOL_REFRESH " Unlocking /data", C_ACCENT);
     else if (files_locked()) chip(chips, LV_SYMBOL_EYE_CLOSE " Files locked by Android", C_AMBER);
-    snprintf(line, sizeof line, LV_SYMBOL_SAVE " %s", rb_get("last_backup", "no backup yet"));
-    chip(chips, line, rb_get("last_backup", NULL) ? C_GREEN : C_AMBER);
 
     if (!rb_in_boot()) {
         /* Started from recovery and the boot partition still holds the system's own image */
@@ -248,9 +348,9 @@ static lv_obj_t *build_home(void) {
     else if (nboots) snprintf(boots, sizeof boots, "%d system%s  " LV_SYMBOL_BULLET "  %s", nboots, nboots == 1 ? "" : "s",
                          BOOTS[default_boot()].name);
     else snprintf(boots, sizeof boots, "Boot menu");
-    tile(grid, LV_SYMBOL_LIST, "Systems", boots, C_ACCENT, SCR_BOOT);
+    tile(grid, LV_SYMBOL_LIST, "Operating systems", boots, C_ACCENT, SCR_BOOT);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);
-    if (!magisk) lv_obj_set_width(lv_obj_get_child(grid, -1), LV_PCT(100));
+    if (!magisk) cpu_tile(grid);   /* the place the modules have otherwise */
     lv_obj_t *strip = row(s, 12);
     tool_button(strip, LV_SYMBOL_WIFI, "Wi-Fi", C_ACCENT, SCR_WIFI);
     tool_button(strip, LV_SYMBOL_FILE, "Logs", C_ACCENT, SCR_LOGS);

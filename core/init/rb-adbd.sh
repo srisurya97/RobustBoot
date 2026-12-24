@@ -7,7 +7,11 @@ G=/config/usb_gadget/g1   # the names Android and TWRP use (g1, b.1): some vendo
 p() { v=$(/rb/bin/rb-props get "$1" "" 2>/dev/null); [ -n "$v" ] && echo "$v" || echo "$2"; }
 if [ ! -d $G ]; then
     $B mkdir -p $G/strings/0x409 $G/configs/b.1/strings/0x409 $G/functions/ffs.adb
-    echo 0x18d1 > $G/idVendor; echo 0xd001 > $G/idProduct; echo 0x0200 > $G/bcdUSB
+    # Linux shows a USB device by the name usb.ids has for its number, not by the strings below: the profile names one of the
+    # maker's (USB_ID=vendor:product, hexadecimal). Without: Google's "charging + debug". Every adb and fastboot finds it
+    # by its interfaces, Windows by the descriptors below.
+    id=$($B sed -n 's/^USB_ID=//p' /rb/device.env 2>/dev/null | $B tr -d '" '); case $id in ????:????) ;; *) id=18d1:4ee7 ;; esac
+    echo 0x${id%:*} > $G/idVendor; echo 0x${id#*:} > $G/idProduct; echo 0x0200 > $G/bcdUSB
     p ro.serialno RobustBoot > $G/strings/0x409/serialnumber
     p ro.product.manufacturer RobustBoot > $G/strings/0x409/manufacturer
     p ro.product.model RobustBoot > $G/strings/0x409/product
@@ -22,6 +26,10 @@ grep -q " /dev/usb-ffs/adb " /proc/mounts || $B mount -t functionfs adb /dev/usb
 # the names adb shows for the phone (adb devices -l): adbd reads them from here (patch 0100)
 export ADBD_PRODUCT_NAME="$(p ro.product.name RobustBoot)" ADBD_PRODUCT_MODEL="$(p ro.product.model RobustBoot)" \
        ADBD_PRODUCT_DEVICE="$(p ro.product.device RobustBoot)"
+# At the phone's start the remembered port is in /cache, which rb-ui-start.sh mounts at the same time: adbd waits for it (a
+# second; four at most, so that adb comes whatever happens there). Started without it, it had to be killed and started again,
+# and a computer that saw the phone twice within three seconds sometimes lost it.
+i=0; while [ ! -e /tmp/rb-adb-go ] && [ $i -lt 40 ] && [ "$($B cut -d. -f1 /proc/uptime)" -lt 20 ]; do $B sleep 0.1; i=$((i + 1)); done
 # wireless adb: the port RobustUI's ADB screen sets (setprop service.adb.tcp.port, then ctl.restart adbd); 0 = off
 export ADBD_TCP_PORT="$(p service.adb.tcp.port 0)"
 /rb/bin/adbd >> /tmp/rb-adbd.log 2>&1 &

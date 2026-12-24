@@ -50,6 +50,10 @@ k_battery() {
     [ -n "$_b" ] && echo ${_b%/type}
 }
 
+# 1 when its current_now counts what goes into the battery as plus (as Linux documents it), -1 the other way round (Android's
+# Qualcomm drivers). Its "Charging" is no help: it stays while a busy phone takes more than the cable gives.
+k_battery_sign() { case $(k_battery) in */battery) echo -1 ;; *) echo 1 ;; esac; }
+
 # --- Wi-Fi (Qualcomm WCNSS / pronto)
 # The core started with the firmware in a folder laid out as Android's
 k_wcnss_start() {   # firmware folder, log

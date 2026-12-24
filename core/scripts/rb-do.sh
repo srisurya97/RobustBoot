@@ -24,6 +24,7 @@
 #   rb-do.sh wipe dalvik                               the ART cache (/data/dalvik-cache, /cache/dalvik-cache)
 #   rb-do.sh save-logs <folder> [rb] [kernel] [logcat] [pstore]
 #   rb-do.sh module <folder> on|off|remove | modules-off <modules folder>   Magisk's own flag files
+#   rb-do.sh extract <archive> | zip <file or folder> | checksum <file>     on a storage, beside the original
 #   rb-do.sh delete-file <path>                        a file or folder on a storage (SD card, USB, internal)
 # install reads: RB_ITEM_ID (the boot item it goes over), RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's
 # name when it becomes a new boot item: the phone's own partitions, with no system there yet). install, install-item and
@@ -186,7 +187,7 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
 sha_of_dev() { sha_first "$1" "$2"; }
 
 # The operations, by topic (rb-do.d/<topic>.sh; they share the helpers above and each other's)
-for part_ in wipe-flash backup install boot partitions install-item install-zip ubuntu-touch delete mount resize logs-modules unlock files; do
+for part_ in wipe-flash backup install boot partitions install-item install-zip ubuntu-touch delete mount resize logs-modules unlock files archives; do
     . /system/bin/rb-do.d/$part_.sh || { fail "RobustBoot is damaged: rb-do.d/$part_.sh is missing"; }
 done
 
@@ -236,7 +237,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|extract|zip|checksum|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -252,6 +253,9 @@ restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_resto
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;
 copy-list) op_copy_list "" "$1" ;;
 move-list) op_copy_list move "$1" ;;
+extract) op_extract "$1" ;;
+zip) op_zip "$1" ;;
+checksum) op_checksum "$1" ;;
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
 open-saved) op_open_saved ;;

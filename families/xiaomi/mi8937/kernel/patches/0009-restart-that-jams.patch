@@ -1,8 +1,8 @@
 A restart that jams in a driver is forced after ten seconds, and says in the log what was stuck (RobustBoot profile only)
 
 2026-12-24, once, right after a long operation: "adb reboot" never ended. The screens still ran, adb was offline, and
-switching a CPU on (rb-cores.sh) did not return: device_shutdown() holds each device's lock. Which driver it waited for
-is not known; ramoops keeps the answer next time.
+switching a CPU on (rb-cores.sh) did not return: device_shutdown() holds each device's lock. The cause was found
+later (patch 0010); this one is for the next, unknown one.
 
 --- a/kernel/reboot.c
 +++ b/kernel/reboot.c

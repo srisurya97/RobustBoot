@@ -1,0 +1,24 @@
+A restart while CPUs go offline crashed in cpufreq_suspend(), as Linux 7.4 has it: no hotplug meanwhile (RobustBoot profile only)
+
+rb-cores.sh switches seven CPUs off when a job ends; a restart in that second and a half stopped the governor of a policy
+that hotplug was taking apart: a NULL pointer in cpufreq_dbs_governor_stop(), called by device_shutdown(). The restart
+ended there, with the phone half switched off (2026-12-24, the log came out of ramoops later).
+
+--- a/drivers/cpufreq/cpufreq.c
++++ b/drivers/cpufreq/cpufreq.c
+@@ -1688,6 +1688,7 @@
+ 	if (!cpufreq_driver)
+ 		return;
+ 
++	cpus_read_lock();
+ 	if (!has_target() && !cpufreq_driver->suspend)
+ 		goto suspend;
+ 
+@@ -1707,6 +1708,7 @@
+ 
+ suspend:
+ 	cpufreq_suspended = true;
++	cpus_read_unlock();
+ }
+ 
+ /**
