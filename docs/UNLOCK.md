@@ -117,7 +117,8 @@ read-write and installs the file keys. A user with a screen lock: `unlock-user`
    Keymaster wants that token for keystore2's key; the rest is as in 3 with the stretched credential in place of
    "default-password". A pattern is its dots as the digits 1 to 9. It is drawn on nine dots, as on
    Android's lock screen (rb-ui sends the digits). The credential goes through `/tmp/.rb-cred` (root
-   only, deleted before use) and stdin, never a command line or a log. PIN tested on santoni; password and pattern not.
+   only, deleted before use) and stdin, never a command line or a log. PIN, pattern and password
+   tested on santoni (LineageOS 24, 2026-12-24).
 
 **`/dev/block/bootdevice` must be a symlink.** Qualcomm's librpmb (inside qseecomd) finds the eMMC with
 `readlink("/dev/block/bootdevice")`; Android's init links it to `/dev/block/platform/<androidboot.boot_devices>`. When
