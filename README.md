@@ -61,32 +61,29 @@ On a computer with Docker. The results go to `../build`, beside this folder.
 Then `tools/host/build.sh mainline` or `tools/host/build.sh 4.19`.
 
 ## Branches and releases
-The same order here and in the kernel repository ([srisurya97/linux](https://github.com/srisurya97/linux)). That one has no
-`main`: there `robustboot-mainline` is the main branch, and the tags are on it.
+Work for one Linux version has a branch of the same name here and in the kernel repository
+([srisurya97/linux](https://github.com/srisurya97/linux)); each repository has one main branch it goes into:
 
-| Branch | What it holds |
-|---|---|
-| `main` | what is released: tested on a real phone, with Linux 4.19 and with the mainline kernel |
-| `robustboot-mainline` | the newest mainline work that is merged, tested here before it goes to `main` |
-| `robustboot-mainline-<version>` | the work for one Linux version, now `robustboot-mainline-7.4`. It stays: the next version starts from it |
+| | Main branch: tested, released | Work, now | Also there |
+|---|---|---|---|
+| RobustBoot | `main` | `robustboot-mainline-7.4` | |
+| Kernel | `robustboot-mainline` | `robustboot-mainline-7.4` | `msm89x7/7.1.3`: the original project's, stays as it is |
 
 ```
-robustboot-mainline-7.4 ──► robustboot-mainline ──► main ──► tag v<RobustBoot>-mainline-<Linux>
+robustboot-mainline-7.4 ──► main (kernel: robustboot-mainline) ──► tag v<RobustBoot>-mainline-<Linux>
         │ (branch out for the next Linux)
-        └─► robustboot-mainline-<next> ──► robustboot-mainline ──► main ──► tag
+        └─► robustboot-mainline-<next> ──► main (kernel: robustboot-mainline) ──► tag
 ```
 
 1. Work on `robustboot-mainline-<version>`: the kernel, and RobustBoot itself (its code is one for all kernels).
-2. Done: merge it into `robustboot-mainline`, build both kernels from there and try them on a phone
-   (`tools/device/smoke.sh`, then what was changed).
-3. Works well: merge `robustboot-mainline` into `main` (here only), and tag both repositories, for example `v0.5.9-mainline-7.4`.
-   The tag names the exact source of a released image.
+2. Done: build both kernels from there and try them on a phone (`tools/device/smoke.sh`, then what was changed).
+3. Works well: merge it into the main branch, and tag both repositories, for example `v0.5.9-mainline-7.4`. The tag names
+   the exact source of a released image and is never moved.
 4. A new Linux version: branch `robustboot-mainline-<next>` from the last version's branch, bring the new Linux in, and
    go through 1 to 3 again.
 
-Merges go only in this direction. Any other branch is for a short trial and is deleted once merged. A released tag is never
-moved. In the kernel repository `msm89x7/7.1.3` is the original project's branch and stays as it is; Android's 4.19 kernel is
-not there: its source and our patches are named in `families/xiaomi/mi8937/kernel/`.
+Merges go only in this direction. Any other branch is for a short trial and is deleted once merged. Android's 4.19 kernel is
+not in the kernel repository: its source and our patches are named in `families/xiaomi/mi8937/kernel/`.
 
 ## Layout
 | Path | What |
