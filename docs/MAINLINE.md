@@ -40,9 +40,9 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
   what the kernel offers and never at its version.
 - **True to Linux**: its own drivers and ways first; a patch only for what it does not have. What is ours stays in files
   of its own (`msm8940.dtsi`, `pmi8950-charger.dtsi`), so that a new version has little to disagree with.
-- **A newer kernel**: branch `robustboot-mainline-<version>` from `main` here and from the new kernel's tag in the kernel
-  repository, our patches on top; the version, tag and branch in `source.env`; `smoke.sh` and `tools/device/fs-crypt-test` with 4.19
-  in turns; then merge into `main`. Read again every place in f2fs and fscrypt that builds a bio (below: "7.4").
+- **A newer kernel**: branch `robustboot-mainline-<version>` from the last version's branch, here and in the kernel
+  repository, and bring the new Linux in there; the version, tag and branch in `source.env`; `smoke.sh` and
+  `tools/device/fs-crypt-test` with 4.19 in turns; then `robustboot-mainline`, then `main` (README, "Branches and releases"). Read again every place in f2fs and fscrypt that builds a bio (below: "7.4").
 
 ### 7.4 on santoni, 2026-12-23
 | Check | Result |
