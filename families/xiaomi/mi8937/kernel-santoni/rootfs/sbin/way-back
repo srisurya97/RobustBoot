@@ -1,0 +1,8 @@
+#!/rb/bin/busybox sh
+# Feeds the hardware watchdog, and restarts the phone (into RobustBoot) when nobody made /run/stay in time.
+export PATH=/sbin:/system/bin:/rb/bin
+m=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^santoni\.minutes=//p' | tail -1); m=${m:-5}
+exec 3> /dev/watchdog0
+while [ -e /run/stay ] || [ "$(cut -d. -f1 /proc/uptime)" -lt $((m * 60)) ]; do echo 1 >&3; sleep 5; done
+echo "santoni: nobody came within $m minutes: back to RobustBoot" > /dev/kmsg
+sync; echo b > /proc/sysrq-trigger

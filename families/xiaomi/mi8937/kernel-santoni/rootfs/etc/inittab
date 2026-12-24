@@ -1,0 +1,3 @@
+::sysinit:/sbin/start
+::respawn:/sbin/adb-gadget
+::respawn:/sbin/way-back

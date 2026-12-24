@@ -1,0 +1,51 @@
+# Linux 7.4: work list
+
+Every open and closed point of the display, graphics, battery and whole-phone work. `[ ]` open, `[~]` in work, `[x]` done
+and checked on the phone (with how), `[!]` cannot be done here (with why). New findings are added when found.
+
+**Not faults: the limits of the test system** (its small init). The hardware watchdog restarts the phone if that init does not
+run within the time on its command line (`watchdog.open_timeout=`) or stops; it restarts by itself when nobody reaches it in
+time; a panic restarts after 10 s. Before a restart is called a fault, the kept kernel log must show another cause than these.
+
+**Decided 2026-12-25:** RobustBoot's own kernel has what it needs and stays on the bootloader's framebuffer. The full support
+goes into a kernel of its own, started after RobustBoot from its boot menu like any system. 4.19 is no longer developed.
+
+Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config files also here
+(`families/xiaomi/mi8937/kernel-mainline/`). What mainline lacks is ported from the phone's earlier kernels.
+
+## A. Safety
+- [x] A hanging kernel ends by itself (an endless loop started by kexec: the watchdog, RobustBoot from boot back after 42 s)
+- [ ] The test system returns by itself when nobody reaches it (checked on the phone)
+
+## B. Found on the way (RobustBoot's kernel, parked)
+- [x] The display through Linux's own driver starts at the first try: DPU, DSI, the ebbgDJN panel, backlight; 60 frames/s, no underrun
+- [~] A kernel with it hands a dark display to the next one (4.19 then has none). A hand-over was written, not yet working; RobustBoot
+  does not need it (it hands over the bootloader's), a system that starts others by kexec would
+- [ ] "a53mux: RCG did not update its configuration" in the kept log when a kexec leaves 7.4
+
+## C. The whole phone (`families/xiaomi/mi8937/kernel-santoni`)
+- [x] C1 starts from RobustBoot's boot menu, log on the screen, small init, adb over USB (first start 2026-12-25)
+- [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
+- [ ] C2b the panel itself asked (its status over DSI); brightness; off and on again
+- [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
+- [~] C3 touch and keys: devices there
+- [~] C4 GPU (Adreno 505): bound; draws? speed? off when idle?
+- [ ] C5 eMMC and SD card: speed against 4.19
+- [~] C6 Wi-Fi (wlan0), Bluetooth (hci0): there; scan, connect, speed
+- [~] C7 modem: firmware there, not started; needs rmtfs (read-only)
+- [ ] C8 GPS
+- [~] C9 sensors: accelerometer, gyroscope, compass, proximity there; values? light sensor?
+- [~] C10 audio: card there; speaker, earpiece, headset, microphones
+- [~] C11 cameras: both sensors answer; pictures? flash
+- [~] C12 video codec: "error reading F/W version"
+- [~] C13 charging, battery gauge: there
+- [ ] C14 USB: device works; host (OTG)
+- [ ] C15 vibration; LEDs ("Setting an LED's brightness failed (-6)"); infrared; fingerprint
+- [ ] C16 CPU: idle states missing in sysfs?; all speeds; memory bus votes; thermal limits; suspend
+- [ ] C17 unused clocks, regulators and power domains off (`*_ignore_unused` gone)
+- [ ] C18 the start: drivers load in 35 s, one after the other: faster
+
+## D. At the end
+- [ ] D1 the final kernel to a small init, log on santoni's screen, proof kept
+- [ ] D2 fork and repository: commits, configs, merges; notes
+- [ ] D3 cleanup: unwanted files, code, duplicates, backups; kept: the original backup of all partitions (and the rescue files)
