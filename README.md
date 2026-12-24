@@ -18,10 +18,14 @@ Web page: https://srisurya97.github.io/RobustBoot
 - **Install** ROMs into the phone's partitions or into partitions of their own, choose what a zip may write
 - **Backup and restore** of whole partitions, compressed, checked after writing
 - **Unlock** Android's encrypted storage with its PIN, pattern or password (Linux 7.4: read-only)
-- **Files**: copy, move, view text, look into archives, extract, zip; SD card, USB drives, NTFS
-- **From a computer**: adb over USB and Wi-Fi, sideload, fastbootd
+- **Files**: copy, move, rename, delete; SD card, USB drives, NTFS. In the source, for the next release: view text, look into
+  archives, extract, zip
+- **adb** over USB and Wi-Fi with a root shell: push and pull, sideload, a list of connected computers with blocking
+- **From a computer**: fastbootd (partitions inside super too), the phone's screen in a browser, the SD card as a USB drive
 - **A write guard**: bootloader, TrustZone and the phone's identity (IMEI, calibration) are read-only in the kernel, for
   every program; see docs/ARCHITECTURE.md
+
+Every feature by topic: https://srisurya97.github.io/RobustBoot/#features
 
 ## Hardware RobustBoot uses
 What a phone must offer for each RobustBoot feature, with the profile keys that describe it. When adding a phone,
