@@ -16,7 +16,8 @@ t "partition links ($(ls /dev/block/by-name | wc -l))" "[ -e /dev/block/by-name/
 t "write guard: sbl1, modemst1 and persist read-only" "for p in sbl1 modemst1 persist; do [ \$(blockdev --getro /dev/block/by-name/\$p) = 1 ] || exit 1; done"
 t "/cache mounted" "grep -q ' /cache ' /proc/mounts"
 [ -e /dev/block/mmcblk1 ] && t "SD card mounted" "grep -q mmcblk1 /proc/mounts" || skip "no SD card"
-[ -z "$SUPER_METADATA_PART" ] || t "super's partitions" "[ -e /dev/block/mapper/system ] || [ -e /dev/block/mapper/system_a ]"
+if [ -n "$(rb-lp dump /dev/block/by-name/$SUPER_METADATA_PART 2>/dev/null | grep "^part ")" ]; then [ -z "$SUPER_METADATA_PART" ] || t "super's partitions" "[ -e /dev/block/mapper/system ] || [ -e /dev/block/mapper/system_a ]"
+else skip "super holds no system"; fi
 t "screens running" "pidof rb-ui"
 t "framebuffer" "[ -c /dev/graphics/fb0 ]"
 t "touchscreen" "! grep -q 'no touch' /tmp/rb-ui.log && grep -q 'touch /dev/input' /tmp/rb-ui.log"

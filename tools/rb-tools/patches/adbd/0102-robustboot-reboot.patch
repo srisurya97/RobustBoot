@@ -1,0 +1,33 @@
+adb reboot restarts as RobustBoot's own Reboot does, and once
+
+--- a/core/adbd/services.c
++++ b/core/adbd/services.c
+@@ -192,21 +192,16 @@
+     char buf[100];
+     int pid, ret;
+ 
+-    sync();
+-
+-    /* Attempt to unmount the SD card first.
+-     * No need to bother checking for errors.
+-     */
++    /* RobustBoot's own way (rb-reboot): programs end, file systems are written. Upstream's helper (vdc) is not there, and
++     * its child, whose exec failed, went on here: two restarts at the same time. */
++    snprintf(buf, sizeof(buf), "reboot,%s", (char *) arg);
+     pid = fork();
+     if (pid == 0) {
+-        /* ask vdc to unmount it */
+-        execl("/system/bin/vdc", "/system/bin/vdc", "volume", "unmount",
+-                getenv("EXTERNAL_STORAGE"), "force", NULL);
+-    } else if (pid > 0) {
+-        /* wait until vdc succeeds or fails */
+-        waitpid(pid, &ret, 0);
++        execl("/rb/bin/rb-props", "setprop", "sys.powerctl", buf, NULL);
++        _exit(127);
+     }
+-
++    if (pid > 0) waitpid(pid, &ret, 0);
++    sync();   /* only when that did not work */
+     ret = android_reboot(ANDROID_RB_RESTART2, 0, (char *) arg);
+     if (ret < 0) {
+         snprintf(buf, sizeof(buf), "reboot failed: %s\n", strerror(errno));
