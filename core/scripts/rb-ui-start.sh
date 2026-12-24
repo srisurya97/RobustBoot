@@ -51,8 +51,10 @@ if [ -s $K/start-next ]; then
 elif [ -s $K/last-start ]; then
     read -r t0 nm < $K/last-start; t1=$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)
     case "$t0$t1" in *[!0-9]*|"") ;; *)
-        [ $((t1 - t0)) -ge 0 ] && [ $((t1 - t0)) -lt 120 ] && {
-            echo "$nm" > /tmp/rb-launch-failed; slog "$nm was started $((t1 - t0)) s ago: no countdown"; } ;;
+        # a restart somebody asked for (Android's power menu, adb reboot) is no failure: the kept log's last line says so
+        if grep -qE "last kernel's log kept.*with command '(userrequested|shell|adb)" $SL; then slog "$nm was restarted by its user"
+        elif [ $((t1 - t0)) -ge 0 ] && [ $((t1 - t0)) -lt 120 ]; then
+            echo "$nm" > /tmp/rb-launch-failed; slog "$nm was started $((t1 - t0)) s ago: no countdown"; fi ;;
     esac
 fi
 [ -e $K/last-start ] && { rm -f $K/last-start; sync; }
