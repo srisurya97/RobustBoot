@@ -43,9 +43,10 @@ static void start_default_cb(lv_event_t *e) {
 #define FB_ON "/tmp/rb-fastbootd.on"
 static lv_timer_t *fb_timer;
 static long fb_seen;
+static long fb_state(void) { return file_size("/tmp/rb-fastbootd.log") * 4 + (access(FB_ON, F_OK) == 0 ? 1 : 0) + (ADB.usb_cable ? 2 : 0); }
 static void fb_tick(lv_timer_t *t) {   /* what the computer asked for appears by itself */
     if (current != SCR_FASTBOOT) { lv_timer_delete(t); fb_timer = NULL; return; }
-    long now = file_size("/tmp/rb-fastbootd.log") + (access(FB_ON, F_OK) == 0 ? 1 : 0);
+    long now = fb_state();
     if (now != fb_seen) lv_async_call(go_now, (void *)(intptr_t)SCR_FASTBOOT);
 }
 static void fb_switch_cb(lv_event_t *e) {
@@ -73,7 +74,7 @@ static lv_obj_t *build_fastboot(void) {
     lv_obj_t *b = button(s, on ? LV_SYMBOL_CLOSE "  Switch off" : LV_SYMBOL_PLAY "  Switch on", on ? C_CARD : C_ACCENT, on ? C_TEXT : 0xffffff, 80);
     lv_obj_add_event_cb(b, fb_switch_cb, LV_EVENT_CLICKED, on ? NULL : (void *)1);
     if (live) {
-        fb_seen = file_size("/tmp/rb-fastbootd.log") + (on ? 1 : 0);
+        fb_seen = fb_state();
         if (on) log_card(s, "/tmp/rb-fastbootd.log", 0, 20, NULL);
         if (!fb_timer) fb_timer = lv_timer_create(fb_tick, 500, NULL);
     }

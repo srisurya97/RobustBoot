@@ -18,6 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -28,6 +29,8 @@ static const char *sh = "/system/bin/rb-fastboot.sh";
 static int in = -1, out = -1, tcp;          /* from the computer, to it */
 static uint64_t tcp_left;                   /* what is left of the current TCP packet */
 static uint32_t have;                       /* bytes in FILE_ */
+static char next_[CMD + 1];                    /* a command that came instead of data */
+static ssize_t next_n;
 
 static void note(const char *f, ...) {
     FILE *l = fopen(LOG_, "a");
@@ -57,6 +60,10 @@ static const struct {
 static void *control(void *arg) {   /* ep0: nothing is asked of us there; a request we do not know is refused */
     int fd = (int)(intptr_t)arg;
     struct usb_functionfs_event e;
+    sigset_t s;
+    sigemptyset(&s);
+    sigaddset(&s, SIGALRM);
+    pthread_sigmask(SIG_BLOCK, &s, NULL);   /* that one is for the transfers */
     for (;;) {
         ssize_t n = read(fd, &e, sizeof e);
         if (n < 0 && errno == EINTR) continue;
@@ -81,6 +88,16 @@ static int usb_open(const char *dir) {
     return pthread_create(&t, NULL, control, (void *)(intptr_t)c);
 }
 
+/* A computer that stops in the middle (Ctrl-C) neither reads our answer nor sends the rest: the transfer would wait for
+ * ever, and the next fastboot with it. A signal ends such a wait (again and again: one may come just before it). */
+static volatile sig_atomic_t late;
+static void on_late(int s) { (void)s; late = 1; }
+static void limit(int sec) {   /* 0: none */
+    late = 0;
+    struct itimerval t = {{sec ? 1 : 0, 0}, {sec, 0}};
+    setitimer(ITIMER_REAL, &t, NULL);
+}
+
 /* ---- both ways in: at least one byte, or -1 when the computer is gone ---- */
 static ssize_t some(void *b, size_t n) {
     for (;;) {
@@ -96,7 +113,7 @@ static ssize_t some(void *b, size_t n) {
             r = read(in, b, n < tcp_left ? n : tcp_left);
             if (r > 0) tcp_left -= (uint64_t)r;
         } else r = read(in, b, n);
-        if (r < 0 && errno == EINTR) continue;
+        if (r < 0 && errno == EINTR) { if (late) return -1; continue; }
         return r > 0 || (!r && !tcp) ? r : -1;
     }
 }
@@ -106,7 +123,10 @@ static int say(const char *kind, const char *text) {   /* one answer: 4 letters 
     if (n > 256) n = 256;
     if (tcp) { uint64_t l = htobe64((uint64_t)n); if (write(out, &l, 8) != 8) return -1; }
     ssize_t w;
-    while ((w = write(out, b, (size_t)n)) < 0 && errno == EINTR) ;
+    limit(5);
+    while ((w = write(out, b, (size_t)n)) < 0 && errno == EINTR && !late) ;
+    limit(0);
+    if (w != n) note("the computer went away");
     return w == n ? 0 : -1;
 }
 
@@ -156,8 +176,16 @@ static int download(const char *arg) {
     while (left) {
         size_t want = left < sizeof b ? left : sizeof b;
         if (!tcp) want = (want + 511) / 512 * 512;   /* USB: whole packets */
+        limit(10);
         ssize_t r = some(b, want);
-        if (r < 0) { close(fd); unlink(FILE_); return -1; }
+        limit(0);
+        if (r < 0) { note("the computer went away"); close(fd); unlink(FILE_); return -1; }
+        /* the data comes in whole packets but for its end: something odd before that is a new fastboot's first command */
+        if (!tcp && r % 512 && (unsigned long)r < left && r <= CMD) {
+            note("the computer went away"); close(fd); unlink(FILE_);
+            memcpy(next_, b, (size_t)r); next_n = r;
+            return 0;
+        }
         if ((unsigned long)r > left) r = (ssize_t)left;
         for (ssize_t w = 0, k; !full && w < r; w += k) if ((k = write(fd, b + w, (size_t)(r - w))) <= 0) { full = 1; break; }
         left -= (unsigned long)r;
@@ -169,7 +197,8 @@ static int download(const char *arg) {
 static int serve(void) {   /* commands until the computer is gone */
     static char c[CMD + 1];
     for (;;) {
-        ssize_t n = some(c, CMD);
+        ssize_t n;
+        if (next_n) { n = next_n; memcpy(c, next_, (size_t)n); next_n = 0; } else n = some(c, CMD);
         if (n < 0) return -1;
         if (!n) continue;
         c[n] = 0;
@@ -190,6 +219,9 @@ static int serve(void) {   /* commands until the computer is gone */
 }
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
+    struct sigaction sa = {.sa_handler = on_late};   /* no SA_RESTART: it is there to interrupt */
+    sigaction(SIGALRM, &sa, NULL);
+    for (int i = 3; i < 64; i++) close(i);   /* what rb-ui had open */
     if (getenv("RB_FASTBOOT_SH")) sh = getenv("RB_FASTBOOT_SH");
     if (argc == 3 && !strcmp(argv[1], "usb")) {
         if (usb_open(argv[2])) return 1;
