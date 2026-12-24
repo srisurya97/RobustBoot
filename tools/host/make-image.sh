@@ -20,7 +20,7 @@ if [ ! -f "devices/$DEV/device.env" ] && [ -f "families/$DEV/family.env" ]; then
     MEMBERS=$(rb_list_devices | while read -r d; do
         [ "$(sed -n 's/^RB_FAMILY=//p' "devices/$d/device.env" | tr -d '"')" = "$DEV" ] && echo "$d"; done)
     [ -n "$MEMBERS" ] || { echo "family $DEV has no devices (RB_FAMILY=$DEV in devices/*/device.env)"; exit 1; }
-    [ -d "$MODEL" ] || { echo "a family image takes a model directory (tools/ui/preview.sh output), not $MODEL"; exit 1; }
+    [ -d "$MODEL" ] || { echo "a family image needs the phones' models (tools/ui/preview.sh <vendor/codename> <backup folder>, once for each phone): none in $MODEL"; exit 1; }
 else
     MEMBERS=$DEV
 fi
@@ -114,7 +114,8 @@ for s in rb-kernel.sh rb-clock.sh rb-fastboot.sh rb-do.sh rb-cores.sh rb-crashlo
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
-[ -n "$(ls core/scripts/keys 2>/dev/null)" ] || { echo "core/scripts/keys/ is empty: it needs UBports' public archive-master.tar.xz (their system-image server, gpg/); .gitignore leaves archives out of Git"; exit 1; }
+K=core/scripts/keys/ubports-archive-master.tar.xz   # the name rb-do.sh looks for; .gitignore leaves archives out of Git
+[ -s $K ] || { echo "$K is missing. It is UBports' public key ring:"; echo "  curl -fo $K https://system-image.ubports.com/gpg/archive-master.tar.xz"; exit 1; }
 cp core/scripts/keys/* "$R/rb/keys/"
 cp CREDITS "$R/rb/"
 
