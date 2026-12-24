@@ -110,7 +110,7 @@ cp core/init/rb-init.sh core/init/rb-hotplug.sh core/init/rb-adbd.sh "$R/rb/init
 chmod 755 "$R"/rb/init/*.sh
 
 # 3. RobustBoot: the scripts, rb-ui, the family's shared files, then each device's profile
-for s in rb-kernel.sh rb-clock.sh rb-fastboot.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
+for s in rb-kernel.sh rb-clock.sh rb-fastboot.sh rb-saved.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"

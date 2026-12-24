@@ -213,6 +213,23 @@ static lv_obj_t *build_op(void) {
 
 /* ---- delete a boot item: the item, and (switch) its own partitions emptied, the ones RobustBoot made removed ---- */
 static bool del_free = true;
+static bool del_keep = true;   /* the user's files stay in its data partition and open without it (rb-saved.sh) */
+/* the data partition only this system uses ("" none), and why its files cannot be kept now ("" they can) */
+static void del_data(const boot_entry *b, char *part, size_t pl, char *why, size_t wl) {
+    part[0] = why[0] = 0;
+    for (int i = 0; i < DK.nparts && !part[0]; i++) {
+        const rb_dpart *p = &DK.part[i];
+        const char *role = p->gap ? NULL : uses_role(b->id, p->name);
+        int first;
+        if (role && !strcmp(role, "data") && part_users(p->name, &first) < 2) snprintf(part, pl, "%s", p->name);
+    }
+    if (!part[0] || !live || strchr(part, '\'')) return;
+    char cmd[160];
+    snprintf(cmd, sizeof cmd, "sh /system/bin/rb-saved.sh can '%s' 2>&1", part);
+    FILE *f = popen(cmd, "r");
+    if (f && fgets(why, wl, f)) why[strcspn(why, "\n")] = 0;
+    if (f) pclose(f);
+}
 static bool made_by_rb(const char *name) {   /* /cache/robustboot/made: one name a line (rb-do.sh part_apply) */
     if (!live) return false;
     FILE *f = fopen("/cache/robustboot/made", "r");
@@ -224,7 +241,10 @@ static bool made_by_rb(const char *name) {   /* /cache/robustboot/made: one name
 }
 static void bi_delete_go(void) {
     if (sel_boot < 0 || sel_boot >= nboots) return;
-    op_run(SCR_BOOT, "delete-item", BOOTS[sel_boot].id, del_free ? "free" : NULL, NULL);
+    char dp[40], why[120];
+    rb_disks_load(&DK, live);
+    del_data(&BOOTS[sel_boot], dp, sizeof dp, why, sizeof why);
+    op_run(SCR_BOOT, "delete-item", BOOTS[sel_boot].id, del_free ? "free" : NULL, dp[0] && !why[0] && del_keep ? "keep" : NULL, NULL);
 }
 static lv_obj_t *build_bi_delete(void) {
     lv_obj_t *s = scroll_screen("Delete a system", SCR_BOOT);
@@ -245,6 +265,17 @@ static lv_obj_t *build_bi_delete(void) {
     lv_obj_t *pc = card(s);
     text(pc, "Its partitions", &lv_font_montserrat_24, C_TEXT);
     flag_switch(pc, "Free its partitions", "Off: only its entry in the boot menu goes; its partitions stay as they are.", &del_free);
+    char dp[40], why[120];
+    del_data(b, dp, sizeof dp, why, sizeof why);
+    bool keep = del_free && dp[0] && !why[0] && del_keep;
+    if (del_free && dp[0] && !why[0])
+        flag_switch(pc, "Keep your files", "Photos, downloads and the like stay and open without this system, until the next one is "
+                    "installed. No screen lock protects them any more: whoever holds the phone can read them.", &del_keep);
+    else if (del_free && dp[0]) {
+        snprintf(t, sizeof t, "Your files in it will be erased: %s. To keep them, open them first.", why);
+        wrap_text(pc, t, &lv_font_montserrat_20, C_AMBER);
+        on_tap(small_button(pc, LV_SYMBOL_EYE_OPEN "  Open my files", C_ACCENT), SCR_STORAGE);
+    }
     for (int i = 0; i < DK.nparts; i++) {
         const rb_dpart *p = &DK.part[i];
         const char *role = p->gap ? NULL : uses_role(b->id, p->name);
@@ -256,6 +287,7 @@ static lv_obj_t *build_bi_delete(void) {
         else if (!strcmp(p->name, "cache")) what = "kept: RobustBoot's systems list and settings are there";
         else if (users > 1) what = "kept: another system uses it";
         else if (!del_free) what = "kept as it is";
+        else if (keep && !strcmp(p->name, dp)) { what = "kept: your files"; col = C_GREEN; }
         else if (made_by_rb(p->name)) { what = "emptied and removed: unallocated space"; col = C_AMBER; }
         else { what = "emptied (the phone's own partition: it stays)"; col = C_AMBER; }
         snprintf(t, sizeof t, "%s  %s  " LV_SYMBOL_RIGHT "  %s", p->name, a, what);

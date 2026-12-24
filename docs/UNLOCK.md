@@ -131,3 +131,20 @@ Linux clock, and a writable persist (it is mounted read-only). Keymaster's versi
 sends it a constant "set version" and never the OS version or patch level.
 
 Only the first Keymaster call after a restart says anything: after a failed one, restart before testing again.
+
+## Files of a deleted system (2026-12-24)
+The unlock needs the installed Android's own Keymaster stack: once that system is deleted, nothing can unwrap the keys of
+its /data any more. So "Delete a system" can keep them (**Keep your files**, `rb-do.sh delete-item <id> free keep`,
+`core/scripts/rb-saved.sh`):
+
+- The unlock leaves what it gave the kernel in `/tmp/.rb-keys/<partition>` (RAM, root only): the metadata key, each file key,
+  the mount options. Locked files (a PIN not entered) have no key there: the screen says so, and the delete refuses.
+- Before anything is deleted they are copied to `/cache/robustboot/open/<partition>` (root only), read back, and the key of
+  `media/0` must be among them.
+- At every start, from recovery and from boot, the partition is mapped and mounted with them: no Keymaster, no PIN, about a second.
+- Nothing is decrypted on the disk, but **whoever holds the phone can read these files**; the screen says it. An image
+  backup of `cache` holds the keys too.
+- They go when the partition is formatted, or once a new system's /data opens the usual way.
+- 4.19 also removes the deleted system's apps and settings; 7.4 opens an encrypted /data read-only, so they stay.
+
+Seen on santoni with LineageOS 24: 7.4 without a lock, 4.19 with a PIN; restarts, a power cut, a new system installed over it.

@@ -21,6 +21,8 @@ static lv_obj_t *build_unlock(void) {
     bool plain = fs[0] && !strcmp(enc, "none");   /* not encrypted: nothing to unlock, it only needs mounting */
     if (busy) snprintf(t, sizeof t, "With Android's own Keymaster; about 20 seconds.");
     else if (lk) snprintf(t, sizeof t, "/data is mounted. Internal storage and app data are behind Android's screen lock.");
+    else if (open && access("/tmp/rb-data-saved", F_OK) == 0) snprintf(t, sizeof t, "Your files from a deleted system. They open without "
+                            "a lock, for whoever holds this phone, until a new system is installed.");
     else if (open) snprintf(t, sizeof t, "%s", access("/tmp/rb-data-plain", F_OK) == 0 ? "The installed system does not encrypt /data: its "
                             "screen lock does not protect your files from anyone who starts a recovery."
                             : access("/tmp/rb-data-locked", F_OK) ? "Internal storage is available."

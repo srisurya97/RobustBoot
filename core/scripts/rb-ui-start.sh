@@ -129,6 +129,10 @@ if [ -z "$UP" ] && [ "$(k_unlock_mode)" != manual ] && [ -x /rb/unlock/rb-unlock
     ( [ -z "$FBP" ] || while kill -0 $FBP 2>/dev/null; do sleep 0.5; done
       sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
 fi
+# From boot too: files kept from a deleted system open with their own keys
+if [ -n "$UP" ] && [ -n "$(sh /system/bin/rb-saved.sh list)" ]; then
+    ( sh /system/bin/rb-do.sh open-saved >/dev/null 2>&1; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
+fi
 # 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
 #    If rb-ui ever exits (a crash), it is started again: at once the first times, then every 10 s (adb stays up
 #    meanwhile, for a look at /tmp/rb-ui.log).

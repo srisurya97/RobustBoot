@@ -9,7 +9,8 @@
 #   rb-do.sh restore <folder> <partition>...           checks the files first, writes, reads back
 #   rb-do.sh install <zip>                             runs the zip's own installer (update-binary), like TWRP
 #   rb-do.sh install-sysimg <plan>                     Ubuntu Touch's signed archives into a boot item (pkg=<device-*.tar.xz>)
-#   rb-do.sh delete-item <id> [free]                   a boot item; free: its own partitions emptied, the ones made removed
+#   rb-do.sh delete-item <id> [free [keep]]            a boot item; free: its own partitions emptied, the ones made removed;
+#                                                      keep: its data partition stays, its files open without it
 #   rb-do.sh install-zip <plan>                        a zip into its own partitions (map=<its name> <partition> lines)
 #   rb-do.sh can-write <partition|/dev/block/X>        only the write guard: says allowed or refused, writes nothing
 #   rb-do.sh rb-install-boot                           RobustBoot into boot; what boot held becomes the first boot item
@@ -252,8 +253,10 @@ flash_rb_boot() {   # RobustBoot's own image over the RobustBoot in boot: with t
     say "done RobustBoot in boot was updated from $(basename "$1")"
 }
 
+# a formatted partition's old files are gone: so are the keys kept for them
+saved_drop() { _sp=$(name_of "$1"); [ -z "$_sp" ] || sh /system/bin/rb-saved.sh drop "$_sp" 2>/dev/null; return 0; }
 mkfs_on() {   # device fs [label]
-    d=$1; fs=$2; l=$3
+    d=$1; fs=$2; l=$3; saved_drop $d
     # No discard: this eMMC discards about 512 MiB per 5 minutes (a 24 GiB userdata would take hours), so mkfs is told
     # not to (f2fs -t 0, ext4 nodiscard). The filesystem marks the space free either way.
     case $fs in
@@ -1156,7 +1159,7 @@ gpt_entries() {   # disk -> one line per table entry: "<index> <128 bytes in hex
 }
 fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesystem is found there)
     case $2 in
-    none) $BB dd if=/dev/zero of=$1 bs=1048576 count=1 conv=fsync 2>>$LOG || fail "cannot clear $1" ;;
+    none) saved_drop $1; $BB dd if=/dev/zero of=$1 bs=1048576 count=1 conv=fsync 2>>$LOG || fail "cannot clear $1" ;;
     *) mkfs_on $1 $2 || fail "mkfs $2 failed on $1" ;;
     esac
 }
@@ -2079,7 +2082,8 @@ EOI
     rm -rf "${w:?}"
     say "done ${nm:-Ubuntu Touch} is a boot item"
 }
-op_delete_item() {   # id [free]: the boot item goes; with free, its partitions go too
+# keep: the user's files stay and open from now on without this system (rb-saved.sh); its data partition is not touched
+op_delete_item() {   # id [free [keep]]: the boot item goes; with free, its partitions go too
     # free: each partition only this system uses is quick-formatted (its data is gone); one RobustBoot made is then
     # removed from the table, its space left unallocated. The phone's own partitions stay (formatted): the bootloader
     # and fastboot know them by name. Shared, firmware, identity and protected partitions are never touched.
@@ -2090,7 +2094,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
     b=$(dev_of boot) && ! is_rb_boot $b && [ "$(sha256sum < $ITEMS/$id/boot.img | cut -d' ' -f1)" = \
         "$(sha_first $b $(stat -c %s $ITEMS/$id/boot.img))" ] &&
         fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
-    fmt="" rm_="" odisk=""
+    fmt="" rm_="" odisk="" kept=""
     # RobustBoot's own store (items, settings, made list, table snapshots) lives on this partition: never emptied
     store=$(blk "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
     if [ "$2" = free ]; then
@@ -2104,6 +2108,10 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
             done
             [ -n "$o" ] && { say "ok $pn: $o uses it too, kept"; continue; }
             d=$(dev_of $pn) || continue
+            if [ "$3" = keep ] && [ "${u#*:}" = data ]; then
+                w_=$(sh /system/bin/rb-saved.sh can $pn) || fail "its files cannot be kept: $w_. Nothing was deleted"
+                kept="$kept $pn"; continue
+            fi
             [ -n "$store" ] && [ "$(blk $d)" = "$store" ] &&
                 { say "ok $pn: RobustBoot keeps its boot items and settings there, kept"; continue; }
             fmt="$fmt $pn"
@@ -2111,10 +2119,27 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
             dk_=$(disk_of $d); [ -z "$odisk" ] || [ "$odisk" = "$dk_" ] || fail "its partitions are on two disks"
             odisk=$dk_; rm_="$rm_ $pn"
         done
+        # before anything is deleted: the keys, kept and read back
+        for pn in $kept; do
+            say "step Keeping your files in $pn"
+            w_=$(sh /system/bin/rb-saved.sh keep $pn "$nm") || fail "its files cannot be kept: $w_. Nothing was deleted"
+            say "ok they open without $nm from now on, for anyone who holds this phone"
+        done
+        [ -n "$kept" ] || case "$fmt " in *" userdata "*) meta_check ;; esac
+        for pn in $kept; do   # its apps and settings are of no use without it; where this kernel may write there
+            [ "$pn" = userdata ] && m_=/data || m_=/mnt/rbos/$pn
+            grep -q " $m_ [^ ]* rw" /proc/mounts && [ -d $m_/media ] || { say "ok its apps' data stays too (read-only here)"; continue; }
+            say "step Removing its apps and settings"; prune $m_ ""; sync; say "ok only your files are left"
+        done
         for pn in $fmt; do
             d=$(dev_of $pn); guard $d
-            say "step Formatting $pn"; unmount_dev $d; fs_format $d none
-            [ "$pn" = userdata ] && remove_meta_key
+            say "step Formatting $pn"; unmount_dev $d
+            # internal storage must not be left without a file system: nothing could be stored there until the next system
+            if [ "$pn" = userdata ]; then
+                mkfs_on $d f2fs-android || fail "mkfs failed on userdata"
+                remove_meta_key; rm -f /tmp/rb-data-locked /tmp/rb-data-plain
+                mount_plain_data $d || say "ok note: /data could not be mounted now (see the log)"
+            else fs_format $d none; fi
             say "ok $pn is empty"
         done
         [ -n "$rm_" ] && { say "step Removing its partitions"; part_delete $odisk $id $rm_; }
@@ -2126,7 +2151,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
         set_setting boot_default "$nd"
         [ -n "$nd" ] && say "ok $(sed -n 's/^name=//p' $ITEMS/$nd/item) is the default now"
     fi
-    say "done $nm is deleted${fmt:+; emptied:$fmt}${rm_:+; unallocated now:$rm_}"
+    say "done $nm is deleted${kept:+; your files stay in:$kept}${fmt:+; emptied:$fmt}${rm_:+; unallocated now:$rm_}"
 }
 op_delete_snapshot() {
     say "title Delete a snapshot"
@@ -2570,12 +2595,26 @@ mount_plain_data() {   # device
     [ "$(mnt_of $1)" = /mnt/rb/userdata ] && run umount /mnt/rb/userdata
     mkdir -p /data; run mount -t $(fs_of $1) -o nosuid,nodev,noatime $1 /data
 }
+open_saved() {   # sets end (what userdata is now)
+    # files kept from a deleted system: they open with their kept keys, unless a system uses the partition again
+    for sp_ in $(sh /system/bin/rb-saved.sh list); do
+        cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -qx "$sp_:data" && continue
+        say "step Opening the files kept in $sp_"
+        if on_=$(sh /system/bin/rb-saved.sh open $sp_ 2>>$LOG); then
+            say "ok your files from $on_ are open"
+            if [ $sp_ = userdata ]; then end="/data is mounted: your files from $on_, a deleted system"; echo "$on_" > /tmp/rb-data-saved
+            else grep -v "^$sp_|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$sp_|||$on_ (deleted)" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata; fi
+        else say "ok note: the files kept in $sp_ do not open: $on_"; fi
+    done
+}
+op_open_saved() {   # only those: no Keymaster, so a system can still start from the menu without a restart first
+    say "title Open kept files"; end="nothing is kept"; open_saved; say "done $end"
+}
 op_unlock_data() {
     say "title Unlock data"
     [ -x /rb/unlock/rb-unlock-env.sh ] || fail "this build has no unlock module"
-    # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
-    echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
     bad=""; end="/data is mounted already"
+    open_saved
     # a wiped /data that no Android has encrypted yet is mounted as it is
     if ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
         say "step Mounting /data: it is not encrypted"
@@ -2589,7 +2628,10 @@ op_unlock_data() {
         why=$(k_unlock_ready) || fail "$why"
         [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
         say "step Unlocking with the installed Android's Keymaster"
+        # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
+        echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
         if unlock_env mount && grep -q " /data " /proc/mounts; then
+            sh /system/bin/rb-saved.sh list | grep -qx userdata && rm -rf /cache/robustboot/open/userdata   # the system there has its own way in
             if [ ! -s /tmp/rb-data-locked ]; then end="/data and its files are unlocked"
             elif grep -q "screen lock" /tmp/rb-data-locked; then end="/data is mounted; files behind Android's screen lock stay encrypted"
             else end="/data is mounted; its files stay encrypted: $(head -1 /tmp/rb-data-locked | cut -d' ' -f2-)"; fi
@@ -2601,6 +2643,7 @@ op_unlock_data() {
         grep -q " /mnt/rbos/$od " /proc/mounts && continue
         [ -n "$bad" ] || say "ok $end"
         say "step Unlocking the data of $nm ($od)"
+        echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
         d=$(dev_of $od) || continue
         if RB_OS_SYS=$os_ RB_OS_META=$om RB_OS_DATA=$od unlock_env mount && grep -q " /mnt/rbos/$od " /proc/mounts; then
             grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
@@ -2793,7 +2836,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2811,6 +2854,7 @@ copy-list) op_copy_list "" "$1" ;;
 move-list) op_copy_list move "$1" ;;
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
+open-saved) op_open_saved ;;
 unlock-files) op_unlock_files "$1" ;;
 sideload) op_sideload "$1" ;;
 wipe-list) [ $# -ge 1 ] || fail "nothing chosen"; op_wipe_list "$@" ;;
