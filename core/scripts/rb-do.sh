@@ -447,6 +447,7 @@ bk_still() {   # device: its mounted file system stops being written while it is
 bk_go() { for _bm in $STILL; do $BB mount -o remount,rw "$_bm" 2>>$LOG; done; STILL=""; }
 op_backup() {
     dir=$1; shift
+    case " $* " in *" oem "*) ;; *" userdata "*) dev_of oem >/dev/null && set -- oem "$@" ;; esac   # its encryption key (op_restore)
     say "title Back up $# partitions"
     mkdir -p "$dir" || fail "cannot make $dir"
     for p in "$@"; do
@@ -508,6 +509,10 @@ op_restore() {
     say "step Checking the backup files"
     keep=""
     for p in "$@"; do has "$p" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
+    # userdata is encrypted with a key kept on /metadata's partition: one without the other can never be read again
+    case " $keep " in *" oem "*) ;; *" userdata "*)
+        if has oem; then keep=" oem$keep"; say "ok with userdata its encryption key (oem) comes along"
+        elif dev_of oem >/dev/null; then say "ok note: this backup has no oem: if userdata was encrypted, its key is not in it"; fi ;; esac
     set -- $keep
     [ $# -gt 0 ] || fail "none of them is in this backup"
     # everything is checked before anything is written
