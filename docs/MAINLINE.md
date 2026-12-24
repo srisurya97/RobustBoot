@@ -11,8 +11,10 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
 | adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to an encrypted /data: off (read-only), proven on a scratch image only ("/data unlock" below) |
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
-| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, restore, wipe on this kernel: not tried (2026-12-24: flashing, installing a ROM, unticked partitions kept, the SD card as a USB drive work) |
-| battery level, temperatures, cable detection | the watchdog; ugg (built and simulated only). kexec of Android 4.19 systems works |
+| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | charging speed; the watchdog |
+| battery level, temperatures, cable detection | ugg: built and simulated only, never started on a real phone |
+| 2026-12-24: full backup and restore, installing a ROM, PIN, pattern and password, NTFS, the SD card as a USB drive | CPU deep sleep, the display driver, the graphics chip: not there yet |
+| 2026-12-24: starting Android (4.19) and Sailfish OS (3.18) by kexec; fastbootd over USB, writing inside super too | fastbootd: `flashall`, `update`, Windows |
 | ready 4 s after the kernel starts | |
 | /data and its files unlocked, read-only: 7999 files the same as on 4.19 | |
 
@@ -97,7 +99,6 @@ codeberg.org/msm89x7-mainline/linux.
 
 - Tools for such trials: `smoke.sh`, then every CPU repeating one checksum, stopped at 82 degrees. A risky kernel
   gets a build of its own: `RB_TRIAL=<name>` with `kernel-mainline/build.sh` and `image.sh`.
-- Still to do before 7.4 is used for backup, install or wipe: a complete backup of /data, then the operations themselves.
 
 ### Who wrote what
 The Credits screen names the projects; the people behind the parts we carry, each also named in the file or its commit:
