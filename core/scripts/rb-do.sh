@@ -441,7 +441,7 @@ bk_still() {   # device: its mounted file system stops being written while it is
         case " $STILL " in *" $_bm "*) continue ;; esac
         awk -v m="$_bm" '$2 == m {print $4}' /proc/mounts | grep -q '^rw' || continue
         # /cache read-only: RobustBoot's own screens write settings there and must get an answer. Any other is frozen: that
-        # works with files open too, and writers wait (found on santoni: /data stayed busy and changed under the copy)
+        # works with files open too, and writers wait (found on a phone: /data stayed busy and changed under the copy)
         if [ "$_bm" = /cache ] && $BB mount -o remount,ro "$_bm" 2>>$LOG; then STILL="$STILL ro:$_bm"
         elif $BB timeout 30 $BB fsfreeze --freeze "$_bm" 2>>$LOG; then STILL="$STILL fz:$_bm"
         else bk_go; return 1; fi
