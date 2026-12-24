@@ -236,10 +236,15 @@ down() {
 # the kernel; they are gone when /data is unmounted. Works on copies in the chroot's tmpfs: nothing in /data is written.
 # A user whose files stay locked gets a line in /tmp/rb-data-locked ("<user> <why>").
 KD=$K/tmp/fk
+# In RAM until the phone restarts, for root only: what the kernel was given, should the user delete this system and keep
+# its files (core/scripts/rb-saved.sh). Never printed.
+SK=/tmp/.rb-keys/$OSD
+stash() { ( umask 077; mkdir -p $SK && chmod 700 /tmp/.rb-keys $SK && cp "$1" "$SK/$2" ); }   # key file, name
 hex() { od -An -tx1 "$1" 2>/dev/null | tr -d ' \n'; }
 vold_key() {   # folder with a Keymaster-wrapped key: installed, its identifier printed
     rm -rf $KD; mkdir -p $KD && chmod 700 $KD && cp "$1"/* $KD/ || return 1
-    ( umask 077; km unwrap /tmp/fk /tmp/fk/.k ) >/dev/null 2>&1 && "$UNLOCK/rb-fskey" add $DM $KD/.k; r=$?
+    ( umask 077; km unwrap /tmp/fk /tmp/fk/.k ) >/dev/null 2>&1 && _id=$("$UNLOCK/rb-fskey" add $DM $KD/.k); r=$?
+    [ $r = 0 ] && { stash $KD/.k fs-$_id; echo "$_id"; }
     rm -rf $KD; return $r
 }
 os_sql() {   # database in the chroot, query: with the installed Android's own sqlite3
@@ -273,7 +278,8 @@ ce_key() {   # user [credential file]: 0 its CE key is installed; else the reaso
             4) echo "too many wrong tries: wait $(echo "$w" | sed -n 's/^wait //p') seconds"; return 4 ;;
             *) echo "Gatekeeper did not answer"; return 1 ;; esac
     fi
-    kb=$(os_sql /tmp/fk/persistent.sqlite "select hex(b.blob) from blobentry b join keyentry k on b.keyentryid=k.id where k.domain=2 and k.namespace=103 and k.alias='synthetic_password_$id' and b.subcomponent_type=0 order by b.id desc limit 1")
+    # its name in keystore has the number as it is, the files' names have it with leading zeros: one install in 16 has one
+    kb=$(os_sql /tmp/fk/persistent.sqlite "select hex(b.blob) from blobentry b join keyentry k on b.keyentryid=k.id where k.domain=2 and k.namespace=103 and k.alias='synthetic_password_$(printf '%x' "$h")' and b.subcomponent_type=0 order by b.id desc limit 1")
     [ -n "$kb" ] || { echo "its key is not in keystore"; return 1; }
     printf "$(echo "$kb" | sed 's/../\\x&/g')" > $KD/kb
     tail -c +3 $KD/$id.spblob > $KD/data
@@ -282,6 +288,7 @@ ce_key() {   # user [credential file]: 0 its CE key is installed; else the reaso
         { echo "${w#rb-sp: }"; return 1; }
     got=$("$UNLOCK/rb-fskey" add $DM $KD/.k) || { echo "the kernel refused the key"; return 1; }
     [ -d $DM/media/$1 ] && [ "$("$UNLOCK/rb-fskey" policy $DM/media/$1 2>/dev/null)" != "$got" ] && { echo "the key is not the one its files need"; return 1; }
+    stash $KD/.k fs-$got
     return 0
 }
 unlock_files() {
@@ -321,12 +328,14 @@ mount_data() {
     ro=""; [ -e /tmp/md/vold/checkpoint ] && { ro=ro; log "Android has an unfinished checkpoint: /data read-only"; }
     # RB_UNLOCK_RO=1: look only; the partition itself is locked in the kernel too
     [ -z "$RB_UNLOCK_RO" ] || { ro=ro; $B blockdev --setro $ud && [ "$($B blockdev --getro $ud)" = 1 ] || fail "cannot lock $OSD"; }
+    rm -rf $SK; stash $key md
     node=$("$UNLOCK/rb-dmkey" map $DMN $ud $key $ro); rm -f $key
     [ -n "$node" ] || { down; fail "cannot map userdata"; }
     i=0; while [ ! -b "$node" ] && [ $i -lt 50 ]; do i=$((i + 1)); sleep 0.1; done
     t=$(blkid "$node" 2>/dev/null | sed -n 's/.* TYPE="\([^"]*\)".*/\1/p')
     opts=$(cat $K/vendor/etc/fstab.* $K/odm/etc/fstab.* 2>/dev/null | awk -v t="$t" '$2=="/data" && $3==t {print $4; exit}')
     case "$t" in f2fs|ext4) ;; *) down; "$UNLOCK/rb-dmkey" unmap $DMN; fail "no file system behind the key (found: ${t:-none})" ;; esac
+    echo "$t ${opts:-nosuid,nodev,noatime,inlinecrypt}" > $SK/mnt
     [ -n "$ro" ] && { opts=ro,inlinecrypt; [ $t = f2fs ] && opts=$opts,norecovery || opts=$opts,noload; }
     mkdir -p $DM
     mount -t $t -o "${opts:-nosuid,nodev,noatime,inlinecrypt}" "$node" $DM || { down; "$UNLOCK/rb-dmkey" unmap $DMN; fail "cannot mount /data"; }
