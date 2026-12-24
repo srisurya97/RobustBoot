@@ -201,14 +201,30 @@ static void menu_tick(lv_timer_t *timer) {
 }
 
 /* The system started last did not get going (rb-ui-start.sh: the phone was back within two minutes, or it could not be
- * started at all): its name, or "" if not known. Then the menu waits for a choice. */
+ * started at all): its name, or "" if not known. Then the menu waits for a choice, unless it is another system than the
+ * one that would start by itself now: that one cannot restart the phone for ever. */
 static bool launch_failed(char *name, int len) {
     name[0] = 0;
     FILE *f = live ? fopen("/tmp/rb-launch-failed", "r") : NULL;
     if (!f) return false;
     if (fgets(name, len, f)) name[strcspn(name, "\n")] = 0;
     fclose(f);
-    return true;
+    int d = default_boot();
+    return !name[0] || d < 0 || !strcmp(BOOTS[d].name, name);
+}
+static lv_timer_t *menu_clock;
+static void menu_clock_tick(lv_timer_t *t) {
+    char b[16];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(b, sizeof b, "%H:%M", &tm);
+    lv_label_set_text(lv_timer_get_user_data(t), b);
+}
+static void menu_clock_gone(lv_event_t *e) {   /* a redraw makes the new menu first, then the old one goes: only its own */
+    if (!menu_clock || (e && lv_event_get_target(e) != lv_timer_get_user_data(menu_clock))) return;
+    lv_timer_delete(menu_clock);
+    menu_clock = NULL;
 }
 static lv_obj_t *build_bootmenu(void) {
     lv_obj_t *s = screen_base();
@@ -218,7 +234,13 @@ static lv_obj_t *build_bootmenu(void) {
     lv_obj_set_style_pad_top(h, 10, 0);
     text(h, "Multiboot Menu", &lv_font_montserrat_36, C_TEXT);
     spacer(h);
-    text(h, rb_get("time", ""), &lv_font_montserrat_24, C_MUTED);
+    lv_obj_t *ck = text(h, rb_get("time", ""), &lv_font_montserrat_24, C_MUTED);
+    if (live) {
+        menu_clock_gone(NULL);
+        menu_clock = lv_timer_create(menu_clock_tick, 5000, ck);
+        lv_obj_add_event_cb(ck, menu_clock_gone, LV_EVENT_DELETE, NULL);
+        menu_clock_tick(menu_clock);
+    }
 
     for (int i = 0; i < nboots; i++) boot_row(s, i, true, SCR_BOOTING);
 
