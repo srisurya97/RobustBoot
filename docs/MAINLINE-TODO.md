@@ -36,7 +36,7 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [ ] C8 GPS
 - [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: no driver yet
 - [~] C10 audio: card there; speaker, earpiece, headset, microphones
-- [~] C11 cameras: both sensors answer; pictures? flash
+- [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through the first VFE only: the second gives no frames (open, not needed for one camera at a time)
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
 - [~] C13 charging, battery gauge: there
 - [ ] C14 USB: device works; host (OTG)

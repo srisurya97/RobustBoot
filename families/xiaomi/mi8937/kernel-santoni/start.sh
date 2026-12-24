@@ -10,7 +10,7 @@ a() { perl -e 'alarm shift; exec @ARGV' 25 adb shell "$@" 2>/dev/null | tr -d '\
 find_it() { local p; for p in ${ANDROID_ADB_SERVER_PORT:-} 5037 5099; do export ANDROID_ADB_SERVER_PORT=$p; [ "$(a echo y)" = y ] && return 0; done; return 1; }
 find_it
 [ -n "$(a 'getprop ro.robustboot.build')" ] || { echo "RobustBoot does not answer"; exit 1; }
-[ -z "$(a '[ -L /tmp/rb-op.lock ] && echo b')" ] || { echo "a job is running"; exit 1; }
+for q in $(seq 1 30); do [ -z "$(a '[ -L /tmp/rb-op.lock ] && echo b')" ] && break; [ $q = 30 ] && { echo "a job is running"; exit 1; }; nap 2; done
 I=/cache/robustboot/items/santoni-linux
 a "mkdir -p $I"; for q in 1 2 3; do adb push "$IMG" $I/boot.img >/dev/null && break; [ $q = 3 ] && exit 1; nap 3; done
 h=$(shasum -a 256 "$IMG" | cut -d' ' -f1); [ "$(a "sha256sum $I/boot.img | cut -d' ' -f1")" = "$h" ] || { echo "the copy differs"; exit 1; }
