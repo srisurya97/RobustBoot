@@ -99,9 +99,27 @@ cmd=${cmd# }
 echo "$cmd" > $w/cmdline
 say "ok cmdline $(echo $cmd | wc -w) parameters"
 
+# Where the kernel goes. kexec keeps off everything /proc/iomem calls reserved, and part of the running kernel is listed
+# so: every system came to lie 64 MiB above the start of RAM. New kernels run anywhere; one before 4.6 loses the memory
+# below itself (its header's flags, bit 3, are 0: "as close as possible to the start of RAM"). For such a kernel kexec
+# reads the list without what lies inside the running kernel, which is over by then: the copy happens at the jump.
+flags=$($BB od -An -tu8 -j24 -N8 $w/Image | tr -d ' \n')
+if [ "$($BB dd if=$w/Image bs=1 skip=56 count=4 2>/dev/null)" = "ARMd" ] && [ $(( ${flags:-8} & 8 )) = 0 ]; then
+    k0=$(sed -n 's/^ *\([0-9a-f]*\)-.*: Kernel code$/\1/p' /proc/iomem | head -1); k1=$(sed -n 's/^ *[0-9a-f]*-\([0-9a-f]*\) : Kernel data$/\1/p' /proc/iomem | head -1)
+    if [ -n "$k0" ] && [ -n "$k1" ]; then
+        while IFS= read -r l; do
+            case $l in *" : reserved")
+                r0=${l%%-*}; r0=${r0##* }; r1=${l#*-}; r1=${r1%% *}
+                [ $((0x$r0)) -gt $((0x$k0)) ] && [ $((0x$r1)) -lt $((0x$k1)) ] && continue ;; esac
+            echo "$l"
+        done < /proc/iomem > $w/iomem
+        $BB mount -o bind $w/iomem /proc/iomem && trap '$BB umount /proc/iomem 2>/dev/null' EXIT
+    fi
+fi
 # --no-checks: kexec's own check of the copy runs with the caches off, and the watchdog's time runs meanwhile
 /system/bin/kexec -l $w/Image --initrd=$w/ramdisk --dtb=$w/dtb --command-line="$cmd" --no-checks > $w/kexec.log 2>&1 ||
     fail "kexec load: $(tail -1 $w/kexec.log)"
+$BB umount /proc/iomem 2>/dev/null; trap - EXIT
 say "ok loaded"
 [ "$LOAD_ONLY" = 1 ] && exit 0
 # When and what: a phone that is back within two minutes did not get it going, and its menu then waits for a choice

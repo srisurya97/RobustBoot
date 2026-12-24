@@ -126,6 +126,13 @@ static lv_obj_t *build_install_one(void) {
         } else snprintf(how, sizeof how, on ? "No disk has room for it" : "On partitions of its own");
         lv_obj_t *col = into_row(ic, INTO_NEW, 0, "A new system", how, on && !nsl ? C_RED : C_MUTED, need > 0);
         (void)col;
+        const char *lock = on ? android_lock() : NULL;
+        if (lock) {
+            char lw[240];
+            snprintf(lw, sizeof lw, LV_SYMBOL_WARNING "  Your Android has a %s. A second Android makes the security chip forget it at "
+                     "its first start: take it off first, or you are locked out.", lock);
+            wrap_text(ic, lw, &lv_font_montserrat_20, C_AMBER);
+        }
         if (on) on_tap(button(ic, LV_SYMBOL_EDIT "  Set partitions for the system", C_ACCENT, 0xffffff, 72), SCR_ADD_DISK);
     }
     (void)nold;

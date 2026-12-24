@@ -31,6 +31,7 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "wifi_state=connected Home-5G|192.168.1.11"; echo "wifi_saved_demo=Home-5G"
   echo "wifi_net=-46|1|Home-5G"; echo "wifi_net=-61|1|Home"; echo "wifi_net=-74|0|Cafe Guest"; echo "wifi_net=-83|1|Neighbour"
   echo "data_locked=${DATA_LOCKED:-}"   # e.g. "0 screen lock pattern": the unlock screen for that lock
+  [ -z "${ANDROID_LOCK:-}" ] || echo "demo_android_lock=$ANDROID_LOCK"
   echo "demo_done=6"; echo "byname=$BYNAME"; echo "super_name=$SUPER_METADATA_PART"; echo "timezone=$(date +%Z)"
   echo "boot_kernel=$(sed -n 's/^\[ro.kernel.version\]: \[\(.*\)\]/\1/p' "$BK/meta/getprop.txt" 2>/dev/null | head -1)"
   # Boot menu. The LineageOS entry's kernel version is read from the backed-up boot.img; where the entries are
