@@ -13,7 +13,7 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/RobustBoo
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
 | Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | charging speed; the watchdog |
 | battery level, temperatures, cable detection | ugg: built and simulated only, never started on a real phone |
-| 2026-12-24: full backup and restore, installing a ROM, PIN, pattern and password, NTFS, the SD card as a USB drive | CPU deep sleep, the display driver, the graphics chip: not there yet |
+| 2026-12-24: full backup and restore, installing a ROM, PIN, pattern and password, NTFS, the SD card as a USB drive | the display driver, the graphics chip: not there yet |
 | 2026-12-24: starting Android (4.19) and Sailfish OS (3.18) by kexec; fastbootd over USB, writing inside super too | fastbootd: `flashall`, `update`, Windows |
 | ready 4 s after the kernel starts | |
 | /data and its files unlocked, read-only: 7999 files the same as on 4.19 | |
@@ -70,7 +70,7 @@ codeberg.org/msm89x7-mainline/linux.
 | Problem | Now |
 |---|---|
 | cameras: not described for santoni | rear S5K3L8 and front OV5675 (ofilm), with santoni's pins from Android's tree. No driver for the other factory's OV13855 and S5K5E8 |
-| no CPU ever slept: idle states incomplete, cpuidle did not register | pull request 64 (Devon Openheim; 276 -> 91 mA idle on motorola-montana). The maintainer wants it corrected first. Off in RobustBoot |
+| no CPU ever slept: idle states incomplete, cpuidle did not register | on in RobustBoot since 2026-12-25: pull request 64 (Devon Openheim) and one fix of ours, "CPU deep sleep" below |
 | CPU voltage, heat | "long loads" below |
 | GPS | the modem's memory for it (memshare) is on; needs a trial and a user-space part |
 | flash | LED works by itself; not tied to the camera (v4l2), as upstream |
@@ -99,6 +99,14 @@ codeberg.org/msm89x7-mainline/linux.
 
 - Tools for such trials: `smoke.sh`, then every CPU repeating one checksum, stopped at 82 degrees. A risky kernel
   gets a build of its own: `RB_TRIAL=<name>` with `kernel-mainline/build.sh` and `image.sh`.
+
+### CPU deep sleep (2026-12-25, santoni)
+CPUs and whole clusters go into power collapse (`psci_idle`). With the idle states alone santoni panicked after eleven minutes of
+load, idle and hotplug: cpufreq changed the clock of a cluster that was in collapse, the RCG never took it ("RCG did not update
+its configuration"), and after some twenty of these the cluster came back without a clock. `apcs-msm8916.c` now keeps one CPU
+of the cluster at WFI for the length of a change, as Android's clock-cpu-8939 does. After that: 15 minutes of the same, 106126
+checksums on eight CPUs, none wrong, no RCG error; five starts of another kernel by kexec. The gain in battery is **not measured**:
+on the cable the charger's own changes are larger than the difference.
 
 ### Who wrote what
 The Credits screen names the projects; the people behind the parts we carry, each also named in the file or its commit:
