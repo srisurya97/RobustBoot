@@ -54,7 +54,7 @@ On a computer with Docker. The results go to `../build`, beside this folder.
 |---|---|
 | the tools in the image | `tools/rb-tools/build.sh` |
 | the kernel | 4.19: `tools/kernel/run.sh xiaomi/santoni sync`, then `build robustboot`. Mainline: `families/xiaomi/mi8937/kernel-mainline/build.sh` |
-| the /data unlock programs | from `core/unlock` with the Android NDK, into `../build/unlock` ([docs/UNLOCK.md](docs/UNLOCK.md)) |
+| the /data unlock programs | `core/unlock/build.sh`, with the Android NDK ([docs/UNLOCK.md](docs/UNLOCK.md)) |
 | the phones' models | `tools/ui/preview.sh <vendor/codename> <backup folder>`, once for each phone of the family |
 | UBports' public key ring | the build names the file and the command |
 
@@ -88,7 +88,7 @@ not in the kernel repository: its source and our patches are named in `families/
 ## Layout
 | Path | What |
 |---|---|
-| `core/` | generic parts: `init/` (busybox init), `scripts/` (rb-do operations, Wi-Fi, launch), `rb-ui/` (screens), C tools (`rb-lp`, `rb-props`, `rb-reboot`, `rb-f2fs`), `kernel/robustboot-common.config` |
+| `core/` | generic parts: `init/` (busybox init), `scripts/` (`rb-do.sh`: every operation that writes, by topic in `rb-do.d/`; Wi-Fi, launch), `rb-ui/` (screens), C tools (`rb-lp`, `rb-props`, `rb-reboot`, `rb-f2fs`), `kernel/robustboot-common.config` |
 | `families/<vendor>/<family>/` | what phones of one kernel tree share: `family.env`, `kernel/`, `rootfs/`, `wifi/` |
 | `devices/<vendor>/<codename>/` | one phone: `device.env` (profile), `partitions.conf` (policy), `NOTES.md`, optional overrides |
 | `devices/_template/` | starting point for a new phone |
@@ -97,6 +97,8 @@ not in the kernel repository: its source and our patches are named in `families/
 | `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device (one kernel per family) |
 | `tools/host/build.sh` | screens and family image in one go, with the kernel you name: `4.19` (releases) or `mainline` (experimental) |
 | `tools/host/make-image.sh` | builds a device's RobustBoot image, or one image for a whole family |
+| `tools/sim/run.sh` | every operation on a simulated phone, with a finished image: before it goes to a real one |
+| `tools/device/smoke.sh`, `start-count.sh` | on the phone: does everything the kernel gives work; how many attempts a system's start needs |
 | `tools/device/collect-facts.sh` | read-only facts from a phone, for a new profile |
 | `tools/rb-tools/` | static upstream tools per CPU target, and the on-device test |
 | `tools/check-devices.sh` | framework checks (also run by CI on every push) |

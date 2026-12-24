@@ -1,0 +1,357 @@
+# Part of rb-do.sh, which reads it: the partition table.
+# ---- partitioning (multi-boot): shrink one partition and add new ones right after it ----
+# Plan file (rb-ui writes it, one item per line):
+#   disk=<mmcblk0|mmcblk1>
+#   shrink=<name> <new bytes> <fs after: f2fs-android|f2fs|ext4|vfat|exfat|keep-none>
+#   new=<name> <bytes> <fs: f2fs-android|f2fs|ext4|vfat|exfat|none> [role] [after=<partition>]
+#                                     (in order, after the shrunk partition; after=: right after that one)
+# The table is saved first (sgdisk --backup, /cache/robustboot/gpt/). Only the shrunk entry's end and the new entries
+# change: every other entry is compared byte for byte before and after. The kernel is told without a restart.
+# The shrunk partition is formatted (its old filesystem would claim the old size); userdata also loses its
+# encryption key, as in a factory reset. All formats are quick (no discard).
+SGD=$B/sgdisk
+gpt_entries() {   # disk -> one line per table entry: "<index> <128 bytes in hex>"
+    $BB dd if=$1 bs=512 skip=1 count=1 2>/dev/null > /tmp/rb-gpt.hdr
+    [ "$($BB head -c 8 /tmp/rb-gpt.hdr)" = "EFI PART" ] || return 1
+    lba=$($BB od -An -tu4 -j 72 -N 4 /tmp/rb-gpt.hdr | tr -d ' ')
+    n=$($BB od -An -tu4 -j 80 -N 4 /tmp/rb-gpt.hdr | tr -d ' ')
+    [ "${n:-0}" -gt 0 ] && [ "${lba:-0}" -gt 1 ] || return 1
+    $BB dd if=$1 bs=512 skip=$lba count=$(( (n * 128 + 511) / 512 )) 2>/dev/null | $BB head -c $((n * 128)) |
+        $BB hexdump -v -e '128/1 "%02x" "\n"' | $BB awk '{print NR, $0}'
+}
+fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesystem is found there)
+    case $2 in
+    none) saved_drop $1; $BB dd if=/dev/zero of=$1 bs=1048576 count=1 conv=fsync 2>>$LOG || fail "cannot clear $1" ;;
+    *) mkfs_on $1 $2 || fail "mkfs $2 failed on $1" ;;
+    esac
+}
+# /metadata on this layout is a named partition (oem). One without a file system holds no key: nothing to remove. One
+# that does not mount stops a wipe before it begins: data erased and its old key kept is a phone that does not start
+meta_check() {
+    _md=$(dev_of oem) && [ -n "$(fs_of $_md)" ] && ! grep -q " /metadata " /proc/mounts || return 0
+    _mm=/tmp/rb-meta.$$; mkdir -p $_mm
+    run mount -t $(fs_of $_md) -o ro $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
+    run umount $_mm; rmdir $_mm
+}
+remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does
+    md=$(dev_of oem) && [ -n "$(fs_of $md)" ] || return 0
+    mm=/tmp/rb-meta.$$; mkdir -p $mm
+    # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
+    # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
+    $BB blockdev --setrw $md
+    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t $(fs_of $md) $md $mm || fail "cannot mount /metadata"; fi
+    run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
+    [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
+}
+part_delete() {   # disk item name...: the item's own partitions out of the table, the space left unallocated.
+    # Another item's partition is never removed. The table before is saved; afterwards every other entry is
+    # compared byte for byte.
+    disk=$1 _owner=$2; shift 2; dels="$*"; dk=/dev/block/$disk
+    dnums=""
+    for dn in $dels; do
+        dd_=$(dev_of $dn) || fail "no partition $dn"
+        case $dd_ in ${dk}p*|${dk}[0-9]*) ;; *) fail "$dn is not on $disk" ;; esac
+        guard $dd_
+        for it in $ITEMS/*/item; do   # another system's partition is never removed
+            [ -f "$it" ] || continue
+            iid=$(basename $(dirname $it)); [ "$iid" = "$_owner" ] && continue
+            sed -n 's/^uses=//p' $it | tr ',' '\n' | grep -q "^$dn:" && fail "$dn is used by $(sed -n 's/^name=//p' $it) too: not removed"
+        done
+        unmount_dev $dd_; [ -z "$(mounts_of $dd_)" ] || fail "$dn is still mounted"
+        dnums="$dnums $(cat /sys/class/block/$(basename $dd_)/partition)"
+    done
+    # A disk the phone starts from (it holds a protected partition: the eMMC) must keep its table without holes:
+    # Qualcomm's boot stages (sbl1, the bootloader) stop reading the table at the first empty entry, so every
+    # partition after it would vanish and the phone would not start (santoni, 2026-12-16). Only the last used
+    # entries may go.
+    boot_disk=0
+    for pp in /sys/class/block/${disk}*/partition; do
+        [ -e "$pp" ] || continue
+        [ "$(class_of "$(name_of /dev/block/$(basename $(dirname $pp)))")" = protected ] && boot_disk=1
+    done
+    if [ $boot_disk = 1 ]; then
+        for pp in /sys/class/block/${disk}*/partition; do
+            [ -e "$pp" ] || continue
+            pno=$(cat $pp); case " $dnums " in *" $pno "*) continue ;; esac
+            for dn_ in $dnums; do
+                [ "$pno" -gt "$dn_" ] && fail "the phone starts from $disk: removing entry $dn_ would leave a gap before $(name_of /dev/block/$(basename $(dirname $pp))) (entry $pno), and its boot stages stop reading the table at the first gap. Not removed: format it instead"
+            done
+        done
+    fi
+    dmax=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
+    mkdir -p /cache/robustboot/gpt
+    dsnap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S)-before-delete.gpt
+    run $SGD --backup=$dsnap $dk || fail "cannot save the table"
+    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table entries"
+    dargs=""; for n in $dnums; do dargs="$dargs -d $n"; done
+    run $SGD $dargs $dk || fail "sgdisk refused to remove them (the table is unchanged)"
+    $SGD -v $dk | grep -q "No problems found" || fail "the table does not verify after removing (saved: $dsnap)"
+    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the table (saved: $dsnap)"
+    n=0
+    while read -r i hex; do
+        case " $dnums " in *" $i "*) continue ;; esac
+        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $dsnap)"
+        n=$((n + 1))
+    done < /tmp/rb-gpt.before
+    [ $n = $((dmax - $(echo $dnums | wc -w))) ] || fail "compared $n entries (saved table: $dsnap)"
+    for dno in $dnums; do run $B/partx -d --nr $dno $dk; done
+    for dn in $dels; do rm -f $BYNAME/$dn; [ -f $MADE ] && sed -i "/^$dn\$/d" $MADE; done
+    say "ok removed:$(for dn in $dels; do printf ' %s' $dn; done); the other $n entries unchanged; saved $dsnap"
+}
+part_apply() {   # the plan's partition changes (without title / done: op_install_item uses it too)
+    # Where the new partitions go: after the shrunk partition (shrink=), else in the largest unallocated region; fresh=1
+    # first makes a new, empty table (only on a disk with no protected or identity partition: an SD card or USB).
+    plan=$1
+    [ -r "$plan" ] || fail "no plan $plan"
+    disk=$(sed -n 's/^disk=//p' $plan); dk=/dev/block/$disk
+    case $disk in mmcblk[0-9]|sd[a-z]) ;; loop[0-9]*) [ "$RB_TEST" = 1 ] || fail "unknown disk $disk" ;; *) fail "unknown disk $disk" ;; esac
+    [ -b $dk ] || fail "no disk $dk"
+    # the package being installed must not be on a partition this erases (a new table, a removed partition, a
+    # shrunk one that is formatted): it would be gone halfway (and all the other files there with it)
+    _er=""; [ "$(plan_get fresh $plan)" = 1 ] && _er="$dk"
+    for _x in $(sed -n 's/^delete=//p' $plan); do _er="$_er $(dev_of $_x)"; done
+    while read -r _x _b _f; do case $_f in keep|keep-none) ;; *) _er="$_er $(dev_of $_x)" ;; esac; done <<EOF
+$(sed -n 's/^shrink=//p' $plan)
+EOF
+    sed -n 's/^zip=//p; s/^pkg=//p' $plan | while IFS= read -r _pf; do
+        [ -e "$_pf" ] || continue
+        _pd=$(blk "$($BB df -P "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
+        for _e in $_er; do
+            case "$_pd" in "$_e"|"$_e"p[0-9]*|"$_e"[0-9]*)
+                echo "$(basename "$_pf") is on $(name_of $_pd || echo $_pd), which this would erase: move it to another storage first (Files)" > /tmp/rb-pkg.why ;;
+            esac
+        done
+    done
+    [ -s /tmp/rb-pkg.why ] && { _w=$(cat /tmp/rb-pkg.why); rm -f /tmp/rb-pkg.why; fail "$_w"; }
+    al=2048   # 1 MiB
+    fresh=$(plan_get fresh $plan)
+    if [ "$fresh" = 1 ]; then
+        for pp in /sys/class/block/${disk}*/partition; do
+            [ -e "$pp" ] || continue
+            pn=$(name_of /dev/block/$(basename $(dirname $pp)))
+            [ "$(class_of "$pn")" = other ] || fail "$disk holds $pn: a new table is refused on this disk"
+        done
+        say "step New partition table on $disk"
+        for pp in /sys/class/block/${disk}*/partition; do [ -e "$pp" ] && unmount_dev /dev/block/$(basename $(dirname $pp)); done
+        mkdir -p /cache/robustboot/gpt
+        $SGD -p $dk >/dev/null 2>&1 && run $SGD --backup=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt $dk
+        run $SGD -Z $dk >/dev/null 2>&1
+        run $SGD -o $dk || fail "cannot make a new table on $disk"
+        run $B/partx -d $dk
+        for l in $BYNAME/*; do   # names of the partitions that went with the old table
+            case "$(readlink $l)" in */$disk[0-9]*|*/${disk}p[0-9]*) rm -f $l ;; esac
+        done
+        say "ok empty GPT on $disk ($(( $(size_of $dk) / 1048576 )) MiB)"
+    fi
+    # delete=<name>: a system's own partitions, removed first so new ones can be made in their place (replacing
+    # that system). Written as its own table change, checked entry by entry; the table before is saved.
+    dels=$(sed -n 's/^delete=//p' $plan)
+    [ -n "$dels" ] && { say "step Removing the partitions it replaces"; part_delete $disk "$(plan_get item $plan)" $dels; }
+    # shrink=<name> <bytes> <fs|keep>: partitions made smaller (up to 4); each frees the space after it.
+    # new=<name> <bytes|rest> <fs> [role] [after=<partition>]: made in the space right after that partition (its
+    # shrunk end, or its end and the unallocated space after it), packed in plan order. Without after=: after the
+    # (one) shrunk partition, or in the disk's largest unallocated space.
+    used=" $($SGD -p $dk | awk '$1 ~ /^[0-9]+$/ {printf "%s ", $1}')"
+    max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
+    [ -n "$max" ] || fail "$disk has no GPT partition table (a new one: fresh=1)"
+    last=$($SGD -p $dk | sed -n 's/.*last usable sector is \([0-9]*\).*/\1/p')
+    starts=$($SGD -p $dk | awk '$1 ~ /^[0-9]+$/ {print $2}')
+    nsh=0 snums=" "
+    sed -n 's/^shrink=//p' $plan > /tmp/rb-shrinks
+    while read -r sn sbytes sfs; do
+        [ -n "$sbytes" ] && [ -n "$sfs" ] || fail "bad shrink line"
+        sd=$(dev_of $sn) || fail "no partition $sn"
+        case $sd in ${dk}p*|${dk}[0-9]*) ;; *) fail "$sn is not on $disk" ;; esac
+        guard $sd
+        sb=$(basename $sd); snum=$(cat /sys/class/block/$sb/partition)
+        case "$snums" in *" $snum "*) fail "$sn is shrunk twice in the plan" ;; esac
+        sstart=$(cat /sys/class/block/$sb/start); ssize=$(cat /sys/class/block/$sb/size)
+        newsec=$(( sbytes / 512 / al * al ))
+        [ $newsec -ge $al ] && [ $newsec -le $ssize ] || fail "$sn: new size must be 1 MiB to its current size"
+        nsh=$((nsh + 1)); snums="$snums$snum "
+        [ $nsh -le 4 ] || fail "more than 4 partitions shrunk in one plan"
+        eval "SN$nsh=\$sn SD$nsh=\$sd SB$nsh=\$sb SNUM$nsh=\$snum SST$nsh=\$sstart SSZ$nsh=\$ssize SNEW$nsh=\$newsec SFS$nsh=\$sfs"
+    done < /tmp/rb-shrinks
+    # the room after partition $1: from its (new) end to the next partition's start, or the last usable sector
+    room_after() {
+        _d=$(dev_of $1) || fail "no partition $1 (after=)"
+        case $_d in ${dk}p*|${dk}[0-9]*) ;; *) fail "$1 is not on $disk" ;; esac
+        _b=$(basename $_d); _st=$(cat /sys/class/block/$_b/start); _sz=$(cat /sys/class/block/$_b/size)
+        _j=1; while [ $_j -le $nsh ]; do eval "[ \"\$SN$_j\" = $1 ] && _sz=\$SNEW$_j"; _j=$((_j + 1)); done
+        rpos=$((_st + _sz)); rlim=$last
+        for _s in $starts; do [ $_s -gt $_st ] && [ $_s -le $rlim ] && rlim=$((_s - 1)); done
+    }
+    if [ $nsh -ge 1 ]; then room_after $SN1; dpos=$rpos; dlim=$rlim
+    else
+        dpos=$($SGD -f $dk | tail -1); dlim=$($SGD -E $dk | tail -1)
+    fi
+    args="" news="" rooms=" "; free=1
+    while read -r ln; do
+        case "$ln" in new=*) ;; *) continue ;; esac
+        set -- ${ln#new=}; pnm=$1; bytes=$2; fs=$3; aft=""
+        for _a in $4 $5; do case $_a in after=*) aft=${_a#after=} ;; esac; done
+        [ -n "$fs" ] || fail "plan line without a filesystem: $ln"
+        echo "$pnm" | grep -qE '^[A-Za-z0-9_]{1,35}$' || fail "bad partition name: $pnm"
+        [ -e $BYNAME/$pnm ] && fail "a partition named $pnm exists already"
+        [ "$(class_of $pnm)" = other ] || fail "$pnm is a reserved name"
+        if [ -n "$aft" ]; then
+            echo "$aft" | grep -qE '^[A-Za-z0-9_]{1,35}$' || fail "bad after=: $aft"
+            case "$rooms" in *" $aft "*) eval "pos=\$RP_$aft limit=\$RL_$aft" ;;
+                *) room_after $aft; pos=$rpos; limit=$rlim; rooms="$rooms$aft " ;; esac
+        else
+            [ -n "$dpos$dlim" ] || fail "no unallocated space on $disk"
+            pos=$dpos; limit=$dlim
+        fi
+        case "$pos$limit" in *[!0-9]*|"") fail "no room for $pnm on $disk" ;; esac
+        while case "$used" in *" $free "*) true ;; *) false ;; esac; do free=$((free + 1)); done
+        [ $free -le $max ] || fail "the partition table has no free entry (it holds $max)"
+        case $bytes in rest) sec=$(( (limit + 1 - (pos + al - 1) / al * al) / al * al )) ;;
+                       *) sec=$(( (bytes / 512 + al - 1) / al * al )) ;; esac
+        start=$(( (pos + al - 1) / al * al )); end=$((start + sec - 1))
+        # a size planned to fill the room exactly can overrun it by the disk's own end (its backup table, 33 sectors)
+        # and the alignment: under 4 MiB over, it is made that much smaller to fit
+        if [ $end -gt $limit ] && [ $((end - limit)) -le 8192 ]; then
+            sec=$(( (limit + 1 - start) / al * al )); end=$((start + sec - 1))
+            say "ok $pnm made $(( sec / 2048 )) MiB, to fit the room"
+        fi
+        [ $sec -ge $al ] && [ $end -le $limit ] || fail "$pnm does not fit: needs up to sector $end, room up to $limit"
+        args="$args -n $free:$start:$end -t $free:8300 -c $free:$pnm"
+        news="$news $free:$pnm:$fs"; used="$used$free "
+        if [ -n "$aft" ]; then eval "RP_$aft=$((end + 1)) RL_$aft=$limit"; else dpos=$((end + 1)); fi
+    done < $plan
+    [ -n "$news" ] || [ $nsh -gt 0 ] || fail "the plan changes no partition"
+    shr=""; j=1; while [ $j -le $nsh ]; do eval "shr=\"\$shr\$SN$j: \$((SSZ$j / 2048)) MiB -> \$((SNEW$j / 2048)) MiB; \""; j=$((j + 1)); done
+    say "ok ${shr}new:$(for x in $news; do printf ' %s' "${x#*:}"; done | sed 's/:[a-z0-9-]*//g')"
+
+    say "step Saving the partition table"
+    mkdir -p /cache/robustboot/gpt
+    snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
+    run $SGD --backup=$snap $dk || fail "cannot save the table"
+    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the partition table entries"
+    [ "$(wc -l < /tmp/rb-gpt.before)" = "$max" ] || fail "read $(wc -l < /tmp/rb-gpt.before) table entries, the table holds $max"
+    say "ok $snap"
+
+    # each shrunk one: unmounted, and its filesystem made smaller first when its files are kept (all of them before
+    # the table changes: a filesystem smaller than its partition is harmless if a later one fails)
+    j=1
+    while [ $j -le $nsh ]; do
+        eval "sn=\$SN$j sd=\$SD$j newsec=\$SNEW$j sfs=\$SFS$j"
+        say "step Unmounting $sn"
+        unmount_dev $sd
+        [ -z "$(mounts_of $sd)" ] || fail "$sn is still mounted"
+        say "ok"
+        if [ "$sfs" = keep ]; then   # files kept: the filesystem is made smaller first (ext4 only: resize2fs)
+            say "step Shrinking $sn's filesystem (files kept)"
+            case $(fs_of $sd) in
+            ext4)
+                run $B/e2fsck -f -y $sd; [ $? -le 1 ] || fail "$sn has errors e2fsck could not fix"
+                run $B/resize2fs $sd $((newsec / 2))K || fail "$sn's files do not fit in $((newsec / 2048)) MiB (nothing changed)"
+                run $B/e2fsck -f -n $sd || fail "$sn does not check clean after shrinking" ;;
+            f2fs)   # the kernel moves the blocks (mounted); an encrypted one (metadata encryption) does not mount here
+                run $B/fsck.f2fs -f $sd || fail "$sn has errors"
+                # the kernel resizes f2fs to whole sections only (EINVAL otherwise): a section is segments-per-section
+                # x 2 MiB (fsck reports it). The filesystem ends at or before the partition's new end.
+                sps=$($B/fsck.f2fs $sd 2>&1 | sed -n 's/.*Segments per section = \([0-9]*\).*/\1/p' | head -1)
+                secs=$(( ${sps:-1} * 4096 )); fsec=$((newsec / secs * secs))
+                say "ok its filesystem: $((fsec / 2048)) MiB (whole $(( secs / 2048 )) MiB sections)"
+                fm=/tmp/rb-f2fs.$$; mkdir -p $fm
+                run mount -t f2fs $sd $fm || fail "$sn does not mount (encrypted?): its files cannot be kept"
+                # the kernel's cleaner moves blocks out of the cut-off end; it may need more than one pass (EAGAIN)
+                for t in 1 2 3 4 5; do sync; run $RBLP f2fs-shrink $fm $((fsec * 512)); r=$?; [ $r = 0 ] && break; done
+                run $BB umount $fm; rmdir $fm
+                [ $r = 0 ] || fail "the kernel could not move $sn's blocks below $((newsec / 2048)) MiB (nothing changed; a smaller cut may work)"
+                run $B/fsck.f2fs -f $sd || fail "$sn does not check clean after shrinking" ;;
+            *) fail "$sn is $(fs_of $sd): its files can only be kept on ext4 or f2fs" ;;
+            esac
+            say "ok $((newsec / 2048)) MiB, checked"
+        fi
+        j=$((j + 1))
+    done
+
+    say "step Writing the partition table"
+    sargs=""
+    j=1
+    while [ $j -le $nsh ]; do
+        eval "sn=\$SN$j snum=\$SNUM$j sstart=\$SST$j newsec=\$SNEW$j"
+        tc=$($SGD -i $snum $dk | sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p')
+        ug=$($SGD -i $snum $dk | sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p')
+        at=$($SGD -i $snum $dk | sed -n 's/^Attribute flags: \([0-9a-fA-F]*\).*/\1/p')
+        [ "$at" = 0000000000000000 ] || fail "$sn has attribute flags $at: not handled"
+        sargs="$sargs -d $snum -n $snum:$sstart:$((sstart + newsec - 1)) -t $snum:$tc -u $snum:$ug -c $snum:$sn"
+        j=$((j + 1))
+    done
+    run $SGD $sargs $args $dk || fail "sgdisk refused the change (the table is unchanged)"
+    $SGD -v $dk >> $LOG 2>&1; $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
+    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
+    [ "$(wc -l < /tmp/rb-gpt.after)" = "$max" ] || fail "the new table has a different size (saved table: $snap)"
+    keep="$snums$(for x in $news; do printf '%s ' ${x%%:*}; done)"
+    nchg=$(echo $snums $news | wc -w)
+    n=0
+    while read -r i hex; do
+        case "$keep" in *" $i "*) continue ;; esac
+        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
+        n=$((n + 1))
+    done < /tmp/rb-gpt.before
+    [ $n = $((max - nchg)) ] || fail "compared $n entries, expected $((max - nchg))"
+    say "ok verified; the other $n entries are unchanged byte for byte"
+
+    say "step Telling the kernel"
+    # partx tells the kernel one entry at a time (the disk is in use: it cannot re-read the whole table). If the
+    # kernel re-read it by itself (a disk nothing uses), the entries are there already: start and size decide.
+    j=1
+    while [ $j -le $nsh ]; do
+        eval "sn=\$SN$j sb=\$SB$j snum=\$SNUM$j sstart=\$SST$j newsec=\$SNEW$j"
+        [ "$(cat /sys/class/block/$sb/size)" = $newsec ] || run $B/partx -u --nr $snum $dk
+        [ "$(cat /sys/class/block/$sb/size)" = $newsec ] || fail "the kernel still sees $sn's old size"
+        [ "$(cat /sys/class/block/$sb/start)" = $sstart ] || fail "the kernel sees $sn at another start"
+        j=$((j + 1))
+    done
+    case $disk in *[0-9]) pfx=${disk}p ;; *) pfx=$disk ;; esac
+    for x in $news; do
+        num=${x%%:*}; r=${x#*:}; pnm=${r%%:*}; pd=/dev/block/$pfx$num; pb=$pfx$num
+        [ -e /sys/class/block/$pb ] || run $B/partx -a --nr $num $dk
+        for i in 1 2 3 4 5 6 7 8 9 10; do [ -b $pd ] && break; sleep 0.5; done
+        [ -b $pd ] || fail "no device $pd"
+        want=$($SGD -i $num $dk | sed -n 's/^First sector: \([0-9]*\).*/\1/p') wsz=$($SGD -i $num $dk | sed -n 's/^Partition size: \([0-9]*\).*/\1/p')
+        [ "$(cat /sys/class/block/$pb/start)" = "$want" ] && [ "$(cat /sys/class/block/$pb/size)" = "$wsz" ] ||
+            fail "the kernel sees $pb at another place than the table"
+        # added by partx, a partition has no name until the next start (the kernel's call carries none): the place
+        # was checked against the table above; a different name would be another partition
+        pn=$(name_of $pd); [ -z "$pn" ] || [ "$pn" = "$pnm" ] || fail "$pd is named $pn, not $pnm"
+        [ -e $BYNAME/$pnm ] || ln -s $pd $BYNAME/$pnm
+        echo $pnm >> $MADE   # made by RobustBoot: removed again when its system is deleted
+    done
+    say "ok without a restart"
+
+    say "step Formatting"
+    fdone=""
+    j=1
+    while [ $j -le $nsh ]; do
+        eval "sn=\$SN$j sd=\$SD$j sfs=\$SFS$j"
+        case $sfs in keep|keep-none) ;; *) fs_format $sd $sfs; [ "$sn" = userdata ] && remove_meta_key ;; esac
+        fdone="$fdone$sn ($sfs), "
+        j=$((j + 1))
+    done
+    for x in $news; do num=${x%%:*}; r=${x#*:}; fs_format /dev/block/$pfx$num ${r#*:}; done
+    say "ok $fdone$(for x in $news; do r=${x#*:}; printf '%s (%s) ' ${r%%:*} ${r#*:}; done)"
+    PART_SNAP=$snap
+}
+op_partition() { say "title Partitions"; part_apply "$1"; say "done partitions made; the old table is saved in $PART_SNAP"; }
+op_part_delete() {   # name: one partition out of the table, its space left unallocated (Partitions screen)
+    # Not a critical or identity one, not one a system uses, and on a disk with the phone's own partitions (the
+    # internal eMMC: the bootloader knows them by name) only one RobustBoot made.
+    pn=$1; d=$(dev_of $pn) || fail "no partition $pn"
+    say "title Delete partition $pn"; self_part "$pn" table
+    [ "$pn" = cache ] && fail "cache holds RobustBoot's systems list and settings: it stays"
+    [ "$(class_of $pn)" = other ] || fail "$pn is critical: the phone needs it"
+    for it in $ITEMS/*/item; do
+        [ -f "$it" ] && sed -n 's/^uses=//p' $it | tr ',' '\n' | grep -q "^$pn:" &&
+            fail "$(sed -n 's/^name=//p' $it) uses $pn: delete that system instead"
+    done
+    grep -E "^keep[[:space:]]" $PCONF | tr ' \t' '\n\n' | grep -qx "$pn" && fail "$pn holds firmware the phone needs to run: it stays (it can be formatted or flashed)"
+    disk=$(disk_of $d)
+    say "step Removing $pn"
+    part_delete $disk "" $pn
+    say "done $pn is deleted; its space is unallocated"
+}
+

@@ -90,7 +90,7 @@ Contents (installed by `tools/host/make-image.sh`, section 3b):
   an rb-tools binary.
 - `rb-dmkey` — maps userdata with the unwrapped key (dm-default-key, the parameters vold uses). The key goes from a
   tmpfs file to the kernel and is never printed.
-- `rb-km`, `rb-ks` — the keymaster/keystore2 clients (NDK/bionic builds from `core/unlock/*.cpp`).
+- `rb-km` — the keymaster client (an NDK/bionic build from `core/unlock/rb-km.cpp`).
 - `rb-unlock-env.sh` — the bring-up. Self-locating (`$UNLOCK`), uses only `/rb/unlock/*`, and **self-verifies**
   `manifest.sha256` at start (`verify`), refusing to run if any frozen file has drifted.
 - `VERSION`, `manifest.sha256` — the module version and a sha256 of every frozen file, generated at build.

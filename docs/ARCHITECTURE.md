@@ -8,7 +8,7 @@ docs/TWRP-PARITY.md and docs/TESTS.md keep that history.
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────┐
 │ RobustUI (core/rb-ui): LVGL screens on the framebuffer, touch/keys/USB HID input │
-│ Operations (core/scripts/rb-do.sh): backup, restore, flash, format, install,      │
+│ Operations (core/scripts/rb-do.sh,.d/): backup, restore, flash, format, install,   │
 │   multi-boot items, Wi-Fi; one at a time, the write guard is enforced here        │
 ├──────────────────────────────────────────────────────────────────────────────────┤
 │ Base (core/init, core/rb-*): busybox init, devtmpfs + uevent helper (partition    │

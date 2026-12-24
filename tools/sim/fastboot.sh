@@ -1,7 +1,7 @@
 #!/bin/bash
-# fastbootd on the simulated phone (the disk of ops-in-container.sh), with Google's own fastboot program over TCP.
-# As ops-in-container.sh, with the packages fastboot and android-sdk-libsparse-utils (img2simg) too.
-eval "$(sed -n '/^R=/,/^cp \$R\/rb\/devices/p' "$(dirname "$0")/ops-in-container.sh")"
+# fastbootd on the simulated phone (the disk of ops.sh), with Google's own fastboot program over TCP.
+# As ops.sh, with the packages fastboot and android-sdk-libsparse-utils (img2simg) too.
+eval "$(sed -n '/^R=/,/^cp \$R\/rb\/devices/p' "$(dirname "$0")/ops.sh")"
 in_() { chroot $R /rb/bin/busybox sh -c "export PATH=/rb/bin:/system/bin; $1"; }
 in_ 'sh /system/bin/rb-part-class.sh --apply' >/dev/null; mkdir -p $R/cache /dev/block/mapper
 RB_FASTBOOT_MAX=0x2000000 chroot $R /rb/bin/rb-fastbootd tcp 5599 & sleep 1

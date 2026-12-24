@@ -94,6 +94,15 @@ static void name_from_file(const char *file, int zk, char *out, size_t len) {
         snprintf(out, len, "%s%s%s", zk_name(zk), v[0] ? " " : "", v);
     }
 }
+static void plan_from_entry(void) {   /* the name and the plan, from the chosen zip (ENT[sel_entry]) */
+    char how[200];
+    uint64_t sys = 0;
+    zip_need(how, sizeof how, &sys);
+    name_from_file(ENT[sel_entry].name, zip_kind(sys), bi_name, sizeof bi_name);
+    add_force = -2;
+    add_data_gib = 0;
+    add_replan();
+}
 static void add_select(int i) {
     if (i < 0 || i >= npk) return;
     cwd_stor = PK[i].stor;
@@ -102,13 +111,7 @@ static void add_select(int i) {
     nent = rb_dir_list(cwd, ENT, RB_MAX_ENTRIES);
     sel_entry = -1;
     for (int k = 0; k < nent; k++) if (!strcmp(ENT[k].name, PK[i].name)) sel_entry = k;
-    char how[200];
-    uint64_t sys = 0;
-    zip_need(how, sizeof how, &sys);
-    name_from_file(ENT[sel_entry].name, zip_kind(sys), bi_name, sizeof bi_name);
-    add_force = -2;
-    add_data_gib = 0;
-    add_replan();
+    plan_from_entry();
 }
 /* A zip chosen elsewhere (Files, From a computer): the name and plan from it, once per zip */
 static void add_from_chosen(void) {
@@ -121,13 +124,7 @@ static void add_from_chosen(void) {
     snprintf(last, sizeof last, "%s", now);
     inst_into = INTO_UNSET;   /* where it goes is worked out again, and the queue starts empty */
     nq = 0;
-    char how[200];
-    uint64_t sys = 0;
-    zip_need(how, sizeof how, &sys);
-    name_from_file(ENT[sel_entry].name, zip_kind(sys), bi_name, sizeof bi_name);
-    add_force = -2;
-    add_data_gib = 0;
-    add_replan();
+    plan_from_entry();
 }
 static void add_pick(lv_event_t *e) {
     int i = (int)(intptr_t)lv_event_get_user_data(e);

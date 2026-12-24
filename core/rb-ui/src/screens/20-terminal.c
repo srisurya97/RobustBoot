@@ -283,18 +283,7 @@ static lv_obj_t *build_terminal(void) {
     lv_obj_add_event_cb(k, term_keys_gone, LV_EVENT_DELETE, NULL);
 
     if (term_kb) {
-        lv_obj_t *kb = lv_keyboard_create(s);
-        lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_LOWER, KB_LOWER, KB_CTRL);
-        lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_UPPER, KB_UPPER, KB_CTRL);
-        lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_SPECIAL, KB_SYMBOLS, KB_CTRL_SYM);
-        lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
-        lv_keyboard_set_popovers(kb, true);
-        lv_obj_set_size(kb, LV_PCT(100), 470);
-        lv_obj_set_style_pad_all(kb, 4, 0);
-        lv_obj_set_style_pad_row(kb, 8, 0);
-        lv_obj_set_style_pad_column(kb, 6, 0);
-        lv_obj_set_style_radius(kb, 10, LV_PART_ITEMS);
-        lv_obj_set_style_text_font(kb, &lv_font_montserrat_28, 0);
+        lv_obj_t *kb = keyboard_bare(s, 470, 4, 8);
         lv_obj_add_event_cb(kb, term_kb_cb, LV_EVENT_VALUE_CHANGED, NULL);
     }
 

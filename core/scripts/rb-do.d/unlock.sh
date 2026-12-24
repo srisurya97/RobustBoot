@@ -1,0 +1,97 @@
+# Part of rb-do.sh, which reads it: unlock /data and its files.
+# unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/UNLOCK.md)
+# and mounted at /data, then its files (internal storage, app data) for a user without a screen lock. With one they
+# stay encrypted: /tmp/rb-data-locked says so.
+other_androids() {   # boot items with an encrypted /data of their own: "<data> <super> <meta> <name>"
+    for it in $ITEMS/*/item; do
+        [ -f "$it" ] || continue
+        u=$(sed -n 's/^uses=//p' $it | tr ',' '\n')
+        od=$(echo "$u" | sed -n 's/:data$//p' | head -1); os_=$(echo "$u" | sed -n 's/:sys$//p' | head -1); om=$(echo "$u" | sed -n 's/:meta$//p' | head -1)
+        [ -n "$od" ] && [ "$od" != userdata ] && [ -n "$os_" ] && [ -n "$om" ] && echo "$od $os_ $om $(sed -n 's/^name=//p' $it)"
+    done
+}
+# (Android's time service, which that starts for TrustZone, sets the clock to what this Android last knew: ours again after it)
+unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; sh /system/bin/rb-clock.sh load; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
+unlock_why() { sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1; }
+mount_plain_data() {   # device
+    [ "$(mnt_of $1)" = /mnt/rb/userdata ] && run umount /mnt/rb/userdata
+    mkdir -p /data; run mount -t $(fs_of $1) -o nosuid,nodev,noatime $1 /data
+}
+open_saved() {   # sets end (what userdata is now)
+    # files kept from a deleted system: they open with their kept keys, unless a system uses the partition again
+    for sp_ in $(sh /system/bin/rb-saved.sh list); do
+        cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -qx "$sp_:data" && continue
+        say "step Opening the files kept in $sp_"
+        if on_=$(sh /system/bin/rb-saved.sh open $sp_ 2>>$LOG); then
+            say "ok your files from $on_ are open"
+            if [ $sp_ = userdata ]; then end="/data is mounted: your files from $on_, a deleted system"; echo "$on_" > /tmp/rb-data-saved
+            else grep -v "^$sp_|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$sp_|||$on_ (deleted)" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata; fi
+        else say "ok note: the files kept in $sp_ do not open: $on_"; fi
+    done
+}
+op_open_saved() {   # only those: no Keymaster, so a system can still start from the menu without a restart first
+    say "title Open kept files"; end="nothing is kept"; open_saved; say "done $end"
+}
+op_unlock_data() {
+    say "title Unlock data"
+    [ -x /rb/unlock/rb-unlock-env.sh ] || fail "this build has no unlock module"
+    bad=""; end="/data is mounted already"
+    open_saved
+    # a wiped /data that no Android has encrypted yet is mounted as it is
+    if ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
+        say "step Mounting /data: it is not encrypted"
+        rm -f /tmp/rb-data-plain
+        # used already (an Android has started on it): that system does not encrypt at all. Else it is new
+        if mount_plain_data $ud; then
+            if [ -e /data/system/packages.xml ]; then end="/data is mounted: the installed system does not encrypt it"; : > /tmp/rb-data-plain
+            else end="/data is mounted (new and not encrypted yet)"; fi
+        else bad="the new /data does not mount (see the log)"; fi
+    elif ! grep -q " /data " /proc/mounts; then
+        why=$(k_unlock_ready) || fail "$why"
+        [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
+        say "step Unlocking with the installed Android's Keymaster"
+        # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
+        echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
+        if unlock_env mount && grep -q " /data " /proc/mounts; then
+            sh /system/bin/rb-saved.sh list | grep -qx userdata && rm -rf /cache/robustboot/open/userdata   # the system there has its own way in
+            if [ ! -s /tmp/rb-data-locked ]; then end="/data and its files are unlocked"
+            elif grep -q "screen lock" /tmp/rb-data-locked; then end="/data is mounted; files behind Android's screen lock stay encrypted"
+            else end="/data is mounted; its files stay encrypted: $(head -1 /tmp/rb-data-locked | cut -d' ' -f2-)"; fi
+        else bad="not unlocked: $(unlock_why)"; fi
+    fi
+    # every other installed Android's data, with its own system's Keymaster stack and its own key: Storage lists it
+    other_androids > /tmp/rb-others
+    while read -r od os_ om nm <&6; do
+        grep -q " /mnt/rbos/$od " /proc/mounts && continue
+        [ -n "$bad" ] || say "ok $end"
+        say "step Unlocking the data of $nm ($od)"
+        echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
+        d=$(dev_of $od) || continue
+        if RB_OS_SYS=$os_ RB_OS_META=$om RB_OS_DATA=$od unlock_env mount && grep -q " /mnt/rbos/$od " /proc/mounts; then
+            grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
+            if [ -s /tmp/rb-data-locked.$od ]; then end="$nm: mounted; $(head -1 /tmp/rb-data-locked.$od | cut -d' ' -f2-)"; else end="$nm: its data and files are unlocked"; fi
+        else say "ok $nm: not unlocked ($(unlock_why))"; fi
+    done 6< /tmp/rb-others
+    [ -z "$bad" ] || fail "$bad"
+    say "done $end"
+}
+# unlock-files: the files of an Android user with a screen lock. The PIN, password or pattern is in /tmp/.rb-cred (written
+# by rb-ui, never on a command line or in the log) and is deleted here first of all.
+op_unlock_files() {   # [data partition of another Android]
+    say "title Unlock files"
+    [ -s /tmp/.rb-cred ] || fail "nothing was entered"
+    set -- "${1:-userdata}"
+    if [ "$1" != userdata ]; then
+        l=$(grep "^$1|" /tmp/rb-osdata 2>/dev/null) || { rm -f /tmp/.rb-cred; fail "$1 is not mounted: unlock it first"; }
+        export RB_OS_DATA=$1; RB_OS_SYS=$(echo "$l" | cut -d'|' -f2); RB_OS_META=$(echo "$l" | cut -d'|' -f3); export RB_OS_SYS RB_OS_META
+    else grep -q " /data " /proc/mounts || { rm -f /tmp/.rb-cred; fail "/data is not mounted: unlock it first"; }; fi
+    say "step Checking it with the phone's security chip"
+    echo "unlock-files $(date +%s)" > /tmp/rb-keymaster-used
+    exec 5< /tmp/.rb-cred; rm -f /tmp/.rb-cred
+    sh /rb/unlock/rb-unlock-env.sh unlock-user 0 <&5 > /tmp/rb-unlock.log 2>&1; _ur=$?; exec 5<&-
+    sh /system/bin/rb-clock.sh load
+    cat /tmp/rb-unlock.log >> $LOG
+    [ $_ur = 0 ] || fail "$(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
+    say "done the files are unlocked"
+}
+

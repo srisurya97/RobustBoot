@@ -23,7 +23,7 @@ K=/tmp/ku
 OSD=${RB_OS_DATA:-userdata}
 if [ -n "$RB_OS_SYS" ]; then PX="u-"; DM=/mnt/rbos/$OSD; DMN=rbdata-$OSD; LOCKED=/tmp/rb-data-locked.$OSD
 else PX=""; DM=/data; DMN=rbdata; LOCKED=/tmp/rb-data-locked; fi
-BIN=${RB_KM_DIR:-$UNLOCK}   # rb-km, rb-ks and rb-props-shim.so (bionic, built with the NDK)
+BIN=${RB_KM_DIR:-$UNLOCK}   # rb-km and rb-props-shim.so (bionic, built with the NDK)
 log() { echo "rb-unlock-env: $*" >&2; }
 fail() { log "$*"; exit 1; }
 # Refuse to run a module whose frozen files do not match its pinned manifest (tamper / rb-tools drift / bad copy).
