@@ -5,19 +5,22 @@ busybox init, adbd and the RobustUI screens), not a TWRP theme, and it is **devi
 everything generic lives in `core/` and `tools/`, phones that share a kernel tree share a folder under
 `families/`, and each phone's own facts are one folder under `devices/<vendor>/<codename>/`.
 
-| Device | Status |
-|---|---|
-| Xiaomi Redmi 4X (`xiaomi/santoni`), family `xiaomi/mi8937`, kernel 4.19 | verified |
-| Xiaomi Redmi Note 5A Prime (`xiaomi/ugg`), family `xiaomi/mi8937` | partitions checked on a tester's phone; all operations allowed; RobustBoot itself not yet started on one |
+| Phone | RobustBoot with Linux 7.4 | with Android's 4.19 kernel |
+|---|---|---|
+| Xiaomi Redmi 4X (`xiaomi/santoni`) | tested on one phone | tested on one phone |
+| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | never started on a real phone: `fastboot boot` only | tried by testers |
 
-## Planned features
-- A kernel rebuilt from the same source as the ROM, with recovery extras (e.g. Wi-Fi kept in)
-- **Wireless adb** with key authentication, plus USB networking with ssh
-- A **firmware write guard** (done, 0.3.2): protected, identity and unknown partitions are read-only in the kernel,
-  for every program; see docs/ARCHITECTURE.md "Write guard"
-- `robustboot backup|restore`: raw GPT partitions in an OS-agnostic format (RBF v1), sha256-verified
-- A pstore keeper, a boot-image store, a data-mode switch, dynamic-partition (super) tools
-- rb-tools: current upstream filesystem, archive and partition tools, static, tested on each device's kernel
+**It is a test version, for unlocked phones, at your own risk.** Back up first.
+
+## What it does
+- **Boot menu** for several systems on one phone; a system starts without its image being written to `boot` or `recovery`
+- **Install** ROMs into the phone's partitions or into partitions of their own, choose what a zip may write
+- **Backup and restore** of whole partitions, compressed, checked after writing
+- **Unlock** Android's encrypted storage with its PIN, pattern or password (Linux 7.4: read-only)
+- **Files**: copy, move, view text, look into archives, extract, zip; SD card, USB drives, NTFS
+- **From a computer**: adb over USB and Wi-Fi, sideload, fastbootd
+- **A write guard**: bootloader, TrustZone and the phone's identity (IMEI, calibration) are read-only in the kernel, for
+  every program; see docs/ARCHITECTURE.md
 
 ## Hardware RobustBoot uses
 What a phone must offer for each RobustBoot feature, with the profile keys that describe it. When adding a phone,
@@ -39,8 +42,8 @@ phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from it
 | Wi-Fi | a driver that comes up without Android (firmware from the modem partition, calibration from persist, a firmware loader for its requests), wpa_supplicant | `WIFI_DRIVER`, `WIFI_IFACE`, `WIFI_FW_*`, wifi/ | ✅ WCNSS pronto | ✅ scan (tester) |
 | Battery | power_supply `battery` (capacity, status) | — | ✅ | 📄 |
 | Kernel | devtmpfs, configfs, device-mapper (linear), loop, ext4, f2fs, vfat, exfat, erofs, ntfs; kexec for "Start it now" (optional); pstore/ramoops for logs across a restart | core/kernel/robustboot-common.config | ✅ | 📄 same kernel |
-| /data unlock (later) | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/UNLOCK.md | 0.2.1 only | — |
-| Not used | camera, audio, modem, sensors, GPU, vibrator, notification LED | — | | |
+| /data unlock | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/UNLOCK.md | ✅ | — |
+| Not used | camera, audio, modem, sensors, GPU, notification LED | — | | |
 
 ## How it's developed
 Each image is first tested from RAM (`fastboot boot`) when it is risky, then written to the recovery partition
