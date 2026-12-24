@@ -1,7 +1,7 @@
 # RobustBoot
 
 A hard-to-brick recovery and multi-boot manager for phones. RobustBoot is its own system (its own kernel build,
-busybox init, adbd and the RobustUI screens), not a TWRP theme, and it is **device-agnostic by design**:
+busybox init, adbd and the RobustUI screens), and it is **device-agnostic by design**:
 everything generic lives in `core/` and `tools/`, phones that share a kernel tree share a folder under
 `families/`, and each phone's own facts are one folder under `devices/<vendor>/<codename>/`.
 
