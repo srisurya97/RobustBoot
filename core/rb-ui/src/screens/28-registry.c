@@ -49,7 +49,6 @@ static void op_cancel_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
 }
 static lv_obj_t *build_op(void) {
-    lv_obj_t *s = scroll_screen("Working", -1);
     char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
     static char oks[24][200];
     int nok = 0, pct = -1;
@@ -77,6 +76,7 @@ static lv_obj_t *build_op(void) {
     /* a job this screen did not start (another one is shown instead) leaves no exit code here: over when its lock is gone */
     bool ended = !live || (op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0);
     if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
+    lv_obj_t *s = scroll_screen(!ended ? "Working" : why[0] ? "Not done" : "Done", -1);
     if (!ended && op_log_folded) { op_log_folded = false; op_show_log = true; }   /* the next one shows its log again */
     if (ended && !op_reloaded) {
         op_reloaded = true;

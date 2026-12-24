@@ -115,7 +115,8 @@ read-write and installs the file keys. A user with a screen lock: `unlock-user`
 4. User CE, with a screen lock: `rb-sp stretch` makes scrypt(credential) with the salt in `<id>.pwd`; `rb-gk` gives its
    hash to the vendor's Gatekeeper module (uid 100000 + user), which counts wrong tries and answers with an auth token;
    Keymaster wants that token for keystore2's key; the rest is as in 3 with the stretched credential in place of
-   "default-password". A pattern is its dots as the digits 1 to 9. The credential goes through `/tmp/.rb-cred` (root
+   "default-password". A pattern is its dots as the digits 1 to 9. It is drawn on nine dots, as on
+   Android's lock screen (rb-ui sends the digits). The credential goes through `/tmp/.rb-cred` (root
    only, deleted before use) and stdin, never a command line or a log. PIN tested on santoni; password and pattern not.
 
 **`/dev/block/bootdevice` must be a symlink.** Qualcomm's librpmb (inside qseecomd) finds the eMMC with

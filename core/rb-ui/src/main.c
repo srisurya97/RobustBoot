@@ -413,6 +413,7 @@ int main(int argc, char **argv) {
     lv_init();
     lv_tick_set_cb(tick_ms);
     rb_settings_open(snap ? NULL : settings);
+    rb_tz_apply();
     rb_ui_init(&m, !snap);
 
     if (snap) {

@@ -305,7 +305,9 @@ for w in "SD card:$STORAGE_SD" "Internal storage:$STORAGE_INTERNAL" "USB drive:$
         d=$(dirname $s); id=$(basename $d)
         n=0; bytes=0; ident=0
         for f in $(awk '{print $2}' $s); do
-            p=${f%.img}; n=$((n + 1)); bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
+            bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
+            case $f in *.gz.[0-9]*) continue ;; esac   # a big one's further parts
+            p=${f%.gz}; p=${p%.img}; n=$((n + 1))
             [ "$(cls $p)" = identity ] && ident=$((ident + 1))
         done
         echo "snapshot=$id|$wn|$bytes|$n|verified|$ident"

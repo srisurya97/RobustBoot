@@ -27,6 +27,7 @@ B=/rb/bin
 if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
     mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
 fi
+sh /system/bin/rb-clock.sh load
 # The log of the kernel that ran before this start (pstore, in RAM: the next start overwrites it) is kept in /cache, the
 # newest 8: a kernel that does not start, however often the phone restarts, leaves its last words here (Logs)
 sh /system/bin/rb-crashlog.sh >> $SL 2>&1
