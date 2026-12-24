@@ -12,5 +12,6 @@ The small system prints the kernel's log on the screen, loads the drivers and of
 modem, sound or graphics. It writes to no partition. Firmware is read from the phone's own `modem` partition; none is in the image.
 What works is in `docs/MAINLINE-TODO.md`.
 
-**It always comes back**: unless somebody reaches it over adb and makes `/run/stay`, it restarts after `santoni.minutes` (5), and the
+**It always comes back**: unless somebody reaches it over adb and makes `/run/stay` (good for 30 minutes, then touch it again), it restarts after
+`santoni.minutes` (5), and the
 hardware watchdog, fed only by it, ends a kernel that hangs.

@@ -29,20 +29,22 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [ ] C2b the panel itself asked (its status over DSI); brightness; off and on again
 - [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
 - [~] C3 touch and keys: devices there
-- [~] C4 GPU (Adreno 505): bound; draws? speed? off when idle?
+- [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
 - [ ] C5 eMMC and SD card: speed against 4.19
-- [~] C6 Wi-Fi (wlan0), Bluetooth (hci0): there; scan, connect, speed
+- [x] C6 Wi-Fi: scans, joins in 2 s, 6/5 Mbit/s at -70 dBm (this phone's antenna is faulty). Bluetooth: up with the factory's address, finds devices
 - [~] C7 modem: firmware there, not started; needs rmtfs (read-only)
 - [ ] C8 GPS
-- [~] C9 sensors: accelerometer, gyroscope, compass, proximity there; values? light sensor?
+- [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: no driver yet
 - [~] C10 audio: card there; speaker, earpiece, headset, microphones
 - [~] C11 cameras: both sensors answer; pictures? flash
-- [~] C12 video codec: "error reading F/W version"
+- [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
 - [~] C13 charging, battery gauge: there
 - [ ] C14 USB: device works; host (OTG)
-- [ ] C15 vibration; LEDs ("Setting an LED's brightness failed (-6)"); infrared; fingerprint
+- [ ] C15 vibration; LEDs [x]; infrared; fingerprint
 - [ ] C16 CPU: idle states missing in sysfs?; all speeds; memory bus votes; thermal limits; suspend
 - [ ] C17 unused clocks, regulators and power domains off (`*_ignore_unused` gone)
+- [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
+- [ ] C20 SD card: 1.8 MB/s written through adb
 - [ ] C18 the start: drivers load in 35 s, one after the other: faster
 
 ## D. At the end
