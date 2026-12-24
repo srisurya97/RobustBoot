@@ -190,6 +190,8 @@ EOF
     # fresh tmpfs, so seed it from the offsets the OS saved in persist, or every base reads 0 and the clock stays 1970.
     cp $K/mnt/vendor/persist/time/ats_* $K/data/vendor/time/ 2>/dev/null
     km_svc u:r:time_daemon:s0 /vendor/bin/time_daemon timed
+    # it also set Linux's clock to what this Android last knew: RobustBoot's own is better
+    [ -f /system/bin/rb-clock.sh ] && $B sh /system/bin/rb-clock.sh load
     km_svc u:r:hwservicemanager:s0      /system/bin/hwservicemanager                         hwsm
     km_svc u:r:servicemanager:s0        /system/bin/servicemanager                           sm
     km_svc u:r:hal_keymaster_default:s0 /vendor/bin/hw/android.hardware.keymaster@3.0-service km3
