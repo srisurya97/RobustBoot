@@ -518,6 +518,7 @@ static void file_delete_cb(lv_event_t *e) {
 }
 
 static lv_obj_t *sheet_over(lv_obj_t *s, int close_to);   /* 07-shared.c */
+static void file_more(lv_obj_t *d, const rb_entry *e);    /* 07b-view-file.c: view, contents, extract, zip, SHA-256 */
 /* Actions for one file, as a sheet over the file list */
 static lv_obj_t *build_file(void) {
     lv_obj_t *s = build_files();
@@ -540,13 +541,24 @@ static lv_obj_t *build_file(void) {
     rb_human_size(e->size, sz, sizeof sz);
     snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", sz,
              !strcmp(k, "zip") ? "installer package" : !strcmp(k, "img") ? "partition image" : "file");
-    text(d, e->dir ? "folder" : t, &lv_font_montserrat_20, C_MUTED);
+    struct stat fst;   /* with its date */
+    char fp[700], dt[40] = "";
+    snprintf(fp, sizeof fp, "%s/%s", cwd, e->name);
+    if (!stat(fp, &fst)) {
+        time_t mt = fst.st_mtime + rb_setting_int("time_zone", 0) * 60;
+        struct tm tm;
+        if (gmtime_r(&mt, &tm)) strftime(dt, sizeof dt, "  " LV_SYMBOL_BULLET "  %d %b %Y, %H:%M", &tm);
+    }
+    size_t tl = strlen(t);
+    snprintf(e->dir ? t : t + tl, e->dir ? sizeof t : sizeof t - tl, "%s%s", e->dir ? "folder" : "", dt);
+    text(d, t, &lv_font_montserrat_20, C_MUTED);
 
     if (!strcmp(k, "zip")) {
         on_tap(button(d, LV_SYMBOL_DOWNLOAD "  Install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
     } else if (!strcmp(k, "img")) {
         on_tap(button(d, LV_SYMBOL_DRIVE "  Flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
     }
+    file_more(d, e);
     lv_obj_t *fr = row(d, 12);   /* copy / move (to any folder, any storage) / rename */
     lv_obj_t *cb = button(fr, LV_SYMBOL_COPY " Copy", C_CARD, C_TEXT, 68);
     lv_obj_set_flex_grow(cb, 1);

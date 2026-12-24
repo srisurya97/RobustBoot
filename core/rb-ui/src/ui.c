@@ -55,6 +55,7 @@ static int nstor;
 #include "screens/05-restore-identity.c"
 #include "screens/06-storage.c"
 #include "screens/07-shared.c"
+#include "screens/07b-view-file.c"
 #include "screens/08-wipe.c"
 #include "screens/09-install-zip.c"
 #include "screens/10-from-computer.c"
