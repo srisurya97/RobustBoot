@@ -11,6 +11,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 | Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | never started on a real phone: `fastboot boot` only | tried by testers |
 
 **It is a test version, for unlocked phones, at your own risk.** Back up first.
+Web page: https://srisurya97.github.io/RobustBoot
 
 ## What it does
 - **Boot menu** for several systems on one phone; a system starts without its image being written to `boot` or `recovery`
@@ -105,8 +106,15 @@ not in the kernel repository: its source and our patches are named in `families/
 | `tools/device/collect-facts.sh` | read-only facts from a phone, for a new profile |
 | `tools/rb-tools/` | static upstream tools per CPU target, and the on-device test |
 | `tools/check-devices.sh` | framework checks (also run by CI on every push) |
-| `.github/workflows/` | `check` |
+| `site/` | the web page, https://srisurya97.github.io/RobustBoot |
+| `.github/workflows/` | `check`, `pages` |
 | `docs/` | plan, porting guide, backup format, rb-tools rules |
+
+## License
+RobustBoot is free software under the [GNU General Public License, version 2](LICENSE): use it, change it, share it, and pass
+your changes on under the same terms. It comes without any warranty. Parts made by others keep their own licenses: the
+kernels and BusyBox (GPL-2.0), LVGL (MIT), adbd (Apache-2.0), the Montserrat and Roboto fonts, and the tools that
+`tools/rb-tools/versions.lock` lists with their sources.
 
 ## Credits
 Made by srisurya (@VSS997), who also develops and tests on the Redmi 4X (santoni). Testing on the Redmi Note 5A Prime (ugg) and help with fine-tuning: @adiyat580.
