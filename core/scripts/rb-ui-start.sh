@@ -80,24 +80,7 @@ if [ "$(sget remember)" != 0 ]; then
     rport=$(sget adb_wireless_port)
     if [ -n "$rport" ] && [ "$rport" -gt 0 ] 2>/dev/null; then
         /rb/bin/rb-props set service.adb.tcp.port "$rport"
-        slog "remembered wireless adb: bringing up on $rport"
-        # The boot-time adbd is still starting and has read the old port (0); a restart now would find no process
-        # to kill (race). So, in the background, keep restarting adbd (each respawn reads the port set above) until
-        # it is actually listening on TCP, then stop. Checking first means we never kill a good listener.
-        P=$(printf '%04X' "$rport")
-        ( listening() { awk -v p=":$P" '$2 ~ (p"$") && $4=="0A"{f=1} END{exit !f}' /proc/net/tcp /proc/net/tcp6 2>/dev/null; }
-          # The boot-time adbd read the old port (0) and the USB gadget attach is slow on santoni (~15 s of UDC
-          # retries). Wait for adbd to exist, then restart it ONCE so it re-reads the port set above, then wait
-          # patiently for its TCP socket: killing it repeatedly only interrupts bring-up and keeps port 5555 in
-          # TIME_WAIT so the next bind fails. One gentle re-kick at 25 s covers a stuck attempt.
-          j=0; while [ $j -lt 20 ] && ! pidof adbd >/dev/null 2>&1; do sleep 1; j=$((j + 1)); done
-          /system/bin/setprop ctl.restart adbd           # setprop path = SIGTERM adbd; inittab respawns it, reading the port
-          k=0; while [ $k -lt 45 ]; do
-              listening && break
-              [ $k = 25 ] && /system/bin/setprop ctl.restart adbd
-              sleep 1; k=$((k + 1))
-          done
-          slog "remembered wireless adb: listening=$(listening && echo yes || echo no) after ${k}s" ) &
+        slog "remembered wireless adb: port $rport"
     fi
     if [ "$(sget wifi_on)" = 1 ]; then
         # At power-up only once the menu is left for RobustBoot (rb-ui's Home): a system starts from the menu, and with
@@ -107,6 +90,7 @@ if [ "$(sget remember)" != 0 ]; then
           sh /system/bin/rb-wifi.sh on >/dev/null 2>&1 ) &   # rejoins saved networks from /cache/robustboot/wifi/wpa.conf
     fi
 fi
+touch /tmp/rb-adb-go   # rb-adbd.sh waited for the port
 
 if ! grep -q " $SD " /proc/mounts; then
     echo "20 looking for the SD card" > $ST

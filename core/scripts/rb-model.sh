@@ -143,6 +143,7 @@ echo "time=$(date +%H:%M)"
 echo "timezone=$(date +%Z)"
 bat=$(k_battery)
 echo "battery=$(cat $bat/capacity 2>/dev/null || echo 0)"
+[ -n "$bat" ] && [ -r $bat/current_now ] && echo "battery_current=$bat/current_now|$(k_battery_sign)"
 [ -n "$bat" ] && echo "battery_file=$bat/capacity"   # the status bar reads it by itself
 ls /sys/fs/pstore/console-ramoops* >/dev/null 2>&1 && echo "pstore=Last boot's log saved" || echo "pstore=No log from the last boot"
 # A partition a boot item uses is never storage: the recovery mounts the SD card's first partition at the SD path

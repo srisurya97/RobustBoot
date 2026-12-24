@@ -105,7 +105,7 @@ static void recovery_card(lv_obj_t *s) {
 }
 
 static lv_obj_t *build_boot(void) {
-    lv_obj_t *s = scroll_screen("Systems", SCR_HOME);
+    lv_obj_t *s = scroll_screen("Operating systems", SCR_HOME);
     load_boots();
     /* What is running right now, and where it came from */
     lv_obj_t *c = card(s);
