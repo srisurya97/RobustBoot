@@ -88,7 +88,7 @@ rbd · **planned** = in docs/PLAN.md · **n/a** = does not apply, with the reaso
 | TWRP | RobustBoot | State |
 |---|---|---|
 | System, Recovery, Bootloader, Power Off, EDL | Reboot | screen |
-| Fastboot (fastbootd) | Reboot → Fastboot (userspace) | screen |
+| Fastboot (fastbootd) | Reboot → Fastbootd (no restart, adb stays on); `adb reboot fastboot` | simulated phone; USB not tried yet |
 | Download | — | n/a: Samsung only |
 | Slot A / Slot B | Reboot → Active slot (A/B devices only) | planned |
 

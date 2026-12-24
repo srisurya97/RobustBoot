@@ -30,7 +30,7 @@ static void side_follow(void) {   /* the install started by itself (adbd): shown
 static void side_tick(lv_timer_t *t) {
     static bool was;
     bool on = side_waiting();
-    if (was && !on && access("/tmp/rb-op.lock", F_OK) == 0) { was = false; side_follow(); return; }
+    if (was && !on && op_busy()) { was = false; side_follow(); return; }
     was = on;
     if (current != SCR_SIDELOAD) { if (!on) { lv_timer_delete(t); side_timer = NULL; } return; }
     int k = pc_storage();

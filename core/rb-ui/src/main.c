@@ -463,7 +463,7 @@ int main(int argc, char **argv) {
     }
     rb_orient_apply();
     /* At power-up: Volume Down held = RobustBoot itself, Volume Up held = the menu even with one system */
-    int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : 0;
+    int first = power_up ? rb_ui_power_up(key_held(KEY_VOLUMEDOWN), key_held(KEY_VOLUMEUP)) : rb_ui_first();
     lv_screen_load(rb_ui_build(first));
     if (getenv("RB_UI_BENCH")) return bench();
     keys_open(touch);

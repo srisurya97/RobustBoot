@@ -10,6 +10,7 @@ const char *rb_ui_name(int i);
 lv_obj_t *rb_ui_build(int i);
 void rb_ui_set_size(int w, int h);   /* before building (the PC preview) */
 void rb_ui_resize(int w, int h);
+int rb_ui_first(void);        /* the first screen in recovery: Home, or fastboot when that was asked for */
 int rb_ui_power_up(bool vol_down, bool vol_up);   /* the first screen at power-up */     /* the display turned: rebuild the current screen */
 
 /* Keys (on the phone): the keypad group to fill with each screen's controls; a key while the screen is off only

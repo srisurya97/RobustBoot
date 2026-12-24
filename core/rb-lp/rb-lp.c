@@ -20,6 +20,10 @@
  *   rb-lp map <super device> [prefix] [rw]
  *        Device-mapper devices for every partition: "<prefix><name>" (read-only unless rw). Extents on another
  *        block device use /dev/block/by-name/<its name>. Prints "map <dm name> /dev/block/dm-<n>".
+ *   rb-lp create <super device> <name> <bytes> | resize <super device> <name> <bytes> | delete <super device> <name>
+ *        One partition of the layout, as fastboot's create/resize/delete-logical-partition. Room is taken from the free
+ *        sectors (1 MiB steps); a partition that shrinks loses its end; the others never move. Every metadata copy is
+ *        rewritten, read back and checked. The partitions must not be mapped meanwhile.
  *   rb-lp f2fs-shrink <mount point> <bytes>
  *        Shrink a mounted f2fs to <bytes> with the kernel's own resize (F2FS_IOC_RESIZE_FS): it moves the blocks
  *        itself, files kept. The partition is made smaller afterwards (by the caller).
@@ -352,6 +356,127 @@ static int cmd_flatten(const char *dev, const char *name, uint64_t off) {
     return close(fd) ? die("close") : 0;
 }
 
+/* ---- one partition of a layout: made, resized, deleted ---- */
+#define MAXP 128
+#define MAXE 1024
+static struct { part_t p[MAXP]; uint32_t np; struct { extent_t e[MAXE]; uint32_t n; } x[MAXP]; } L;
+static int write_all(int fd, const geo_t *g, uint8_t *m, hdr_t *h) {   /* m: header and tables; checksums made here */
+    uint8_t c[32];
+    sha(m + h->header_size, h->tables_size, h->tables_checksum);
+    memset(h->header_checksum, 0, 32);
+    memcpy(m, h, sizeof *h);
+    sha(m, h->header_size, c);
+    memcpy(m + offsetof(hdr_t, header_checksum), c, 32);
+    for (uint32_t s = 0; s < 2 * g->slots; s++)
+        if (pwrite_all(fd, m, g->metadata_max_size, RESERVED + 2 * GEO_SIZE + (off_t)s * g->metadata_max_size)) return die("write metadata");
+    fsync(fd);
+    uint8_t *r = malloc(g->metadata_max_size);
+    if (!r) return die("memory");
+    for (uint32_t s = 0; s < 2 * g->slots; s++)
+        if (pread_all(fd, r, g->metadata_max_size, RESERVED + 2 * GEO_SIZE + (off_t)s * g->metadata_max_size) ||
+            memcmp(r, m, g->metadata_max_size)) return errno = 0, die("a metadata copy did not read back the same");
+    free(r);
+    return 0;
+}
+static int cmd_part(const char *what, const char *dev, const char *name, uint64_t bytes) {
+    if (!*name || strlen(name) >= 36) return errno = 0, die("a name has 1 to 35 characters");
+    int fd = open(dev, O_RDWR | O_SYNC);
+    if (fd < 0) return die("open");
+    geo_t g; uint8_t *m; hdr_t h;
+    if (load(fd, &g, &m, &h)) return 1;
+    uint8_t *t = m + h.header_size;
+    if (h.parts.num > MAXP || h.groups.num > 64 || h.bdevs.num > 8) return errno = 0, die("a layout of this size is not handled");
+    group_t gr[64]; bdev_t bd[8];
+    memcpy(gr, t + h.groups.offset, h.groups.num * sizeof *gr);
+    memcpy(bd, t + h.bdevs.offset, h.bdevs.num * sizeof *bd);
+    int at = -1;
+    L.np = h.parts.num;
+    for (uint32_t i = 0; i < L.np; i++) {
+        part_t *p = &L.p[i];
+        memcpy(p, t + h.parts.offset + i * sizeof *p, sizeof *p);
+        if (p->num_extents > MAXE || (uint64_t)p->first_extent + p->num_extents > h.extents.num || p->group >= h.groups.num)
+            return errno = 0, die("metadata tables malformed");
+        L.x[i].n = p->num_extents;
+        memcpy(L.x[i].e, t + h.extents.offset + p->first_extent * sizeof(extent_t), p->num_extents * sizeof(extent_t));
+        if (!strncmp(p->name, name, 36)) at = (int)i;
+    }
+    if (!strcmp(what, "delete")) {
+        if (at < 0) return errno = 0, die("no such partition in the layout");
+        memmove(&L.p[at], &L.p[at + 1], (L.np - (uint32_t)at - 1) * sizeof L.p[0]);
+        memmove(&L.x[at], &L.x[at + 1], (L.np - (uint32_t)at - 1) * sizeof L.x[0]);
+        L.np--;
+    } else {
+        if (!strcmp(what, "create")) {
+            if (at >= 0) return errno = 0, die("there is a partition of this name");
+            if (L.np == MAXP) return errno = 0, die("too many partitions");
+            /* the group the others are in (an installer's), not "default" when there is a choice */
+            at = (int)L.np++;
+            memset(&L.p[at], 0, sizeof L.p[at]);
+            memcpy(L.p[at].name, name, strlen(name));
+            L.p[at].attributes = 1;   /* read-only, as every system partition */
+            L.p[at].group = at ? L.p[0].group : h.groups.num > 1 ? 1 : 0;
+            L.x[at].n = 0;
+        } else if (at < 0) return errno = 0, die("no such partition in the layout");
+        uint64_t want = (bytes + 4095) / 4096 * 8, have = 0, used = 0;
+        for (uint32_t e = 0; e < L.x[at].n; e++) have += L.x[at].e[e].sectors;
+        for (uint32_t i = 0; i < L.np; i++) if ((int)i != at && L.p[i].group == L.p[at].group)
+            for (uint32_t e = 0; e < L.x[i].n; e++) used += L.x[i].e[e].sectors;
+        uint64_t max = gr[L.p[at].group].max_size;
+        if (max && (used + want) * SECTOR > max) return errno = 0, die("its group has no room for that size");
+        while (have > want) {   /* smaller: from the end */
+            extent_t *l = &L.x[at].e[L.x[at].n - 1];
+            uint64_t cut = have - want < l->sectors ? have - want : l->sectors;
+            l->sectors -= cut; have -= cut;
+            if (!l->sectors) L.x[at].n--;
+        }
+        for (uint32_t b = 0; b < h.bdevs.num && have < want; b++) {   /* larger: the free sectors, from the front */
+            uint64_t pos = bd[b].first_sector, end = bd[b].size / SECTOR;
+            while (have < want && pos < end) {
+                uint64_t next = end; int inside = 0;
+                for (uint32_t i = 0; i < L.np; i++) for (uint32_t e = 0; e < L.x[i].n; e++) {
+                    extent_t *x = &L.x[i].e[e];
+                    if (x->type || x->source != b) continue;
+                    if (x->data <= pos && pos < x->data + x->sectors) { pos = x->data + x->sectors; inside = 1; }
+                    else if (x->data > pos && x->data < next) next = x->data;
+                }
+                if (inside) continue;
+                extent_t *l = L.x[at].n ? &L.x[at].e[L.x[at].n - 1] : NULL;
+                int joins = l && !l->type && l->source == b && l->data + l->sectors == pos;
+                uint64_t from = joins ? pos : (pos + 2047) / 2048 * 2048;
+                if (from >= next) { pos = next; continue; }
+                uint64_t n = next - from < want - have ? next - from : want - have;
+                if (joins) l->sectors += n;
+                else {
+                    if (L.x[at].n == MAXE) return errno = 0, die("too many pieces");
+                    L.x[at].e[L.x[at].n++] = (extent_t){n, 0, from, b};
+                }
+                have += n;
+                pos = from + n;
+            }
+        }
+        if (have < want) return errno = 0, die("not enough free space in super");
+    }
+    /* the tables again: partitions, extents, groups, block devices */
+    uint32_t ne = 0;
+    for (uint32_t i = 0; i < L.np; i++) { L.p[i].first_extent = ne; L.p[i].num_extents = L.x[i].n; ne += L.x[i].n; }
+    uint32_t ng = h.groups.num, nb = h.bdevs.num;
+    uint32_t size = L.np * sizeof(part_t) + ne * sizeof(extent_t) + ng * sizeof(group_t) + nb * sizeof(bdev_t);
+    if ((uint64_t)h.header_size + size > g.metadata_max_size) return errno = 0, die("the metadata area is full");
+    memset(t, 0, g.metadata_max_size - h.header_size);
+    h.parts = (tdesc_t){0, L.np, sizeof(part_t)};
+    h.extents = (tdesc_t){L.np * sizeof(part_t), ne, sizeof(extent_t)};
+    h.groups = (tdesc_t){h.extents.offset + ne * sizeof(extent_t), ng, sizeof(group_t)};
+    h.bdevs = (tdesc_t){h.groups.offset + ng * sizeof(group_t), nb, sizeof(bdev_t)};
+    h.tables_size = size;
+    memcpy(t, L.p, L.np * sizeof(part_t));
+    for (uint32_t i = 0; i < L.np; i++) memcpy(t + h.extents.offset + L.p[i].first_extent * sizeof(extent_t), L.x[i].e, L.x[i].n * sizeof(extent_t));
+    memcpy(t + h.groups.offset, gr, ng * sizeof *gr);
+    memcpy(t + h.bdevs.offset, bd, nb * sizeof *bd);
+    if (write_all(fd, &g, m, &h)) return 1;
+    printf("%s %s: %u partitions, %u copies written and checked\n", what, name, L.np, 2 * g.slots);
+    return close(fd) ? die("close") : 0;
+}
+
 static int cmd_window(const char *path, const char *soff, const char *slen) {
     char *e1, *e2, name[32];
     unsigned long long off = strtoull(soff, &e1, 10), len = strtoull(slen, &e2, 10);
@@ -527,12 +652,14 @@ int main(int argc, char **argv) {
     if (argc == 4 && !strcmp(argv[1], "init-from")) return cmd_init_from(argv[2], argv[3]);
     if (argc == 3 && !strcmp(argv[1], "dump")) return cmd_dump(argv[2]);
     if (argc == 5 && !strcmp(argv[1], "flatten")) return cmd_flatten(argv[2], argv[3], strtoull(argv[4], 0, 0));
+    if ((argc == 5 && (!strcmp(argv[1], "create") || !strcmp(argv[1], "resize"))) || (argc == 4 && !strcmp(argv[1], "delete")))
+        return cmd_part(argv[1], argv[2], argv[3], argc > 4 ? strtoull(argv[4], 0, 0) : 0);
     if (argc == 5 && !strcmp(argv[1], "window")) return cmd_window(argv[2], argv[3], argv[4]);
     if (argc >= 3 && argc <= 5 && !strcmp(argv[1], "map"))
         return cmd_map(argv[2], argc > 3 ? argv[3] : "", argc > 4 && !strcmp(argv[4], "rw"));
     if (argc == 4 && !strcmp(argv[1], "f2fs-shrink")) return cmd_f2fs_shrink(argv[2], strtoull(argv[3], 0, 0));
     if (argc == 2 && !strcmp(argv[1], "dm-list")) return cmd_dm_list();
     if (argc >= 3 && !strcmp(argv[1], "dm-remove")) return cmd_dm_remove(argc - 2, argv + 2);
-    fprintf(stderr, "usage: rb-lp init <dev> <name> [max] [slots] | init-from <dev> <img> | dump <dev> | flatten <dev> <name> <offset> | map <dev> [prefix] [rw] | f2fs-shrink <mnt> <bytes> | window <dev> <offset> <bytes> | dm-list | dm-remove <name>...\n");
+    fprintf(stderr, "usage: rb-lp init <dev> <name> [max] [slots] | init-from <dev> <img> | dump <dev> | flatten <dev> <name> <offset> | map <dev> [prefix] [rw] | create|resize <dev> <name> <bytes> | delete <dev> <name> | f2fs-shrink <mnt> <bytes> | window <dev> <offset> <bytes> | dm-list | dm-remove <name>...\n");
     return 2;
 }

@@ -323,6 +323,7 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"credits", build_credits},
     {"advanced-wipe", build_wipe_adv},
     {"card-partition", build_card_part},
+    {"fastboot", build_fastboot},
     {"splash", build_splash},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
@@ -375,6 +376,7 @@ void rb_ui_init(rb_model *m, bool on_phone) {
 }
 int rb_ui_count(void) { return (int)(sizeof SCREENS / sizeof SCREENS[0]); }
 const char *rb_ui_name(int i) { return SCREENS[i].name; }
+int rb_ui_first(void) { return current = unlink("/tmp/rb-want-fastboot") ? SCR_HOME : SCR_FASTBOOT; }   /* (rb-ui-start.sh) */
 /* At power-up (from the boot partition): Volume Down = RobustBoot's home; the menu when it is set to show, when
  * there is more than one system or Volume Up is held; otherwise the default system starts at once */
 int rb_ui_power_up(bool vol_down, bool vol_up) {
