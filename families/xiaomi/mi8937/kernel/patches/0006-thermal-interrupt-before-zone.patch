@@ -1,0 +1,20 @@
+of-thermal: a sensor's interrupt before its zone is registered (RobustBoot profile only)
+
+Seen once on santoni while RobustBoot started: bcl_handle_ibat() ran before thermal_zone_of_sensor_register() had
+returned the zone it reports to: a null pointer, and the start ended there.
+
+diff --git a/drivers/thermal/of-thermal.c b/drivers/thermal/of-thermal.c
+index 2981cae40..cb4297168 100644
+--- a/drivers/thermal/of-thermal.c
++++ b/drivers/thermal/of-thermal.c
+@@ -685,6 +685,10 @@ EXPORT_SYMBOL(of_thermal_handle_trip_temp);
+  */
+ void of_thermal_handle_trip(struct thermal_zone_device *tz)
+ {
++	/* a sensor's interrupt can come before its driver has the zone back from
++	 * thermal_zone_of_sensor_register(), which switched that interrupt on */
++	if (IS_ERR_OR_NULL(tz))
++		return;
+ 	return handle_thermal_trip(tz, false, 0);
+ }
+ EXPORT_SYMBOL(of_thermal_handle_trip);
