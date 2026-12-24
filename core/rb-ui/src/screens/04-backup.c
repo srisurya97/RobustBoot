@@ -125,8 +125,29 @@ static const char *new_backup_dir(const char *what) {
              what ? what : "");
     return dir;
 }
+/* The screen lock of the installed Android ("PIN", "pattern", "password"), NULL: none, or /data is not open. The security
+ * chip keeps its half of a lock, and every Android has the chip forget all of them at its very first start: a lock in a
+ * backup, or the one of another Android, is then refused for ever, with the right PIN too (santoni, 2026-12-24). */
+static const char *android_lock(void) {
+    if (!live) return rb_get("demo_android_lock", NULL);
+    DIR *d = opendir("/data/system_de/0/spblob");
+    const char *k = NULL;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        const char *x = strrchr(e->d_name, '.');
+        if (!x || strcmp(x, ".pwd")) continue;
+        char p[320];
+        unsigned char t[4] = {0};
+        snprintf(p, sizeof p, "/data/system_de/0/spblob/%s", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (fread(t, 1, 4, f) == 4 && t[0] != 0xff) k = t[3] == 1 ? "pattern" : t[3] == 3 ? "PIN" : "password";
+        fclose(f);
+    }
+    if (d) closedir(d);
+    return k;
+}
 /* "18 partitions, 4.1 GiB": what Start backup will really read, the critical ones that always come along included */
-static lv_obj_t *bk_sum;
+static lv_obj_t *bk_sum, *bk_lock;
 static void bk_sum_now(void) {
     int n = 0, ni = 0;
     uint64_t t = class_total(RB_PART_IDENTITY, &ni);
@@ -142,6 +163,7 @@ static void bk_sum_now(void) {
     snprintf(b, sizeof b, "%d + %d critical  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", n, ni, sz,
              data ? "with your files and apps" : "without your files and apps");
     lv_label_set_text(bk_sum, b);
+    if (bk_lock) lv_obj_set_hidden(bk_lock, !data);
 }
 static void bk_sum_cb(lv_event_t *e) { (void)e; bk_sum_now(); }
 /* Back up: the ticked ordinary partitions, and always this phone's identity ones (small, irreplaceable) */
@@ -208,6 +230,13 @@ static lv_obj_t *build_backup(void) {
     snprintf(t, sizeof t, "New snapshot  %s", live ? day : rb_get("today", ""));
     text(lc, t, &lv_font_montserrat_28, C_TEXT);
     bk_sum = text(lc, "", &lv_font_montserrat_20, C_MUTED);
+    const char *lock = android_lock();
+    bk_lock = NULL;
+    if (lock) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Better take Android's %s off first: after a reset the security chip refuses "
+                 "it, and a restore stays locked.", lock);
+        bk_lock = wrap_text(lc, t, &lv_font_montserrat_20, C_AMBER);
+    }
     lv_obj_t *list = scroll_list(lc);
     for (int i = 0; i < M->nparts; i++) {
         if (M->parts[i].cls != RB_PART_NORMAL) continue;

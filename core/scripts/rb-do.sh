@@ -419,7 +419,7 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
 backup_undo() {   # cancelled: what this backup wrote goes, finished partitions too: part of a backup must not pass for one
     CANCEL=0; say "step Removing the unfinished backup"
     for q in $made; do rm -f "$dir/$q.img.gz" "$dir/$q.img.gz".[0-9]*; bk_forget $q; done
-    [ -s "$sums" ] || rm -f "$sums" "$dir/IMAGES"
+    [ -s "$sums" ] || rm -f "$sums" "$dir/IMAGES" "$dir/LOCK"
     rmdir "$dir" 2>/dev/null; sync
     fail "${1:-Cancelled.} The unfinished backup was removed."
 }
@@ -492,6 +492,12 @@ op_backup() {
     done
     asked_to_stop && backup_undo
     can_cancel 0
+    # the screen lock its Android has (rb-ui warns before a restore): the security chip keeps half of it and forgets it at a reset
+    case " $* " in *" userdata "*) for g in /data/system_de/0/spblob/*.pwd; do
+        [ -f "$g" ] || continue
+        case $($BB od -An -tx1 -N4 "$g" | tr -d ' \n') in 00000001) echo pattern ;; 00000003) echo PIN ;; ffffffff) continue ;; *) echo password ;; esac > "$dir/LOCK"
+        say "ok note: this Android has a $(cat "$dir/LOCK"): after a reset the security chip refuses it"
+    done ;; esac
     sync
     say "done $# partitions, $(bk_size $all) in $(bk_size $packed): $dir"
 }
@@ -514,7 +520,8 @@ op_restore() {
                  [ "$(class_of $p)" = other ] && dev_of $p >/dev/null && echo $p; done)
         [ $# -gt 0 ] || fail "nothing to restore in $dir"
     fi
-    say "title Restore $# partitions"
+    _n=$#; case " $* " in *" oem "*) ;; *" userdata "*) has oem && has userdata && _n=$((_n + 1)) ;; esac   # its key, see below
+    say "title Restore $_n partition$([ $_n = 1 ] || echo s)"
     say "step Checking the backup files"
     keep=""
     for p in "$@"; do has "$p" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
