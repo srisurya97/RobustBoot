@@ -127,7 +127,7 @@ static const char *new_backup_dir(const char *what) {
 }
 /* The screen lock of the installed Android ("PIN", "pattern", "password"), NULL: none, or /data is not open. The security
  * chip keeps its half of a lock, and every Android has the chip forget all of them at its very first start: a lock in a
- * backup, or the one of another Android, is then refused for ever, with the right PIN too (santoni, 2026-12-24). */
+ * backup, or the one of another Android, is then refused for ever, with the right PIN too (seen 2026-12-24). */
 static const char *android_lock(void) {
     if (!live) return rb_get("demo_android_lock", NULL);
     DIR *d = opendir("/data/system_de/0/spblob");
