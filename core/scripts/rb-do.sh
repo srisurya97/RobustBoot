@@ -412,7 +412,7 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     say "step Removing its encryption key"; remove_meta_key; say "ok a new key is made at the next Android start"
     say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
     say "step Mounting the new /data"
-    mount_plain_data $d && say "ok /data is mounted, empty" || say "ok /data could not be mounted now (see the log)"
+    mount_plain_data $(dev_of userdata) && say "ok /data is mounted, empty" || say "ok /data could not be mounted now (see the log)"
     say "done data wiped: Android starts with its setup"
 }
 
