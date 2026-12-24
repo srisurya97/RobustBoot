@@ -43,10 +43,12 @@ static lv_obj_t *part_row(lv_obj_t *list, const rb_part *p, int check, const cha
 }
 
 /* Which partitions are ticked, kept while RobustBoot runs:
- *   part_off   ordinary partitions left out (Backup, and Restore of a snapshot); all ticked at first
+ *   part_off   ordinary partitions left out of a backup; all ticked at first
+ *   rs_off     ordinary partitions left out of a restore; ticked at first: what the snapshot holds, but not where
+ *              RobustBoot itself is (recovery; boot when it is there too): only an update writes those
  *   adv_off    critical and do-not-touch partitions left out of an Advanced backup; all ticked at first
  *   adv_on     critical partitions chosen for an Advanced restore; none at first */
-static bool part_off[RB_MAX_PARTS], adv_off[RB_MAX_PARTS], adv_on[RB_MAX_PARTS];
+static bool part_off[RB_MAX_PARTS], rs_off[RB_MAX_PARTS], rs_in[RB_MAX_PARTS], adv_off[RB_MAX_PARTS], adv_on[RB_MAX_PARTS];
 static void tick_on_cb(lv_event_t *e) { *(bool *)lv_event_get_user_data(e) = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); }
 static void tick_off_cb(lv_event_t *e) { *(bool *)lv_event_get_user_data(e) = !lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); }
 static void tick_bind(lv_obj_t *cb, bool *v, bool off) {
@@ -281,12 +283,36 @@ static void snap_delete_cb(lv_event_t *e) {
     op_run(SCR_RESTORE, "delete-snapshot", SNAPS[sel_snap].dir, NULL);
 }
 
+static void rs_load(const snapshot *p) {   /* another snapshot was opened: its partitions, ticked as above */
+    static char now[sizeof p->dir + 32];
+    char key[sizeof now], f[sizeof p->dir + 16], l[400];
+    snprintf(key, sizeof key, "%s|%s", p->dir, p->id);
+    if (!strcmp(now, key)) return;
+    snprintf(now, sizeof now, "%s", key);
+    memset(rs_in, 0, sizeof rs_in);
+    snprintf(f, sizeof f, "%s/SHA256SUMS", p->dir);
+    FILE *h = fopen(f, "r");
+    bool known = h != NULL;
+    while (h && fgets(l, sizeof l, h)) {
+        char *n = strstr(l, "  "), *e = n ? strstr(n, ".img") : NULL;
+        if (!e) continue;
+        *e = 0;
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, n + 2)) rs_in[i] = true;
+    }
+    if (h) fclose(h);
+    bool own = !strncmp(rb_get("boot_holds", ""), "robustboot", 10);
+    for (int i = 0; i < M->nparts; i++) {
+        if (!known) rs_in[i] = true;   /* a preview */
+        rs_off[i] = !rs_in[i] || !strcmp(M->parts[i].name, "recovery") || (own && !strcmp(M->parts[i].name, "boot"));
+    }
+}
 static lv_obj_t *build_snapshot(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "Snapshot", SCR_RESTORE);
     if (!nsnaps) return s;
     const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
 
+    rs_load(p);
     lv_obj_t *h = card(s);
     snapshot_header(h, p);
     lv_obj_t *chips = row(h, 10);
@@ -306,7 +332,8 @@ static lv_obj_t *build_snapshot(void) {
     text(lc, "Partitions in this snapshot", &lv_font_montserrat_28, C_TEXT);
     lv_obj_t *list = scroll_list(lc);
     for (int i = 0; i < M->nparts; i++)
-        if (M->parts[i].cls == RB_PART_NORMAL) tick_bind(part_row(list, &M->parts[i], !part_off[i], NULL, 0), &part_off[i], true);
+        if (M->parts[i].cls == RB_PART_NORMAL && rs_in[i])
+            tick_bind(part_row(list, &M->parts[i], !rs_off[i], NULL, 0), &rs_off[i], true);
 
     lv_obj_t *dl = button(s, del_armed == sel_snap ? LV_SYMBOL_TRASH "  Tap again to delete it" : LV_SYMBOL_TRASH "  Delete",
                           del_armed == sel_snap ? C_RED : C_CARD, del_armed == sel_snap ? 0xffffff : C_RED, 72);

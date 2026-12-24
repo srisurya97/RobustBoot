@@ -180,7 +180,7 @@ static void restore_parts(bool adv) {
     argv[n++] = "restore";
     argv[n++] = p->dir;
     for (int i = 0; i < M->nparts; i++) {
-        if (adv ? M->parts[i].cls == RB_PART_IDENTITY && adv_on[i] : M->parts[i].cls == RB_PART_NORMAL && !part_off[i])
+        if (adv ? M->parts[i].cls == RB_PART_IDENTITY && adv_on[i] : M->parts[i].cls == RB_PART_NORMAL && !rs_off[i])
             argv[n++] = M->parts[i].name;
     }
     if (n > 2) op_runv(SCR_RESTORE, n, argv);
@@ -221,7 +221,7 @@ static lv_obj_t *build_restore_confirm(void) {
     lv_obj_t *s = build_snapshot();
     char t[96], b[200];
     int n = 0;
-    for (int i = 0; i < M->nparts; i++) n += M->parts[i].cls == RB_PART_NORMAL && !part_off[i];
+    for (int i = 0; i < M->nparts; i++) n += M->parts[i].cls == RB_PART_NORMAL && !rs_off[i];
     snprintf(t, sizeof t, "Restore %d partitions?", n);
     snprintf(b, sizeof b, "Replaced with snapshot %s (%s).",
              nsnaps ? SNAPS[sel_snap < nsnaps ? sel_snap : 0].id : "-", nsnaps ? SNAPS[sel_snap < nsnaps ? sel_snap : 0].where : "-");
