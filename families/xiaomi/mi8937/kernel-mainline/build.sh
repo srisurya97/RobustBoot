@@ -13,7 +13,9 @@ if [ ! -d /k ]; then
 fi
 H=$(cd "$(dirname "$0")" && pwd)
 S=/k/linux-$MAINLINE_VERSION$X; O=/k/out-$MAINLINE_VERSION$X; mkdir -p $O
-[ -d $S ] || [ -n "$X" ] || git clone -q --depth 50 -b "$MAINLINE_BRANCH" "$MAINLINE_GIT" $S
+# a new copy: the very commit this RobustBoot names, also when the branch has moved on since
+[ -d $S ] || [ -n "$X" ] || { git clone -q --depth 50 -b "$MAINLINE_BRANCH" "$MAINLINE_GIT" $S
+                              git -C $S fetch -q --depth 1 origin "$MAINLINE_REV" && git -C $S checkout -q "$MAINLINE_REV"; }
 cd $S
 [ "$(git rev-parse HEAD)" = "$MAINLINE_REV" ] || echo "note: building $(git rev-parse --short=12 HEAD), source.env names ${MAINLINE_REV:0:12}"
 M=(make -j"$(nproc)" O=$O ARCH=arm64 LLVM=1 KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)

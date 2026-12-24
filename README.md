@@ -47,6 +47,19 @@ Each image is first tested from RAM (`fastboot boot`) when it is risky, then wri
 with a read-back check.
 See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/PORTING.md).
 
+## Building
+On a computer with Docker. The results go to `../build`, beside this folder.
+
+| Once | How |
+|---|---|
+| the tools in the image | `tools/rb-tools/build.sh` |
+| the kernel | 4.19: `tools/kernel/run.sh xiaomi/santoni sync`, then `build robustboot`. Mainline: `families/xiaomi/mi8937/kernel-mainline/build.sh` |
+| the /data unlock programs | from `core/unlock` with the Android NDK, into `../build/unlock` ([docs/UNLOCK.md](docs/UNLOCK.md)) |
+| the phones' models | `tools/ui/preview.sh <vendor/codename> <backup folder>`, once for each phone of the family |
+| UBports' public key ring | the build names the file and the command |
+
+Then `tools/host/build.sh mainline` or `tools/host/build.sh 4.19`.
+
 ## Branches and releases
 The same order here and in the kernel repository ([srisurya97/linux](https://github.com/srisurya97/linux)). That one has no
 `main`: there `robustboot-mainline` is the main branch, and the tags are on it.
