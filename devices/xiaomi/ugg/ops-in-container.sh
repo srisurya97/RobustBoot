@@ -35,6 +35,7 @@ cp $BT/cust.img.gz /tmp/keep.gz; printf XXXX | dd of=$BT/cust.img.gz bs=1 seek=2
 WANT=no t "restore of a damaged backup refused" $D restore $BT cust; c "  cust as it was" '[ "$(cs)" = "$c0" ]'; cp /tmp/keep.gz $BT/cust.img.gz; rm -f /tmp/keep.gz
 mkdir -p $SD/RobustBoot-backup/old; dd if=$BY/cust of=$SD/RobustBoot-backup/old/cust.img bs=1M 2>/dev/null; (cd $SD/RobustBoot-backup/old && sha256sum cust.img > SHA256SUMS)
 dd if=/dev/zero of=$BY/cust bs=1M count=4 conv=notrunc 2>/dev/null; t "restore a 0.5.8 backup (.img)" $D restore $SD/RobustBoot-backup/old cust; c "  cust is back" '[ "$(cs)" = "$c0" ]'; rm -rf $SD/RobustBoot-backup/old
+t "backup cache" $D backup $SD/RobustBoot-backup/ca cache; t "restore cache" $D restore $SD/RobustBoot-backup/ca cache; c "  /cache is open again" 'grep -q " /cache " /proc/mounts'; c "  the lock is gone" '[ ! -L /tmp/rb-op.lock ]'; $D delete-snapshot $SD/RobustBoot-backup/ca >/dev/null 2>&1
 RB_PACK_SPLIT=100000 t "backup in several files" $D backup $SD/RobustBoot-backup/split boot cust; c "  more than one" 'ls $SD/RobustBoot-backup/split/boot.img.gz.1'; c "  checksums" 'cd $SD/RobustBoot-backup/split && sha256sum -c SHA256SUMS'
 b0=$(sha256sum < $BY/boot); dd if=/dev/zero of=$BY/boot bs=1M count=2 conv=notrunc 2>/dev/null; t "restore from several files" $D restore $SD/RobustBoot-backup/split boot; c "  boot is back" '[ "$(sha256sum < $BY/boot)" = "$b0" ]'; t "delete it" $D delete-snapshot $SD/RobustBoot-backup/split
 t "delete snapshot" $D delete-snapshot $SD/RobustBoot-backup/test

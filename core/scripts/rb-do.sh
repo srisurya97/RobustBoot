@@ -486,6 +486,14 @@ op_backup() {
     say "done $# partitions, $(bk_size $all) in $(bk_size $packed): $dir"
 }
 
+restore_open() {   # what was open before is open again: /cache holds RobustBoot's own settings and boot menu
+    [ -n "$rs_parts" ] || return 0
+    case "$had" in *"/cache "*) grep -q " /cache " /proc/mounts || { cd_=$(dev_of cache) && run mount -t $(fs_of $cd_) $cd_ /cache; } ;; esac
+    case "$had" in *"/data "*) grep -q " /data " /proc/mounts || { ud=$(dev_of userdata)
+        if [ -n "$(fs_of $ud)" ]; then mount_plain_data $ud; else say "ok internal storage is locked again: open it in Storage"; fi; } ;; esac
+    case " $rs_parts " in *" $(super_part) "*) super_unmap; run $RBLP map $(dev_of $(super_part)) ;; esac
+    rs_parts=""
+}
 op_restore() {
     dir=$1; shift
     [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
@@ -518,6 +526,8 @@ op_restore() {
         case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) fail "$p holds the backup itself: copy it to the SD card first" ;; esac
     done
     say "ok all files match"
+    had=$(awk '$2 == "/cache" || $2 == "/data" {printf "%s ", $2}' /proc/mounts)
+    rs_parts="$*"   # (restore_open runs when rb-do ends too: after a write that failed)
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
         RB_IDENTITY_OK=1 guard $d    # a restore of the phone's own backup may write identity partitions
@@ -539,6 +549,7 @@ op_restore() {
         [ "$(sha_of_dev $d $sz)" = "$want" ] || fail "$p reads back differently"
         say "ok $p written and read back"
     done
+    restore_open
     say "done $# partitions restored"
 }
 
@@ -2671,7 +2682,7 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    trap 'links_back; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    rs_parts=""; trap 'links_back; restore_open; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
