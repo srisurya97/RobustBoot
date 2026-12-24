@@ -1,7 +1,7 @@
 # A mainline kernel for RobustBoot (analysis, 2026-12-19)
 
 **Status 2026-12-23**: official Linux **7.4** starts on santoni from RAM (`fastboot boot`) with the same RobustBoot as 4.19.
-Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, which is Linus's v7.4 and ours on top
+Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/RobustBoot-linux, which is Linus's v7.4 and ours on top
 (`robustboot-mainline` there always has the newest; its history begins with 7.1.3 on the msm89x7 fork). Kernel: `families/xiaomi/mi8937/kernel-mainline/build.sh`
 (needs the Docker image of the Dockerfile there: Linux has Android's Binder only in Rust now). Image:
 `tools/host/build.sh mainline` (`tools/host/build.sh 4.19` for the releases' kernel): the kernel is chosen by name.

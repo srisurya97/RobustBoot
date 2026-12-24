@@ -62,7 +62,7 @@ Then `tools/host/build.sh mainline` or `tools/host/build.sh 4.19`.
 
 ## Branches and releases
 Work for one Linux version has a branch of the same name here and in the kernel repository
-([srisurya97/linux](https://github.com/srisurya97/linux)); each repository has one main branch it goes into:
+([srisurya97/RobustBoot-linux](https://github.com/srisurya97/RobustBoot-linux)); each repository has one main branch it goes into:
 
 | | Main branch: tested, released | Work, now | Also there |
 |---|---|---|---|
