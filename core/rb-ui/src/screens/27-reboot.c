@@ -39,6 +39,47 @@ static void start_default_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_BOOTING);
 }
 
+/* ---------- Fastbootd (rb-do.sh fastbootd, core/rb-fastbootd): fastboot next to adb, while this screen is open ---------- */
+#define FB_ON "/tmp/rb-fastbootd.on"
+static lv_timer_t *fb_timer;
+static long fb_seen;
+static void fb_tick(lv_timer_t *t) {   /* what the computer asked for appears by itself */
+    if (current != SCR_FASTBOOT) { lv_timer_delete(t); fb_timer = NULL; return; }
+    long now = file_size("/tmp/rb-fastbootd.log") + (access(FB_ON, F_OK) == 0 ? 1 : 0);
+    if (now != fb_seen) lv_async_call(go_now, (void *)(intptr_t)SCR_FASTBOOT);
+}
+static void fb_switch_cb(lv_event_t *e) {
+    bool on = lv_event_get_user_data(e) != NULL;
+    op_run(on ? SCR_FASTBOOT : SCR_REBOOT, "fastbootd", on ? "on" : "off", NULL);
+    op_quick = true;
+}
+static lv_obj_t *build_fastboot(void) {
+    lv_obj_t *s = scroll_screen("Fastbootd", SCR_REBOOT);
+    bool on = !live || access(FB_ON, F_OK) == 0;
+    lv_obj_t *c = card(s), *r = row(c, 12);
+    text(r, LV_SYMBOL_USB, &lv_font_montserrat_28, on ? C_GREEN : C_MUTED);
+    text(r, on ? "fastboot is on" : "fastboot is off", &lv_font_montserrat_28, C_TEXT);
+    spacer(r);
+    if (on) chip(r, ADB.usb_cable || !live ? LV_SYMBOL_OK " Computer connected" : "No cable", ADB.usb_cable || !live ? C_GREEN : C_MUTED);
+    if (on) {
+        lv_obj_t *k = box(c, C_BG, 12);
+        lv_obj_set_size(k, LV_PCT(100), LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_all(k, 16, 0);
+        wrap_text_as_is(k, "fastboot devices\nfastboot flash system system.img\nfastboot getvar all", &lv_font_montserrat_24, C_ACCENT);
+    }
+    wrap_text(c, "For any computer with fastboot, over the cable; adb stays on. What a computer flashes is checked like everything "
+              "here: the bootloader and this phone's identity are refused, and recovery takes only RobustBoot.",
+              &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *b = button(s, on ? LV_SYMBOL_CLOSE "  Switch off" : LV_SYMBOL_PLAY "  Switch on", on ? C_CARD : C_ACCENT, on ? C_TEXT : 0xffffff, 80);
+    lv_obj_add_event_cb(b, fb_switch_cb, LV_EVENT_CLICKED, on ? NULL : (void *)1);
+    if (live) {
+        fb_seen = file_size("/tmp/rb-fastbootd.log") + (on ? 1 : 0);
+        if (on) log_card(s, "/tmp/rb-fastbootd.log", 0, 20, NULL);
+        if (!fb_timer) fb_timer = lv_timer_create(fb_tick, 500, NULL);
+    }
+    return s;
+}
+
 static lv_obj_t *build_reboot(void) {
     lv_obj_t *s = scroll_screen("Reboot", SCR_HOME);
     char t[160];
@@ -63,7 +104,9 @@ static lv_obj_t *build_reboot(void) {
     if (rb_in_boot())   /* the recovery partition: its own RobustBoot */
         reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", "RobustBoot from the recovery partition",
                               C_ACCENT), "reboot,recovery");
-    reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "fastboot mode", C_ACCENT), "reboot,bootloader");
+    reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "The bootloader's own fastboot", C_ACCENT), "reboot,bootloader");
+    on_tap(reboot_item(s, LV_SYMBOL_USB, "Fastbootd", "fastboot in RobustBoot, no restart: also the partitions inside super",
+                       C_ACCENT), SCR_FASTBOOT);
     reboot_to(reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT), "shutdown,");
     reboot_to(reboot_item(s, LV_SYMBOL_WARNING, "Emergency download (EDL)",
                           "Qualcomm 9008, for unbricking", C_RED), "reboot,edl");

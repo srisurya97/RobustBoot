@@ -166,6 +166,13 @@ static int powerctl(const char *how) {   /* sys.powerctl: "reboot,<reason>", "re
     const char *r = "";
     if (!strncmp(how, "shutdown", 8)) r = "poweroff";
     else if (!strncmp(how, "reboot,", 7)) r = how + 7;
+    if (!strcmp(r, "fastboot")) {   /* as Android does it: a word in misc, then recovery (rb-ui-start.sh reads it) */
+        static const char w[32] = "boot-fastboot";
+        int fd = open("/dev/block/by-name/misc", O_WRONLY | O_CLOEXEC);
+        if (fd < 0 || pwrite(fd, w, sizeof w, 0) != sizeof w || fsync(fd)) perror("misc");
+        if (fd >= 0) close(fd);
+        r = "recovery";
+    }
     execl("/rb/bin/rb-reboot", "rb-reboot", *r ? r : "", (char *)NULL);
     perror("rb-reboot");
     return 1;

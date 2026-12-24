@@ -319,7 +319,7 @@ Next (development):
 - [ ] Edit screen: preview with two systems (the not-default case); boot menu "set as default" by long press (maybe)
 - [ ] remaining TWRP mentions in docs (ARCHITECTURE, RECOVERY-IMAGE, TWRP-PARITY) and comments; recovery-shell facts
   that changed (busybox sh now, no mksh)
-- [ ] fastbootd (dropped with TWRP): decide if wanted
+- [x] fastbootd: its own program (core/rb-fastbootd), next to adb; USB still to be tried on a phone
 - [x] 2026-12-19 GPL source: https://github.com/srisurya97/kernel_msm-4.19/tree/robustboot (pinned commit + patch +
   .config; `KERNEL_SOURCE_PUBLISHED` in family.env). Was: fork Mi-Thorium/kernel_msm-4.19 under the project's GitHub account, commit our
   patch there on a `robustboot` branch, point `KERNEL_GIT`/`KERNEL_REV` at it, and link it in release notes (kernel

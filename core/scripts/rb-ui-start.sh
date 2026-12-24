@@ -20,6 +20,15 @@ if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" 
     /rb/bin/busybox dd if=/dev/zero of=$MISC bs=64 seek=1 count=12 conv=notrunc,fsync 2>/dev/null
     slog "bootloader message cleared: the next restart starts boot, not recovery"
 fi
+# "adb reboot fastboot" (Android's, or ours: rb-props): recovery is to come up with fastboot on
+if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" = "boot-fastboot" ]; then
+    /rb/bin/busybox dd if=/dev/zero of=$MISC bs=32 count=1 conv=notrunc,fsync 2>/dev/null
+    : > /tmp/rb-want-fastboot; slog "fastboot was asked for"
+    # before anything else that takes its time (the unlock of /data waits for it below)
+    ( i=0; while [ $i -lt 60 ] && [ -z "$(cat /config/usb_gadget/g1/UDC 2>/dev/null)" ]; do sleep 0.5; i=$((i + 1)); done
+      sh /system/bin/rb-do.sh fastbootd on >/dev/null 2>&1; slog "fastboot: $(tail -1 /tmp/rb-op.status)" ) &
+    FBP=$!
+fi
 echo "15 starting RobustBoot" > $ST
 slog "CPU: $(cat /sys/devices/system/cpu/online) online"   # (rb-init.sh: every core, ondemand)
 # /cache first: the splash is drawn in the accent saved there
@@ -117,7 +126,8 @@ if [ -z "$UP" ] && [ "$(k_unlock_mode)" != manual ] && [ -x /rb/unlock/rb-unlock
      grep -lq '^uses=.*:meta' /cache/robustboot/items/*/item 2>/dev/null; }; then
     slog "unlocking /data in the background"
     touch /tmp/rb-unlocking   # rb-ui shows "Unlocking" while it is there
-    ( sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
+    ( [ -z "$FBP" ] || while kill -0 $FBP 2>/dev/null; do sleep 0.5; done
+      sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
 fi
 # 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
 #    If rb-ui ever exits (a crash), it is started again: at once the first times, then every 10 s (adb stays up

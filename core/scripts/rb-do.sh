@@ -2228,6 +2228,56 @@ op_usb_drive() {
     *) fail "usage: usb-drive on|off" ;;
     esac
 }
+# fastbootd (core/rb-fastbootd): a second function on the cable, next to adb. on | off
+FBD=/dev/usb-ffs/fastboot; FBO=/tmp/rb-fastbootd.on
+fbd_gone() {   # its function out of the gadget: with nobody behind it the whole gadget, adb too, would stop
+    usb_detach
+    for _p in $(pidof rb-fastbootd); do kill $_p 2>/dev/null; done
+    rm -f $UDG/configs/b.1/f3; $BB umount $FBD 2>/dev/null; rmdir $UDG/functions/ffs.fastboot 2>/dev/null
+    rm -f $FBO /tmp/rb-fastboot.img; usb_attach
+}
+op_fastbootd() {
+    trap '' HUP PIPE; exec </dev/null
+    case $1 in
+    on)
+        say "title fastboot"
+        [ -d $UDG ] || fail "no USB gadget (is adb running?)"
+        [ -e $FBO ] && pidof rb-fastbootd >/dev/null && { say "done fastboot is on already"; return; }
+        say "step Adding it to the cable"
+        fbd_gone; usb_detach; : > /tmp/rb-fastbootd.log
+        if ! { mkdir -p $UDG/functions/ffs.fastboot $FBD && $BB mount -t functionfs fastboot $FBD; } 2>>$LOG; then fbd_gone; fail "this kernel has no room for a second USB function"; fi
+        # as much at a time as memory allows; the computer cuts a larger image into pieces by itself
+        _m=$(awk '/^MemAvailable/ {m = int($2 / 1024 / 3); print (m > 512 ? 512 : m < 32 ? 32 : m)}' /proc/meminfo)
+        RB_FASTBOOT_MAX=$(printf '0x%x' $((_m * 1048576))) $BB setsid $B/rb-fastbootd usb $FBD </dev/null >> $LOG 2>&1 &
+        _i=0; while [ ! -e $FBD/ep2 ] && [ $_i -lt 30 ]; do sleep 0.1; _i=$((_i + 1)); done
+        if [ ! -e $FBD/ep2 ] || ! ln -s $UDG/functions/ffs.fastboot $UDG/configs/b.1/f3 2>>$LOG; then fbd_gone; fail "fastboot did not start (see the log)"; fi
+        : > $FBO; usb_attach
+        say "done fastboot is on, next to adb" ;;
+    off) say "title fastboot"; fbd_gone; say "done fastboot is off" ;;
+    *) fail "usage: fastbootd on|off" ;;
+    esac
+}
+# The partitions inside super, for fastboot: create|resize <name> <bytes>, delete <name>, flash <name> <image>, new <super_empty>
+op_lp() {
+    _s=$(super_part); sd_=$(dev_of "$_s") || fail "this phone has no super"
+    guard $sd_; w_=$1; n=$2
+    say "title Partitions in $_s"
+    say "step Letting go of them"; super_unmap; : > /tmp/rb-super-open   # (mapped again when rb-do ends: super_back)
+    case $w_ in
+    create|resize|delete) say "step $w_ $n"; run $RBLP $w_ $sd_ "$n" $3 || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"
+        case $w_ in create) say "done $n made" ;; resize) say "done $n resized" ;; *) say "done $n deleted" ;; esac ;;
+    new) run $RBLP init-from $sd_ "$2" || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"; say "done $_s has the new, empty layout" ;;
+    flash)
+        run $RBLP map $sd_ "" rw || fail "the partitions do not map"
+        d=$(readlink -f /dev/block/mapper/$n); [ -b "$d" ] || fail "$n has no size yet"
+        sz=$(stat -c %s "$3"); sp=""
+        [ "$($BB od -An -tx4 -N4 "$3" | tr -d ' ')" = ed26ff3a ] && { sp=1; sz=$($B/rb-simg size "$3" 2>>$LOG) || fail "a damaged sparse image"; }
+        [ "$sz" -le "$(size_of $d)" ] || fail "the image is $sz bytes, $n only $(size_of $d)"
+        say "step Writing $n, then comparing"; $BB blockdev --setrw $d 2>/dev/null
+        if [ -n "$sp" ]; then run $B/rb-simg write "$3" $d || fail "$(tail -1 $LOG)"; else write_verify "$3" $d; fi
+        say "done $n written and read back" ;;
+    esac
+}
 op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with files, at the storage path
     case $1 in
     sd)  mp=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env); what="SD card" ;;
@@ -2426,8 +2476,9 @@ op_wipe_part() {
     f=$(fs_of $d); unmount_dev $d
     case $f in
     ext4|f2fs|vfat|exfat) say "step Quick format, $f"; mkfs_on $d $f "$1" || fail "mkfs failed (see the log)" ;;
-    "") [ $(size_of $d) -le 67108864 ] || fail "raw partitions over 64 MiB are not zeroed here"
-        say "step Zeroing (raw data)"; run dd if=/dev/zero of=$d bs=1048576 conv=fsync
+    "") say "step Zeroing (raw data)"; _z=$(size_of $d)   # with its size: past the end dd would report an error
+        track $_z $BB dd if=/dev/zero of=$d bs=1048576 count=$_z iflag=count_bytes conv=fsync || fail "write failed"
+        echo 3 > /proc/sys/vm/drop_caches; say "step Zeroing (checking)"
         [ "$($BB tr -d '\000' < $d | head -c 1 | wc -c)" = 0 ] || fail "not all zero after writing" ;;
     *) fail "unknown filesystem $f" ;;
     esac
@@ -2734,7 +2785,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2769,6 +2820,8 @@ install-zip) [ $# = 1 ] || fail "usage: install-zip <plan file>"; op_install_zip
 mount) op_mount "$1" ;;
 mount-storage) op_mount_storage "$1" ;;
 usb-drive) op_usb_drive "$1" ;;
+fastbootd) op_fastbootd "$1" ;;
+lp) [ $# -ge 2 ] || fail "usage: lp create|resize|delete|flash|new ..."; op_lp "$@" ;;
 unmount) op_unmount "$1" ;;
 repair) op_repair "$1" ;;
 grow) op_grow "$1" ;;
