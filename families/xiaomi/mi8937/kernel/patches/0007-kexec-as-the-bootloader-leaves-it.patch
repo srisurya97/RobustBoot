@@ -1,0 +1,101 @@
+kexec: the power chip's channel closed, the CPU clusters on the bootloader's clock (RobustBoot profile only)
+
+What the bootloader leaves and this kernel did not: the 3.18 kernels waited for ever for the RPM to answer
+(msm_rpm_dev_probe), then stopped dead in clock_a53_probe, which reprograms the PLL a cluster ran on. The same is done in
+the mainline kernel (smd-rpm, apcs-msm8916).
+
+diff --git a/drivers/clk/qcom/clk-cpu-sdm_legacy.c b/drivers/clk/qcom/clk-cpu-sdm_legacy.c
+index dd8bbc51b..d4681b7b8 100644
+--- a/drivers/clk/qcom/clk-cpu-sdm_legacy.c
++++ b/drivers/clk/qcom/clk-cpu-sdm_legacy.c
+@@ -12,6 +12,7 @@
+ #include <linux/regmap.h>
+ #include <dt-bindings/clock/qcom,cpu-sdm.h>
+ #include <linux/suspend.h>
++#include <linux/kexec.h>
+ #include <linux/slab.h>
+ #include <linux/pm_qos.h>
+ #include <soc/qcom/pm.h>
+@@ -1170,8 +1171,33 @@ static int cpucc_driver_probe(struct platform_device *pdev)
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_KEXEC_CORE
++/*
++ * kexec: both clusters go back to GPLL0 (400 MHz), where the bootloader leaves
++ * them. The 3.18 kernels reprogram the CPU PLLs while they start, and the phone
++ * stops dead when a cluster still runs on one. cpufreq is suspended by now.
++ */
++static void cpucc_driver_shutdown(struct platform_device *pdev)
++{
++	struct clk_regmap_mux_div *mux[] = { &apcs_mux_c1_clk, &apcs_mux_c0_clk };
++	u32 src, div;
++	int i;
++
++	if (!kexec_in_progress)
++		return;
++	for (i = 0; i < ARRAY_SIZE(mux); i++)
++		if (mux[i]->clkr.regmap &&
++		    !mux_div_get_src_div(mux[i], &src, &div) &&
++		    src != mux[i]->safe_src)
++			mux_div_set_src_div(mux[i], mux[i]->safe_src, 3);
++}
++#endif
++
+ static struct platform_driver cpu_clk_driver = {
+ 	.probe = cpucc_driver_probe,
++#ifdef CONFIG_KEXEC_CORE
++	.shutdown = cpucc_driver_shutdown,
++#endif
+ 	.driver = {
+ 		.name = "qcom-cpu-sdm",
+ 		.of_match_table = match_table,
+diff --git a/drivers/rpmsg/rpm-smd.c b/drivers/rpmsg/rpm-smd.c
+index a61c72bfc..ea099470c 100644
+--- a/drivers/rpmsg/rpm-smd.c
++++ b/drivers/rpmsg/rpm-smd.c
+@@ -30,6 +30,7 @@
+ #include <linux/of_platform.h>
+ #include <linux/rbtree.h>
+ #include <linux/suspend.h>
++#include <linux/kexec.h>
+ #include <soc/qcom/rpm-notifier.h>
+ #include <soc/qcom/rpm-smd.h>
+ #include <linux/rpmsg.h>
+@@ -1643,6 +1644,26 @@ static void qcom_smd_rpm_remove(struct rpmsg_device *rpdev)
+ 	of_platform_depopulate(&rpdev->dev);
+ }
+ 
++#ifdef CONFIG_KEXEC_CORE
++/*
++ * kexec: the channel is closed as the RPM expects it. The 3.18 kernels wait for
++ * ever for the RPM to open a channel that was never closed. Requests that still
++ * come are then answered as in standalone mode: with success, and not sent.
++ */
++static void qcom_smd_rpm_shutdown(struct device *dev)
++{
++	struct rpmsg_device *rpdev = container_of(dev, struct rpmsg_device,
++						  dev);
++
++	if (!kexec_in_progress || standalone || !rpdev->ept)
++		return;
++	standalone = true;
++	msleep(20);	/* what is on its way still gets its answer */
++	rpmsg_destroy_ept(rpdev->ept);
++	rpdev->ept = NULL;
++}
++#endif
++
+ static struct rpmsg_device_id rpmsg_driver_rpm_id_table[] = {
+ 	{ .name	= "rpm_requests" },
+ 	{ },
+@@ -1656,6 +1677,9 @@ static struct rpmsg_driver qcom_smd_rpm_driver = {
+ 	.drv  = {
+ 		.name  = "qcom_rpm_smd",
+ 		.owner = THIS_MODULE,
++#ifdef CONFIG_KEXEC_CORE
++		.shutdown = qcom_smd_rpm_shutdown,
++#endif
+ 	},
+ };
+ 

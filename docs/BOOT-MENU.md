@@ -79,10 +79,21 @@ Tested on santoni 2026-12-23 with EvoX (4.19.325), three starts each from Robust
 finished after 54-60 s, lock screen drawn, screen off and on, Wi-Fi on, no display fault in the log; boot and recovery
 had the same sha256 before and after each. Not tried: a SIM, a day of use, ugg.
 
-**Not yet: Sailfish (3.18.102).** Its kernel resets without a log (its device tree has no ramoops) and the menu comes back
-and waits for a choice. It stays in the menu (not blocked: the user's choice). First lead, not tested: kexec puts
-it at 0x24080000, 64 MiB above the start of RAM, because 0x21a00000 is marked reserved by the running kernel; an image
-header with flags 0, as this one, asks for the start of RAM.
+**Old kernels (3.18), since 2026-12-24.** The rule is the same for every system: hand the phone over as the bootloader
+would. Newer kernels forgive a difference, the 3.18 ones do not. Three were left, found with Sailfish OS (3.18.102):
+
+| What was seen | Cause | Now |
+|---|---|---|
+| (found first, may not have mattered alone) the kernel lay 64 MiB above the start of RAM | kexec keeps off what the running kernel lists as reserved, its own inside too; a kernel before 4.6 loses the memory below itself | `rb-kexec-boot.sh` gives kexec the list without them when the kernel's header asks for the start of RAM |
+| it waits for ever in `msm_rpm_dev_probe` | the channel to the RPM (power and clocks) was still open: 3.18 waits for it to be opened | closed at the jump (mainline: `smd-rpm`; 4.19: patch 0007) |
+| it stops dead in `clock_a53_probe` | it reprograms the CPU PLLs, and a cluster still ran on one | both clusters go to GPLL0 at the jump, where the bootloader leaves them (mainline: `apcs-msm8916`; 4.19: patch 0007) |
+
+Tested on santoni from both kernels: Sailfish OS 2.1.4 up to its home screen, Wi-Fi up, 18 to 20 s after the tap; InfinityX
+(4.19) three starts from mainline and two from 4.19, as before.
+
+How such a thing is found: `ramoops.mem_address=... ramoops.console_size=...` on the next kernel's command line gives it an
+uncached log in memory that RobustBoot has reserved; after the reset it is read with a kernel built without
+STRICT_DEVMEM. (`__log_buf` survives too, but its last lines are still in the CPU's cache: they mislead.)
 
 **A fresh start.** After /data was unlocked or Wi-Fi was on, RobustBoot writes the choice to `/cache/robustboot/start-next`,
 restarts itself and starts the system first thing. At power-up remembered Wi-Fi waits until the menu is left for Home.
