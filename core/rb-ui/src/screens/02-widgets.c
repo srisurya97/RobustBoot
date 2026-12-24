@@ -195,23 +195,28 @@ static void kb_shift_once(lv_event_t *e) {   /* Shift is for one letter, as on a
     const char *t = lv_buttonmatrix_get_button_text(kb, lv_buttonmatrix_get_selected_button(kb));
     if (t && t[0] >= 'A' && t[0] <= 'Z' && !t[1]) lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
 }
-/* at the bottom of a column screen, typing into ta; Enter sends ta's READY */
-static lv_obj_t *keyboard(lv_obj_t *s, lv_obj_t *ta) {
-    bool grows = false;   /* something above takes the free height already (the terminal's output) */
-    for (uint32_t i = 0; i < lv_obj_get_child_count(s); i++) grows |= lv_obj_get_style_flex_grow(lv_obj_get_child(s, i), 0) > 0;
-    if (!grows) spacer(s);
+/* the keys, their look and their size; what a key does is up to the caller */
+static lv_obj_t *keyboard_bare(lv_obj_t *s, int h, int pad, int rows) {
     lv_obj_t *kb = lv_keyboard_create(s);
     lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_LOWER, KB_LOWER, KB_CTRL);
     lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_TEXT_UPPER, KB_UPPER, KB_CTRL);
     lv_keyboard_set_map(kb, LV_KEYBOARD_MODE_SPECIAL, KB_SYMBOLS, KB_CTRL_SYM);
     lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
     lv_keyboard_set_popovers(kb, true);
-    lv_obj_set_size(kb, LV_PCT(100), 540);
-    lv_obj_set_style_pad_all(kb, 6, 0);
-    lv_obj_set_style_pad_row(kb, 10, 0);
+    lv_obj_set_size(kb, LV_PCT(100), h);
+    lv_obj_set_style_pad_all(kb, pad, 0);
+    lv_obj_set_style_pad_row(kb, rows, 0);
     lv_obj_set_style_pad_column(kb, 6, 0);
     lv_obj_set_style_radius(kb, 10, LV_PART_ITEMS);
     lv_obj_set_style_text_font(kb, &lv_font_montserrat_28, 0);
+    return kb;
+}
+/* at the bottom of a column screen, typing into ta; Enter sends ta's READY */
+static lv_obj_t *keyboard(lv_obj_t *s, lv_obj_t *ta) {
+    bool grows = false;   /* something above takes the free height already (the terminal's output) */
+    for (uint32_t i = 0; i < lv_obj_get_child_count(s); i++) grows |= lv_obj_get_style_flex_grow(lv_obj_get_child(s, i), 0) > 0;
+    if (!grows) spacer(s);
+    lv_obj_t *kb = keyboard_bare(s, 540, 6, 10);
     lv_obj_add_event_cb(kb, kb_shift_once, LV_EVENT_VALUE_CHANGED, NULL);
     lv_keyboard_set_textarea(kb, ta);
     return kb;

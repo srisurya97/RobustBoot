@@ -28,5 +28,6 @@ it never ships them.
 ## Changes
 - A refactor must not change outputs: compare the kernel `.config` and the preview PNGs before and after.
 - A new screen goes in `core/rb-ui/src/screens/NN-name.c` and one `#include` line in `ui.c`.
+- After a change to an operation (`core/scripts/`): `tools/sim/run.sh <image> <vendor/codename>` must say 0 failed.
 - Every button does the real thing: no placeholder actions in the UI.
 - Commit messages say what changed and why; mention which phone it was tested on, and how.

@@ -1,5 +1,5 @@
 #!/bin/bash
-# RobustBoot's operations on a simulated phone (ugg's 48 partitions on a loop disk), with an image's real contents: finds
+# RobustBoot's operations on a simulated phone (48 partitions, as on an eMMC phone, on a loop disk), with an image's real contents: finds
 # script mistakes without a phone; screens on the panel, touch, Wi-Fi and the unlock it cannot test.
 # In a privileged container of robustboot-kernel:1 with gdisk: /v = a volume, /v/current = the path of the unpacked ramdisk.
 R=$(cat /v/current); W=$(mktemp -d /v/sim.XXXX); cd $W
@@ -12,7 +12,7 @@ L=$(losetup -fP --show disk); C=$(losetup -fP --show card)
 for m in proc sys dev; do mount --rbind /$m $R/$m; done; mount -t tmpfs t $R/tmp; mkdir -p $R/dev/block/by-name 2>/dev/null
 b=$(basename $L); for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); true; done
 mkdir -p /dev/block/by-name; for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); ln -sf /dev/$p /dev/block/$p; n=$(sgdisk -i $(cat $d/partition) disk | sed -n "s/^Partition name: '\(.*\)'/\1/p"); ln -sf /dev/block/$p /dev/block/by-name/$n; done; ls /dev/block/by-name | wc -l; ln -sf $C /dev/block/$(basename $C)
-cp $R/rb/devices/ugg/device.env $R/rb/device.env; cp $R/rb/devices/ugg/partitions.conf $R/rb/partitions.conf; cp $R/rb/devices/ugg/model.txt $R/rb/model.txt 2>/dev/null
+cp $R/rb/devices/$SIM_DEVICE/device.env $R/rb/device.env; cp $R/rb/devices/$SIM_DEVICE/partitions.conf $R/rb/partitions.conf; cp $R/rb/devices/$SIM_DEVICE/model.txt $R/rb/model.txt 2>/dev/null
 cat > $R/tmp/t.sh <<'T'
 export PATH=/rb/bin:/system/bin; D="sh /system/bin/rb-do.sh"; BY=/dev/block/by-name
 t() { n=$1; shift; rm -f /tmp/rb-op.status /tmp/rb-op.lock; if "$@" >/tmp/out 2>&1; then r=0; else r=1; fi; if [ "$WANT" = no ]; then [ $r = 1 ] && r=0 || r=1; fi; [ $r = 0 ] && echo "ok    $n: $(tail -1 /tmp/rb-op.status | cut -c1-100)" || { echo "FAIL  $n: $(tail -3 /tmp/rb-op.status | tr '\n' '|') $(tail -2 /tmp/out)"; }; }

@@ -113,6 +113,7 @@ chmod 755 "$R"/rb/init/*.sh
 for s in rb-kernel.sh rb-clock.sh rb-fastboot.sh rb-saved.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
+mkdir -p "$R/system/bin/rb-do.d"; cp core/scripts/rb-do.d/*.sh "$R/system/bin/rb-do.d/"; chmod 644 "$R"/system/bin/rb-do.d/*.sh   # rb-do.sh reads them
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
 K=core/scripts/keys/ubports-archive-master.tar.xz   # the name rb-do.sh looks for; .gitignore leaves archives out of Git
 [ -s $K ] || { echo "$K is missing. It is UBports' public key ring:"; echo "  curl -fo $K https://system-image.ubports.com/gpg/archive-master.tar.xz"; exit 1; }
@@ -136,11 +137,10 @@ cp "$UNLOCK_BIN_DIR/rb-props-shim.so" "$U/" || { echo "decrypt module: missing $
 cp "$UNLOCK_BIN_DIR/rb-km" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-km"; exit 1; }
 cp "$UNLOCK_BIN_DIR/rb-gk" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-gk"; exit 1; }
 cp "$UNLOCK_BIN_DIR/rb-sp" "$U/"           || { echo "decrypt module: missing $UNLOCK_BIN_DIR/rb-sp"; exit 1; }
-[ -f "$UNLOCK_BIN_DIR/rb-ks" ] && cp "$UNLOCK_BIN_DIR/rb-ks" "$U/"
 cp core/unlock/rb-unlock-env.sh "$U/"; cp core/unlock/VERSION "$U/VERSION"
-chmod 755 "$U/busybox" "$U/rb-unlock-env.sh" "$U/rb-km" "$U/rb-sp" "$U/rb-gk"; [ -f "$U/rb-ks" ] && chmod 755 "$U/rb-ks"
+chmod 755 "$U/busybox" "$U/rb-unlock-env.sh" "$U/rb-km" "$U/rb-sp" "$U/rb-gk"
 chmod 644 "$U/rb-props-shim.so" "$U/VERSION"
-( cd "$U"; files="busybox rb-dmkey rb-fskey rb-sp rb-gk rb-props-shim.so rb-km rb-unlock-env.sh VERSION"; [ -f rb-ks ] && files="$files rb-ks"; sha256 $files > manifest.sha256 )
+( cd "$U"; files="busybox rb-dmkey rb-fskey rb-sp rb-gk rb-props-shim.so rb-km rb-unlock-env.sh VERSION"; sha256 $files > manifest.sha256 )
 
 # Files the family adds to the ramdisk (families/<id>/rootfs/, at the same path): the ROM's fstab (mount points for
 # rb-do), anything else every member needs. Its Wi-Fi configuration goes to /rb/wifi.
