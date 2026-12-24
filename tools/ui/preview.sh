@@ -21,7 +21,7 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   echo "os_name=${OS:-Android}"; echo "recovery_name=TWRP (recovery partition)"
   echo "today=$(date +%F)"
   echo "dest_info=SD card: 21.4 GiB free (demo). Internal storage is /data/media: usable once /data is unlocked."
-  echo "battery=78"; echo "time=14:32"                                                  # demo
+  echo "battery=78"; echo "cpu_temp=41"; echo "time=14:32"                                                  # demo
   # adb as the phone would report it (live on the phone; demo here): USB on, wireless on, two computers
   echo "adb_usb=connected"; echo "adb_tcp_port=5555"; echo "adb_secure=0"; echo "adb_port=5555"
   echo "wifi_ip=192.168.1.11"; echo "adb_peer=192.168.1.20:50412"; echo "adb_peer=192.168.1.34:41877"   # demo
@@ -30,6 +30,8 @@ OS=$(sed -n 's/^\[ro.lineage.build.version\]: \[\(.*\)\]/LineageOS \1/p' "$BK/me
   # Wi-Fi (demo): connected, four networks found, one saved
   echo "wifi_state=connected Home-5G|192.168.1.11"; echo "wifi_saved_demo=Home-5G"
   echo "wifi_net=-46|1|Home-5G"; echo "wifi_net=-61|1|Home"; echo "wifi_net=-74|0|Cafe Guest"; echo "wifi_net=-83|1|Neighbour"
+  echo "data_locked=${DATA_LOCKED:-}"   # e.g. "0 screen lock pattern": the unlock screen for that lock
+  [ -z "${ANDROID_LOCK:-}" ] || echo "demo_android_lock=$ANDROID_LOCK"
   echo "demo_done=6"; echo "byname=$BYNAME"; echo "super_name=$SUPER_METADATA_PART"; echo "timezone=$(date +%Z)"
   echo "boot_kernel=$(sed -n 's/^\[ro.kernel.version\]: \[\(.*\)\]/\1/p' "$BK/meta/getprop.txt" 2>/dev/null | head -1)"
   # Boot menu. The LineageOS entry's kernel version is read from the backed-up boot.img; where the entries are
@@ -102,7 +104,7 @@ for l in open(m+'/gpt-table.txt'):
     print(f'dpart={f[0]}|{f[1]}|{st*512}|{n*512}|{fs(f[1])}')
 print('disk=mmcblk1|SD card|7948206080'); print('dpart=mmcblk1p1||1048576|7947157504|vfat')   # demo
 PY
-  echo "bootmenu_show=always"; echo "bootmenu_wait=5"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
+  echo "bootmenu_show=always"; echo "bootmenu_wait=30"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
   echo "boot_holds=robustboot|0.1.0 2612140930|differs|0.1.0 2612151030"   # demo: recovery was updated
   echo "lock=0"; echo "lock_timeout=60"; echo "lock_pin_demo=1234"   # demo PIN; rbd keeps a salted hash
   # the backed-up boot image's real size (header + page-aligned kernel and ramdisk), for the "not installed yet" model

@@ -239,7 +239,63 @@ static int wifi_state(char *detail, int len) {
          : !strncmp(l, "off", 3) ? 0 : 1;
 }
 
-/* Status bar: title on the left; adb, battery, clock on the right */
+/* The hottest CPU sensor in degrees, 0 when the kernel shows none. Their files are looked up once: a kernel lists dozens
+ * of zones, and reading some of them (chargers, radios) is slow. */
+static int cpu_temp(void) {
+    static char zone[12][64];
+    static int n = -1;
+    char p[64], l[32];
+    if (!live) return rb_get_int("cpu_temp", 0);
+    if (n < 0) {
+        n = 0;
+        for (int i = 0; i < 100 && n < 12; i++) {
+            snprintf(p, sizeof p, "/sys/class/thermal/thermal_zone%d/type", i);
+            if (rb_read_line(p, l, sizeof l)) break;
+            if (strstr(l, "cpu")) snprintf(zone[n++], sizeof zone[0], "/sys/class/thermal/thermal_zone%d/temp", i);
+        }
+    }
+    int max = 0;
+    for (int i = 0; i < n; i++) {
+        if (rb_read_line(zone[i], l, sizeof l)) continue;
+        int t = atoi(l);
+        if (t > 1000) t /= 1000;   /* thousandths, or whole degrees on older kernels */
+        if (t > max && t < 150) max = t;
+    }
+    return max;
+}
+/* The status bar's own values, brought up to date every few seconds without redrawing the screen */
+static lv_obj_t *sb_temp, *sb_bat, *sb_clock;
+static lv_timer_t *sb_timer;
+static void label_to(lv_obj_t *l, const char *t) { if (l && strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
+static void sb_gone(lv_event_t *e) {
+    lv_obj_t *o = lv_event_get_target(e);
+    if (o == sb_temp) sb_temp = NULL;
+    if (o == sb_bat) sb_bat = NULL;
+    if (o == sb_clock) sb_clock = NULL;
+}
+static void sb_update(lv_timer_t *t) {
+    (void)t;
+    char b[48], cap[16];
+    int c = cpu_temp();
+    if (sb_temp) {
+        snprintf(b, sizeof b, "%d\xC2\xB0", c);
+        label_to(sb_temp, c ? b : "");
+        lv_obj_set_style_text_color(sb_temp, lv_color_hex(c >= 80 ? C_RED : c >= 70 ? C_AMBER : C_TEXT), 0);
+    }
+    int bat = rb_get_int("battery", 0);   /* on the phone the kernel's own fuel gauge, the same file the Battery add-on shows */
+    if (live && !rb_read_line(rb_get("battery_file", "/sys/class/power_supply/battery/capacity"), cap, sizeof cap)) bat = atoi(cap);
+    snprintf(b, sizeof b, "%s %d%%", bat > 75 ? LV_SYMBOL_BATTERY_FULL : bat > 50 ? LV_SYMBOL_BATTERY_3
+                          : bat > 25 ? LV_SYMBOL_BATTERY_2 : LV_SYMBOL_BATTERY_1, bat);
+    label_to(sb_bat, b);
+    if (live) {
+        time_t now = time(NULL);
+        struct tm tm;
+        localtime_r(&now, &tm);
+        strftime(b, sizeof b, "%H:%M", &tm);
+        label_to(sb_clock, b);
+    }
+}
+/* Status bar: title on the left; adb, temperature, battery, clock on the right */
 static void nav_back_cb(lv_event_t *e);
 static lv_obj_t *back_btn;   /* the top-left Back: taken away again where the bar at the bottom has one (add_nav_bar) */
 static void status_bar(lv_obj_t *s, const char *title, int back) {
@@ -269,13 +325,12 @@ static void status_bar(lv_obj_t *s, const char *title, int back) {
     int ws = wifi_state(NULL, 0);
     if (ws > 0) on_tap(text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_24, ws == 3 ? C_GREEN : C_MUTED), SCR_WIFI);
     if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, &lv_font_montserrat_24, C_TEXT);
-    int bat = rb_get_int("battery", 0);
-    char cap[16];   /* on the phone the kernel's own fuel gauge, the same file the Battery add-on shows */
-    if (live && !rb_read_line(rb_get("battery_file", "/sys/class/power_supply/battery/capacity"), cap, sizeof cap))
-        bat = atoi(cap);
-    char b[48];
-    snprintf(b, sizeof b, "%s %d%%", bat > 75 ? LV_SYMBOL_BATTERY_FULL : bat > 50 ? LV_SYMBOL_BATTERY_3
-                          : bat > 25 ? LV_SYMBOL_BATTERY_2 : LV_SYMBOL_BATTERY_1, bat);
-    text(r, b, &lv_font_montserrat_24, C_TEXT);
-    text(r, rb_get("time", ""), &lv_font_montserrat_24, C_TEXT);
+    sb_temp = text(r, "", &lv_font_montserrat_24, C_TEXT);
+    sb_bat = text(r, "", &lv_font_montserrat_24, C_TEXT);
+    sb_clock = text(r, rb_get("time", ""), &lv_font_montserrat_24, C_TEXT);
+    lv_obj_add_event_cb(sb_temp, sb_gone, LV_EVENT_DELETE, NULL);
+    lv_obj_add_event_cb(sb_bat, sb_gone, LV_EVENT_DELETE, NULL);
+    lv_obj_add_event_cb(sb_clock, sb_gone, LV_EVENT_DELETE, NULL);
+    sb_update(NULL);
+    if (live && !sb_timer) sb_timer = lv_timer_create(sb_update, 5000, NULL);
 }

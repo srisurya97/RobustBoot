@@ -1,0 +1,67 @@
+ntfs: names with characters above U+FFFF (emoji) under nls=utf8
+
+The driver converts one 16-bit unit at a time and nls_utf8 refuses half a surrogate pair, so readdir skipped such a file:
+it was on the drive and in no list. Seen on santoni, 2026-12-24.
+
+--- a/fs/ntfs/unistr.c	2026-12-24 02:14:13
++++ b/fs/ntfs/unistr.c	2026-12-24 02:14:13
+@@ -233,6 +233,12 @@
+ 			err_val, ic, upcase, upcase_len);
+ }
+ 
++/* The nls tables work on one 16-bit unit at a time, so utf8 cannot do a pair */
++static inline bool ntfs_is_utf8(const struct nls_table *nls)
++{
++	return !strcmp(nls->charset, "utf8");
++}
++
+ /**
+  * ntfs_nlstoucs - convert NLS string to little endian Unicode string
+  * @vol:	ntfs volume which we are working with
+@@ -269,6 +275,22 @@
+ 		ucs = kmem_cache_alloc(ntfs_name_cache, GFP_NOFS);
+ 		if (likely(ucs)) {
+ 			for (i = o = 0; i < ins_len; i += wc_len) {
++				/* utf8: above U+FFFF (emoji) is a pair here */
++				if (ntfs_is_utf8(nls) && ((u8)ins[i] >> 3) == 0x1e &&
++				    o < NTFS_MAX_NAME_LEN - 1) {
++					unicode_t u;
++
++					wc_len = utf8_to_utf32(ins + i,
++							ins_len - i, &u);
++					if (wc_len > 0 && u > 0xffff) {
++						u -= 0x10000;
++						ucs[o++] = cpu_to_le16(0xd800 |
++								(u >> 10));
++						ucs[o++] = cpu_to_le16(0xdc00 |
++								(u & 0x3ff));
++						continue;
++					}
++				}
+ 				wc_len = nls->char2uni(ins + i, ins_len - i,
+ 						&wc);
+ 				if (likely(wc_len >= 0 &&
+@@ -355,10 +377,21 @@
+ 				goto mem_err_out;
+ 		}
+ 		for (i = o = 0; i < ins_len; i++) {
+-retry:			wc = nls->uni2char(le16_to_cpu(ins[i]), ns + o,
+-					ns_len - o);
++			u16 hi = le16_to_cpu(ins[i]);
++			u16 lo = i + 1 < ins_len ? le16_to_cpu(ins[i + 1]) : 0;
++			bool pair = ntfs_is_utf8(nls) && (hi & 0xfc00) == 0xd800 &&
++					(lo & 0xfc00) == 0xdc00;
++retry:
++			if (pair)
++				wc = ns_len - o < 4 ? -ENAMETOOLONG :
++					utf32_to_utf8(0x10000 +
++						((hi & 0x3ff) << 10) +
++						(lo & 0x3ff), ns + o, ns_len - o);
++			else
++				wc = nls->uni2char(hi, ns + o, ns_len - o);
+ 			if (wc > 0) {
+ 				o += wc;
++				i += pair;
+ 				continue;
+ 			} else if (!wc)
+ 				break;

@@ -22,8 +22,10 @@ if [ ! -f "$STAMP" ]; then
   find "$L/src" -name '*.c' | xargs -P"$(nproc)" -I{} sh -c 'o='"$OBJ"'/$(echo "{}" | md5sum | cut -c1-16).o; gcc '"$CFLAGS $LVOPT"' -w -c "{}" -o "$o"'
   touch "$STAMP"
 fi
+# The screen remote's page (src/remote.html) as a C string
+sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/^/"/' -e 's/$/\\n"/' "$HERE/src/remote.html" > "$OUT/remote_page.h"
 # RB_VERSION / RB_BUILD come from the caller (tools/ui/preview.sh: the VERSION file and git)
-gcc $CFLAGS -Os -Wall -Wextra -Werror -Wno-unused-parameter -DRB_VERSION="\"${RB_VERSION:-dev}\"" \
+gcc $CFLAGS -I"$OUT" -Os -Wall -Wextra -Werror -Wno-unused-parameter -DRB_VERSION="\"${RB_VERSION:-dev}\"" \
   -DRB_BUILD="\"${RB_BUILD:-local build}\"" -c "$HERE"/src/*.c
 mv ./*.o "$OUT/" 2>/dev/null || true
 gcc -static -Wl,--gc-sections -o "$OUT/rb-ui" "$OUT"/*.o "$OBJ"/*.o -lz -lm -lpthread

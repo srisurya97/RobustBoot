@@ -5,7 +5,7 @@
 #   rb-do.sh flash   <image file> <partition>          write a raw image, then read it back and compare sha256
 #   rb-do.sh format  <partition|/dev/block/X> <ext4|f2fs|vfat|exfat> [label]
 #   rb-do.sh wipe    <cache|data>                     cache: format, keeping /cache/robustboot; data: factory reset
-#   rb-do.sh backup  <folder> <partition>...           raw images + SHA256SUMS, each read back and checked
+#   rb-do.sh backup  <folder> <partition>...           compressed images + SHA256SUMS, each read back and checked
 #   rb-do.sh restore <folder> <partition>...           checks the files first, writes, reads back
 #   rb-do.sh install <zip>                             runs the zip's own installer (update-binary), like TWRP
 #   rb-do.sh install-sysimg <plan>                     Ubuntu Touch's signed archives into a boot item (pkg=<device-*.tar.xz>)
@@ -24,7 +24,7 @@
 #   rb-do.sh save-logs <folder> [rb] [kernel] [logcat] [pstore]
 #   rb-do.sh module <folder> on|off|remove | modules-off <modules folder>   Magisk's own flag files
 #   rb-do.sh delete-file <path>                        a file or folder on a storage (SD card, USB, internal)
-# install reads: RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's
+# install reads: RB_ITEM_ID (the boot item it goes over), RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's
 # name when it becomes a new boot item: the phone's own partitions, with no system there yet). install, install-item and
 # install-zip read RB_EXTRA, RB_FORMAT, RB_WIPE_CACHE and RB_REBOOT too: queued zips (paths separated by |), run after the main one into the same partitions
 # Partitions are named as in /dev/block/by-name (GPT names). Progress goes to /tmp/rb-op.status, one line each:
@@ -42,6 +42,7 @@ B=/rb/bin
 BB=$B/busybox
 ST=/tmp/rb-op.status
 LOG=/tmp/rb-op.log
+. /system/bin/rb-kernel.sh
 PCONF=/rb/partitions.conf
 BYNAME=$(sed -n 's/^BYNAME=//p' /rb/device.env 2>/dev/null)
 BYNAME=${BYNAME:-/dev/block/by-name}
@@ -51,12 +52,12 @@ export MKE2FS_CONFIG=/rb/etc/mke2fs.conf
 say() {
     # one of several steps (wipe-list): its title and end are lines of the whole
     [ -z "$IN_LIST" ] || case "$*" in "title "*) set -- "step ${*#title }" ;; "done "*) set -- "ok ${*#done }" ;; esac
-    l="$*"; echo "$l" >> $ST
-    case ${l%% *} in
-    title) echo "[$(date +%T)] == ${l#* }" ;;
-    step) STEP=${l#* }; echo "[$(date +%T)] -> $STEP" ;;
-    ok) echo "[$(date +%T)]    ok ${l#* }" ;;
-    done) echo "[$(date +%T)] DONE ${l#* }" ;;
+    _say="$*"; echo "$_say" >> $ST   # (a name of its own: variables are global here, and callers have an l)
+    case ${_say%% *} in
+    title) echo "[$(date +%T)] == ${_say#* }" ;;
+    step) STEP=${_say#* }; echo "[$(date +%T)] -> $STEP" ;;
+    ok) echo "[$(date +%T)]    ok ${_say#* }" ;;
+    done) echo "[$(date +%T)] DONE ${_say#* }" ;;
     esac >> $LOG
 }
 fail() { echo "fail $*" >> $ST; echo "[$(date +%T)] FAIL $*" >> $LOG; exit 1; }
@@ -75,16 +76,27 @@ finish() {   # pid of a background step: waits for it, or ends it when asked to 
     done
     wait $1
 }
+# The first bytes of a file or partition. (busybox's head -c reads a character at a time: 32 MB/s, dd at the eMMC's own speed)
+first() { $BB dd if="$1" bs=1048576 count="$2" iflag=count_bytes,fullblock 2>/dev/null; }
+# Their sha256. With the CPU's own instructions (core/rb-sha256) in one program; else through busybox's
+sha256sum --first=0 /dev/null >/dev/null 2>&1 && SHA_ONE=1 || SHA_ONE=""
+sha_first() { if [ -n "$SHA_ONE" ]; then sha256sum --first="$2" "$1"; else first "$1" "$2" | sha256sum; fi | cut -d' ' -f1; }
 hash_of() {   # file or device [bytes]: its sha256 in $HASH, stoppable
-    { if [ -n "$2" ]; then exec $BB head -c "$2" "$1"; else exec cat "$1"; fi; } 2>/dev/null | sha256sum > /tmp/rb-op.hash &
+    if [ -n "$2" ] && [ -n "$SHA_ONE" ]; then ( exec sha256sum --first="$2" "$1" ) > /tmp/rb-op.hash 2>/dev/null &
+    elif [ -n "$2" ]; then first "$1" "$2" | sha256sum > /tmp/rb-op.hash &
+    else ( exec sha256sum "$1" ) > /tmp/rb-op.hash 2>/dev/null & fi
     finish $!; _hr=$?; HASH=$(cut -d' ' -f1 /tmp/rb-op.hash 2>/dev/null); rm -f /tmp/rb-op.hash
     return $_hr
 }
 copy() {   # its variables are _c*: callers keep theirs (b, r, a ...)
     _csrc=""; for _ca in "$@"; do case $_ca in if=*) _csrc=${_ca#if=} ;; esac; done
     if [ -b "$_csrc" ]; then _ctotal=$(size_of "$_csrc"); else _ctotal=$(stat -c %s "$_csrc" 2>/dev/null); fi
-    echo "[$(date +%T)] + dd $*" >> $LOG
-    dd "$@" >> $LOG 2>&1 &
+    track "$_ctotal" dd "$@"
+}
+track() {   # bytes it will read, command...: runs it with its progress on the screen, stoppable (130)
+    _ctotal=$1; shift
+    echo "[$(date +%T)] + $*" >> $LOG
+    "$@" >> $LOG 2>&1 &
     _cpid=$!; _cbase=$STEP; _clast=-1
     _ct=0
     while kill -0 $_cpid 2>/dev/null; do
@@ -103,9 +115,14 @@ copy() {   # its variables are _c*: callers keep theirs (b, r, a ...)
 }
 
 # ---- partitions ----
+# One name for a device everywhere here: /dev/block/<name>. On RobustBoot's own base that is a link to devtmpfs's
+# /dev/<name> (rb-hotplug.sh), so a plain readlink -f gives a path no comparison with $dk or /dev/block/... matches:
+# from 0.3.0 to 0.5.8 no partition of the phone's own disk could be made, made smaller or deleted
+blk() { _bl=$($BB readlink -f "$1") && [ -n "$_bl" ] || return 1
+        case $_bl in /dev/*) [ -e /dev/block/${_bl##*/} ] && _bl=/dev/block/${_bl##*/} ;; esac; echo "$_bl"; }
 dev_of() {   # a by-name partition or a /dev/block path -> the block device
     case "$1" in /dev/*) d=$1 ;; *) d=$BYNAME/$1 ;; esac
-    [ -e "$d" ] && { $B/busybox readlink -f "$d"; return 0; }
+    [ -e "$d" ] && { blk "$d"; return 0; }
     case "$1" in /dev/*|"") return 1 ;; esac
     # not in by-name (the internal disk's only): a partition of another disk (SD card, USB) by its GPT name; one only
     _dm=""
@@ -133,14 +150,14 @@ class_of() { # GPT name -> protected / identity / unknown / other (rb-part-class
     echo ${_c:-unknown}
 }
 guard() {    # may this command write this device?
-    d=$1
-    [ -e /sys/class/block/$(basename $d)/partition ] || fail "refused: $d is a whole disk"
-    n=$(name_of $d)
-    case $(class_of "$n") in
-    protected) fail "refused: $n is protected (bootloader / TrustZone): RobustBoot never writes it" ;;
-    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $n holds this phone's identity; only a restore of its own backup writes it"
-              [ -n "$_why" ] && fail "refused: $n holds this phone's identity, and $_why" ;;
-    unknown) fail "refused: $n is not in this phone's profile nor in RobustBoot's Qualcomm list, so nothing writes it (add it to partitions.conf once it is known to be safe)" ;;
+    _gd=$1
+    [ -e /sys/class/block/$(basename $_gd)/partition ] || fail "refused: $_gd is a whole disk"
+    _gn=$(name_of $_gd)
+    case $(class_of "$_gn") in
+    protected) fail "refused: $_gn is protected (bootloader / TrustZone): RobustBoot never writes it" ;;
+    identity) [ "$RB_IDENTITY_OK" = 1 ] || fail "refused: $_gn holds this phone's identity; only a restore of its own backup writes it"
+              [ -n "$_why" ] && fail "refused: $_gn holds this phone's identity, and $_why" ;;
+    unknown) fail "refused: $_gn is not in this phone's profile nor in RobustBoot's Qualcomm list, so nothing writes it (add it to partitions.conf once it is known to be safe)" ;;
     esac
     return 0
 }
@@ -149,17 +166,23 @@ disk_of() {   # a partition -> its disk (mmcblk1), for the write speed shown whi
 }
 size_of() { $B/busybox blockdev --getsize64 "$1"; }
 fs_of() { $B/blkid -o value -s TYPE "$1" 2>/dev/null; }
+# Where a device is mounted, the last mount first: by its number, because /proc/mounts has the path it was mounted by
+# (/dev/block/by-name/cache, /dev/block/mmcblk0p25 and /dev/mmcblk0p25 are the same partition)
+mounts_of() {
+    _mn=$(cat /sys/class/block/$(basename "$($BB readlink -f "$1")")/dev 2>/dev/null); [ -n "$_mn" ] || return 0
+    awk -v n="$_mn" '$3==n {print $5}' /proc/self/mountinfo | sort -r
+}
 unmount_dev() {   # unmount everything on this device (also through a dm device on top of it)
-    for m in $(awk -v d="$1" '$1==d {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+    for m in $(mounts_of "$1"); do run umount "$m" || run umount -l "$m"; done
     for h in /sys/class/block/$(basename $1)/holders/*; do
         [ -e "$h" ] || continue
         hd=/dev/block/$(basename $h)
-        for m in $(awk -v d="$hd" -v e="/dev/$(basename $h)" '$1==d || $1==e {print $2}' /proc/mounts | sort -r); do run umount "$m" || run umount -l "$m"; done
+        for m in $(mounts_of "$hd"); do run umount "$m" || run umount -l "$m"; done
         # the unlocked /data's mapping keeps the partition busy: gone with its mount
         hn=$(cat $h/dm/name 2>/dev/null); case $hn in rbdata*) run /rb/unlock/rb-dmkey unmap $hn ;; esac
     done
 }
-sha_of_dev() { head -c "$2" "$1" | sha256sum | cut -d' ' -f1; }
+sha_of_dev() { sha_first "$1" "$2"; }
 
 # ---- commands ----
 # RobustBoot is in boot: a boot image meant for the system there goes to the system's boot item, which is what starts
@@ -172,9 +195,9 @@ flash_os_boot() {   # file
 }
 item_boot_set() {   # boot image, item id: checked, then in place of the old one in a single step
     n=$(img_bytes "$1"); d_=$ITEMS/$2
-    head -c $n "$1" > $d_/boot.img.new && sync || { rm -f $d_/boot.img.new; fail "cannot keep the boot image (is /cache full?)"; }
+    first "$1" $n > $d_/boot.img.new && sync || { rm -f $d_/boot.img.new; fail "cannot keep the boot image (is /cache full?)"; }
     h=$(sha256sum $d_/boot.img.new | cut -d' ' -f1)
-    [ "$(head -c $n "$1" | sha256sum | cut -d' ' -f1)" = "$h" ] || { rm -f $d_/boot.img.new; fail "the copy differs"; }
+    [ "$(sha_first "$1" $n)" = "$h" ] || { rm -f $d_/boot.img.new; fail "the copy differs"; }
     sed "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d_/boot.img.new)/" $d_/item > $d_/item.new
     mv $d_/boot.img.new $d_/boot.img && mv $d_/item.new $d_/item && sync
     say "ok kept: $((n / 1048576)) MiB, kernel $(sed -n 's/^kernel=//p' $d_/item), sha256 ${h%${h#????????????}}"
@@ -224,7 +247,7 @@ op_flash() {   # any image to any ordinary partition: what does not fit together
 }
 flash_rb_boot() {   # RobustBoot's own image over the RobustBoot in boot: with the marker that makes it the boot menu
     say "step Updating RobustBoot in boot"
-    head -c $(img_bytes "$1") "$1" > /tmp/rb-self.img && img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
+    first "$1" $(img_bytes "$1") > /tmp/rb-self.img && img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
     write_verify /tmp/rb-self.img $2; rm -f /tmp/rb-self.img
     say "done RobustBoot in boot was updated from $(basename "$1")"
 }
@@ -258,20 +281,24 @@ self_part() {   # boot and recovery start the phone: wiped or formatted only aft
     [ "$2" = table ] && fail "$1 cannot be deleted or resized: the phone's bootloader needs it, and could not start without it"
     [ "$RB_SELF_OK" = 1 ] || fail "$1 is what starts the phone: confirm it on the screen (or set RB_SELF_OK=1)"
 }
+# A card or drive that was in use as a storage is one again after a format or repair
+storage_was() { _sw=$(mnt_of $1); case " $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"' | tr '\n' ' ')" in *" $_sw "*) [ -n "$_sw" ] ;; *) _sw="" ;; esac; }
+storage_again() { [ -z "$_sw" ] || { run k_mount $(fs_of $1) $1 $_sw && say "ok mounted at $_sw again"; }; }
 op_format() {
     p=$1; fs=$2; l=$3
     say "title Format $p as $fs"; self_part "$p"
     d=$(dev_of "$p") || fail "no partition $p"
     guard $d
     [ "$(class_of "$(name_of $d)")" = identity ] && fail "refused: identity partitions are never formatted"
-    unmount_dev $d
+    storage_was $d; unmount_dev $d
     say "step Making the filesystem"
     mkfs_on $d $fs "$l" || fail "mkfs failed (see the log)"
     say "ok $fs on $(basename $d), $(( $(size_of $d) / 1048576 )) MiB"
     say "step Checking it mounts"
     check_mount $d $fs || fail "the new filesystem does not mount"
     say "ok mounts, a file written and read back"
-    say "done $p is an empty $fs filesystem"
+    storage_again $d
+    say "done $(basename $p) is an empty $fs filesystem"
 }
 
 op_wipe_cache() {
@@ -377,101 +404,173 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     say "title Wipe internal storage"
     d=$(dev_of userdata) || fail "no userdata partition"
     guard $d
-    md=$(dev_of oem)   # /metadata on this layout is a named partition; the key folder is deleted, the partition kept
+    meta_check   # before anything is erased
     unmount_dev $d
     say "step Formatting userdata"
     mkfs_on $d f2fs-android || fail "mkfs failed"
     say "ok f2fs (Android profile: encryption, quotas)"
-    if [ -n "$md" ]; then
-        say "step Removing its encryption key"
-        mm=/tmp/rb-meta.$$; mkdir -p $mm
-        # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
-    # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
-    $BB blockdev --setrw $md
-    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
-        run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
-        [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
-        say "ok a new key is made at the next Android start"
-    fi
+    say "step Removing its encryption key"; remove_meta_key; say "ok a new key is made at the next Android start"
     say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
     say "step Mounting the new /data"
-    mount_plain_data $d && say "ok /data is mounted, empty" || say "ok /data could not be mounted now (see the log)"
+    mount_plain_data $(dev_of userdata) && say "ok /data is mounted, empty" || say "ok /data could not be mounted now (see the log)"
     say "done data wiped: Android starts with its setup"
 }
 
 backup_undo() {   # cancelled: what this backup wrote goes, finished partitions too: part of a backup must not pass for one
     CANCEL=0; say "step Removing the unfinished backup"
-    for q in $made; do
-        rm -f "$dir/$q.img"
-        [ -f "$sums" ] && { grep -v "  $q.img\$" "$sums" > "$sums.new"; mv "$sums.new" "$sums"; }
-    done
-    [ -s "$sums" ] || rm -f "$sums"
+    for q in $made; do rm -f "$dir/$q.img.gz" "$dir/$q.img.gz".[0-9]*; bk_forget $q; done
+    [ -s "$sums" ] || rm -f "$sums" "$dir/IMAGES" "$dir/LOCK"
     rmdir "$dir" 2>/dev/null; sync
-    fail "Cancelled. The unfinished backup was removed."
+    fail "${1:-Cancelled.} The unfinished backup was removed."
+}
+# A snapshot folder: <partition>.img.gz for each (gzip of the raw partition; past 4 GB it goes on in .img.gz.1, .2 ...),
+#   SHA256SUMS   of the files, as sha256sum -c reads it
+#   IMAGES       "<sha256> <bytes> <partition>" of the raw contents: what a restored partition must read as
+# Snapshots up to 0.5.8 hold <partition>.img, uncompressed, and no IMAGES: they are restored the same.
+bk_forget() {   # partition: its lines go from both lists
+    for _bl in "$dir/SHA256SUMS" "$dir/IMAGES"; do
+        [ -f "$_bl" ] || continue
+        awk -v p="$1" '$2 != p ".img" && $2 != p ".img.gz" && index($2, p ".img.gz.") != 1 && $3 != p' "$_bl" > "$_bl.new"; mv "$_bl.new" "$_bl"
+    done
+}
+bk_size() { [ "$1" -ge 1048576 ] && echo "$(($1 / 1048576)) MiB" || echo "$((($1 + 1023) / 1024)) KiB"; }
+bk_still() {   # device: its mounted file system stops being written while it is read (bk_go undoes it)
+    STILL=""
+    _bh=""; for _bd in /sys/class/block/$(basename "$1")/holders/*; do [ -e "$_bd" ] && _bh="$_bh $(mounts_of /dev/block/${_bd##*/})"; done
+    for _bm in $(mounts_of $1) $_bh; do
+        case " $STILL " in *" $_bm "*) continue ;; esac
+        awk -v m="$_bm" '$2 == m {print $4}' /proc/mounts | grep -q '^rw' || continue
+        # /cache read-only: RobustBoot's own screens write settings there and must get an answer. Any other is frozen: that
+        # works with files open too, and writers wait (found on a phone: /data stayed busy and changed under the copy)
+        if [ "$_bm" = /cache ] && $BB mount -o remount,ro "$_bm" 2>>$LOG; then STILL="$STILL ro:$_bm"
+        elif $BB timeout 30 $BB fsfreeze --freeze "$_bm" 2>>$LOG; then STILL="$STILL fz:$_bm"
+        else bk_go; return 1; fi
+    done
+    echo 3 > /proc/sys/vm/drop_caches   # nor what the raw partition's own cache still has from before
+}
+bk_go() {   # also when rb-do ends early
+    for _bm in $STILL; do case $_bm in
+        ro:*) $BB mount -o remount,rw "${_bm#ro:}" 2>>$LOG ;;
+        fz:*) $BB fsfreeze --unfreeze "${_bm#fz:}" 2>>$LOG ;; esac; done; STILL=""
 }
 op_backup() {
     dir=$1; shift
+    case " $* " in *" oem "*) ;; *" userdata "*) dev_of oem >/dev/null && set -- oem "$@" ;; esac   # its encryption key (op_restore)
     say "title Back up $# partitions"
     mkdir -p "$dir" || fail "cannot make $dir"
-    need=0; for p in "$@"; do d=$(dev_of "$p") || fail "no partition $p"; need=$((need + $(size_of $d))); done
-    free=$(( $($BB df -k "$dir" | awk 'NR==2 {print $4}') * 1024 ))
-    [ $need -lt $free ] || { rmdir "$dir" 2>/dev/null; fail "not enough space: $((need / 1048576)) MiB needed, $((free / 1048576)) MiB free"; }
-    sums=$dir/SHA256SUMS; made=""
-    can_cancel 1
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
+        case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) rmdir "$dir" 2>/dev/null; fail "$p holds the backup itself: leave it out, or save to the SD card or a USB drive" ;; esac
+    done
+    sums=$dir/SHA256SUMS; made=""; STILL=""; all=0; packed=0
+    can_cancel 1
+    stopped() { bk_go; asked_to_stop && backup_undo; [ "$1" = 3 ] && backup_undo "The storage is full."; backup_undo "$2."; }
+    for p in "$@"; do
+        d=$(dev_of "$p"); sz=$(size_of $d)
         say "step $p"
-        made="$made $p"
-        copy if=$d of="$dir/$p.img" bs=1048576 || { asked_to_stop && backup_undo; fail "read of $p failed"; }
+        made="$made $p"; bk_forget $p
+        bk_still $d || stopped 1 "$p is being written by something and cannot be held still"
+        track $sz rb-pack c $d "$dir/$p.img.gz" || stopped $? "$p could not be saved (see the log)"
         say "step $p  (checking)"
-        hash_of "$dir/$p.img" || { asked_to_stop && backup_undo; fail "cannot read $p.img back"; }
-        h=$HASH
-        hash_of $d $(stat -c %s "$dir/$p.img") || { asked_to_stop && backup_undo; fail "read of $p failed"; }
-        [ "$HASH" = "$h" ] || fail "$p changed while it was read"
-        grep -v "  $p.img\$" "$sums" > "$sums.new" 2>/dev/null; echo "$h  $p.img" >> "$sums.new"; mv "$sums.new" "$sums"
-        say "ok $p $(( $(stat -c %s "$dir/$p.img") / 1048576 )) MiB, sha256 ${h%${h#????????????}}"
+        # read back from the storage, not from memory (rb-pack has flushed it; a plain sync would wait for what is frozen)
+        echo 3 > /proc/sys/vm/drop_caches
+        gz=0; for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do [ -f "$g" ] && gz=$((gz + $(stat -c %s "$g"))); done
+        rb-pack d "$dir/$p.img.gz" - 2>>$LOG | sha256sum > /tmp/rb-op.raw &
+        finish $! || stopped $? "cannot read $p back"
+        h=$(cut -d' ' -f1 /tmp/rb-op.raw); rm -f /tmp/rb-op.raw
+        hash_of $d $sz || stopped $? "read of $p failed"
+        bk_go
+        [ "$HASH" = "$h" ] || stopped 1 "$p reads back differently: the storage may be failing"
+        for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do
+            [ -f "$g" ] || continue
+            hash_of "$g" || stopped $? "cannot read ${g##*/} back"
+            echo "$HASH  ${g##*/}" >> "$sums"
+        done
+        echo "$h $sz $p" >> "$dir/IMAGES"
+        all=$((all + sz)); packed=$((packed + gz))
+        say "ok $p $(bk_size $sz), $(bk_size $gz) saved"
     done
     asked_to_stop && backup_undo
     can_cancel 0
+    # the screen lock its Android has (rb-ui warns before a restore): the security chip keeps half of it and forgets it at a reset
+    case " $* " in *" userdata "*) for g in /data/system_de/0/spblob/*.pwd; do
+        [ -f "$g" ] || continue
+        case $($BB od -An -tx1 -N4 "$g" | tr -d ' \n') in 00000001) echo pattern ;; 00000003) echo PIN ;; ffffffff) continue ;; *) echo password ;; esac > "$dir/LOCK"
+        say "ok note: this Android has a $(cat "$dir/LOCK"): after a reset the security chip refuses it"
+    done ;; esac
     sync
-    say "done $# partitions in $dir"
+    say "done $# partitions, $(bk_size $all) in $(bk_size $packed): $dir"
 }
 
+restore_open() {   # what was open before is open again: /cache holds RobustBoot's own settings and boot menu
+    [ -n "$rs_parts" ] || return 0
+    case "$had" in *"/cache "*) grep -q " /cache " /proc/mounts || { cd_=$(dev_of cache) && run mount -t $(fs_of $cd_) $cd_ /cache; } ;; esac
+    case "$had" in *"/data "*) grep -q " /data " /proc/mounts || { ud=$(dev_of userdata)
+        if [ -n "$(fs_of $ud)" ]; then mount_plain_data $ud; else say "ok internal storage is locked again: open it in Storage"; fi; } ;; esac
+    case " $rs_parts " in *" $(super_part) "*) super_unmap; run $RBLP map $(dev_of $(super_part)) ;; esac
+    rs_parts=""
+}
 op_restore() {
     dir=$1; shift
+    [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
+    has() { grep -qE "  $1\.img(\.gz)?\$" "$dir/SHA256SUMS"; }
     if [ $# = 0 ]; then   # every ordinary partition in it (identity ones are restored only by name, from Advanced)
-        [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
-        set -- $(for f in $(awk '{print $2}' "$dir/SHA256SUMS"); do p=${f%.img}
+        set -- $(for f in $(awk '{print $2}' "$dir/SHA256SUMS"); do case $f in *.gz.[0-9]*) continue ;; esac
+                 p=${f%.gz}; p=${p%.img}
                  [ "$(class_of $p)" = other ] && dev_of $p >/dev/null && echo $p; done)
         [ $# -gt 0 ] || fail "nothing to restore in $dir"
     fi
-    say "title Restore $# partitions"
-    [ -f "$dir/SHA256SUMS" ] || fail "no SHA256SUMS in $dir"
+    _n=$#; case " $* " in *" oem "*) ;; *" userdata "*) has oem && has userdata && _n=$((_n + 1)) ;; esac   # its key, see below
+    say "title Restore $_n partition$([ $_n = 1 ] || echo s)"
     say "step Checking the backup files"
     keep=""
-    for p in "$@"; do grep -q "  $p.img\$" "$dir/SHA256SUMS" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
+    for p in "$@"; do has "$p" && keep="$keep $p" || say "ok $p is not in this backup: skipped"; done
+    # userdata is encrypted with a key kept on /metadata's partition: one without the other can never be read again
+    case " $keep " in *" oem "*) ;; *" userdata "*)
+        if has oem; then keep=" oem$keep"; say "ok with userdata its encryption key (oem) comes along"
+        elif dev_of oem >/dev/null; then say "ok note: this backup has no oem: if userdata was encrypted, its key is not in it"; fi ;; esac
     set -- $keep
     [ $# -gt 0 ] || fail "none of them is in this backup"
+    # everything is checked before anything is written
     for p in "$@"; do
-        want=$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")
-        [ "$(sha256sum "$dir/$p.img" | cut -d' ' -f1)" = "$want" ] || fail "$p.img does not match its sha256"
+        d=$(dev_of "$p") || fail "no partition $p"
+        for f in $(awk -v p="$p" '$2 == p ".img" || $2 == p ".img.gz" || index($2, p ".img.gz.") == 1 {print $2}' "$dir/SHA256SUMS"); do
+            say "step Checking $f"
+            want=$(awk -v f="$f" '$2==f {print $1}' "$dir/SHA256SUMS" | tail -1)
+            [ "$(sha256sum "$dir/$f" 2>/dev/null | cut -d' ' -f1)" = "$want" ] || fail "$f does not match its sha256: nothing was written"
+        done
+        if [ -f "$dir/$p.img.gz" ]; then
+            sz=$(awk -v p="$p" '$3 == p {print $2}' "$dir/IMAGES" 2>/dev/null | tail -1)
+            [ -n "$sz" ] || fail "IMAGES in the backup does not name $p: nothing was written"
+        else sz=$(stat -c %s "$dir/$p.img"); fi
+        [ "$sz" -le "$(size_of $d)" ] || fail "$p was $(bk_size $sz) and the partition is $(bk_size $(size_of $d)) now: nothing was written"
+        case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) fail "$p holds the backup itself: copy it to the SD card first" ;; esac
     done
-    say "ok all $# files match"
+    say "ok all files match"
+    had=$(awk '$2 == "/cache" || $2 == "/data" {printf "%s ", $2}' /proc/mounts)
+    rs_parts="$*"   # (restore_open runs when rb-do ends too: after a write that failed)
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
         RB_IDENTITY_OK=1 guard $d    # a restore of the phone's own backup may write identity partitions
-        sz=$(stat -c %s "$dir/$p.img")
-        [ "$sz" -le "$(size_of $d)" ] || fail "$p.img is bigger than the partition"
         unmount_dev $d
         say "step $p"
         # identity partitions are read-only in the kernel (rb-part-class.sh --apply): lifted for this write only,
         # put back when rb-do ends
         [ "$(class_of $p)" = identity ] && $BB blockdev --setrw $d
-        copy if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
+        if [ -f "$dir/$p.img.gz" ]; then
+            sz=$(awk -v p="$p" '$3 == p {print $2}' "$dir/IMAGES" | tail -1); want=$(awk -v p="$p" '$3 == p {print $1}' "$dir/IMAGES" | tail -1)
+            gz=0; for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do [ -f "$g" ] && gz=$((gz + $(stat -c %s "$g"))); done
+            track $gz rb-pack d "$dir/$p.img.gz" $d || fail "write of $p failed"
+        else
+            sz=$(stat -c %s "$dir/$p.img"); want=$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")
+            copy if="$dir/$p.img" of=$d bs=1048576 conv=fsync || fail "write of $p failed"
+        fi
         echo 3 > /proc/sys/vm/drop_caches
-        [ "$(sha_of_dev $d $sz)" = "$(awk -v f="$p.img" '$2==f {print $1}' "$dir/SHA256SUMS")" ] || fail "$p reads back differently"
+        say "step $p  (checking)"
+        [ "$(sha_of_dev $d $sz)" = "$want" ] || fail "$p reads back differently"
         say "ok $p written and read back"
     done
+    restore_open
     say "done $# partitions restored"
 }
 
@@ -515,13 +614,49 @@ links_back() {
 }
 super_part() { sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env | tr -d '"'; }
 super_unmap() {
-    for n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
-        dn=dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
-        for m in $(awk -v d="/$dn" -v e="/dev/block/mapper/$n" '$1 == e || substr($1, length($1) - length(d) + 1) == d {print $2}' /proc/mounts | sort -r); do
-            run umount "$m" || run umount -l "$m"
+    # own names (su_): a caller's $n was once the partition to delete, and became the last one unmapped here
+    for su_n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
+        su_d=dm-$($RBLP dm-list | awk -v n="$su_n" '$1==n {sub(/.*:/, "", $2); print $2}')
+        for su_m in $(mounts_of /dev/$su_d); do
+            run umount "$su_m" || run umount -l "$su_m"
         done
-        run $RBLP dm-remove $n || { sleep 1; run $RBLP dm-remove $n; } || say "ok note: $n stays mapped (in use)"
+        run $RBLP dm-remove $su_n || { sleep 1; run $RBLP dm-remove $su_n; } || say "ok note: $su_n stays mapped (in use)"
     done
+}
+# Unticked partitions inside super. The zip removes the whole layout and makes it anew, and writes them all: the ones to keep
+# are copied aside before (where there is most room: the card, a drive, the internal storage) and put back after.
+lp_keep() {   # names: the logical ones among RB_SKIP
+    : > /tmp/rb-lpkeep; [ -n "$1" ] || return 0
+    ln_=0; for n in $1; do ln_=$((ln_ + $(size_of /dev/block/mapper/$n))); done
+    best=""; bf=0
+    for m in $(awk '$1 ~ "^/dev/" && $4 ~ /^rw/ && ($2 ~ /^\/(sdcard1|usb_otg|data)$/ || $2 ~ /^\/mnt\/rb\//) {print $2}' /proc/mounts); do
+        case " $RB_FORMAT" in *" userdata:"*) [ $m = /data ] && continue ;; esac   # about to be emptied
+        fr=$(( $($BB df -kP $m | awk 'NR == 2 {print $4}') )); [ $fr -gt $bf ] && { bf=$fr; best=$m; }
+    done
+    [ $bf -gt $((ln_ / 1024 + 65536)) ] || fail "keeping $(echo $1) needs $((ln_ / 1048576)) MiB of room for a copy: an SD card or a USB drive with that much free"
+    for n in $1; do
+        o=$best/.rb-keep-$n.img; say "step Copying $n aside"
+        copy if=/dev/block/mapper/$n of=$o bs=1048576 || { rm -f $o; fail "cannot copy $n (see the log)"; }
+        [ "$(sha256sum < $o | cut -c1-64)" = "$(sha256sum < /dev/block/mapper/$n | cut -c1-64)" ] || { rm -f $o; fail "the copy of $n differs"; }
+        echo "$n $o" >> /tmp/rb-lpkeep; say "ok $n, checked"
+    done
+}
+lp_back() {   # super is mapped again: what was kept goes over what the zip wrote. A smaller partition cannot take it
+    [ -s /tmp/rb-lpkeep ] || return 0
+    # mapped to write: mainline does not make a read-only mapping writable afterwards (blockdev --setrw)
+    super_unmap; run $RBLP map $(dev_of $(super_part)) "" rw
+    while read -r n o; do
+        d=$(readlink -f /dev/block/mapper/$n); s=$(stat -c %s $o)
+        if [ ! -b "$d" ]; then say "ok note: there is no $n now; the old one stays in $o"; continue; fi
+        if [ "$(size_of $d)" -lt $s ]; then say "ok note: the new $n is smaller than the old one: the zip's stays"
+        else
+            say "step Putting the old $n back"; $BB blockdev --setrw $d 2>/dev/null
+            write_verify $o $d; say "ok $n is the one from before"
+        fi
+        rm -f $o
+    done < /tmp/rb-lpkeep
+    rm -f /tmp/rb-lpkeep
+    super_unmap; run $RBLP map $(dev_of $(super_part)) || say "ok note: the system partitions could not be mapped again"
 }
 super_open() {
     sm=$(super_part); [ -n "$sm" ] && sd_=$(dev_of $sm) || return 0
@@ -551,6 +686,88 @@ zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and
     else $B/bsdtar -xOf "$1" "$2" 2>>$LOG; fi
     rm -f /tmp/rb-zx.$$
 }
+boot_ours() {   # an install that failed after its zip wrote boot, with no item yet to give that image to: RobustBoot back
+    [ ! -f /tmp/rb-lent ] && [ -s /tmp/rb-keep-boot.img ] && ! is_rb_boot $(dev_of boot) || return 0
+    say "step Putting RobustBoot back in boot"; write_verify /tmp/rb-keep-boot.img $(dev_of boot); say "ok read back and compared"
+}
+item_id_of() {   # a name -> its id: lower case, other characters one -, 20 at most (rb-ui: install_phone_go)
+    echo "$1" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//' | cut -c1-20 | sed 's/-$//'
+}
+item_target() {
+    if [ -n "$RB_ITEM_ID" ]; then echo "$RB_ITEM_ID"
+    elif [ -n "$RB_ITEM_NAME" ]; then item_id_of "$RB_ITEM_NAME"
+    else get_setting boot_default; fi
+}
+# What RobustBoot runs on, for an installer's umount: LineageOS's backuptool.sh, on a phone whose super is empty, looks for
+# "the mounts of <nothing>" and unmounts every one: /proc, /config (USB), /cache... (santoni, 2026-12-23). Found first on
+# the installer's PATH; asked for one of these, it says no; anything else goes to the real one.
+KEPT_MOUNTS="/ /proc /sys /dev /tmp /config /cache"
+# Which ROM an item holds, from its zip's own metadata: the product's name (lineage_<device>, infinity_<device>...) and
+# the Android level. Install tells an update from another ROM, or an older Android, by them.
+item_rom_set() {   # id zip
+    _if=$ITEMS/$1/item; [ -f "$_if" ] || return 0
+    zx "$2" META-INF/com/android/metadata 2>/dev/null | tr -d '\r' > /tmp/rb-zm.$$
+    _rm=$(sed -n 's#^post-build=[^/]*/\([^/]*\)/.*#\1#p' /tmp/rb-zm.$$ | head -1); _sd=$(sed -n 's/^post-sdk-level=\([0-9]*\).*/\1/p' /tmp/rb-zm.$$ | head -1)
+    rm -f /tmp/rb-zm.$$
+    { grep -vE '^(rom|sdk)=' "$_if" | if [ -n "$RB_ITEM_ID" ] && [ -n "$RB_ITEM_NAME" ]; then sed "s/^name=.*/name=$(echo "$RB_ITEM_NAME" | tr -cd 'A-Za-z0-9 ._-' | cut -c1-40)/"; else cat; fi
+      [ -n "$_rm" ] && echo "rom=$_rm"; [ -n "$_sd" ] && echo "sdk=$_sd"; true; } > "$_if.new" && mv "$_if.new" "$_if" && sync
+}
+umount_guard() {   # folder: a umount in it
+    mkdir -p $1
+    { echo "#!$BB sh"
+      echo "KEEP=\"$KEPT_MOUNTS\"; BB=$BB; ZIP=\"$(df_mount "$z")\""
+      cat <<'GUARD'
+o=""; p=""; no=0; skip=""
+kept() {
+    for k in $KEEP $ZIP; do [ "$1" = "$k" ] && return 0; done
+    case $1 in /proc/*|/sys/*|/dev/*|/config/*|/rb/*) return 0 ;; esac; return 1
+}
+for a in "$@"; do
+    [ -n "$skip" ] && { o="$o $a"; skip=""; continue; }
+    case $a in
+    -a) p="$p $($BB awk '{print $2}' /proc/mounts)" ;;
+    -t|-O) o="$o $a"; skip=1 ;;
+    -*) o="$o $a" ;;
+    "") no=1 ;;
+    *) p="$p $a" ;;
+    esac
+done
+q=""
+for a in $p; do
+    m=$a; [ -b "$a" ] && { m=$($BB awk -v d="$($BB readlink -f "$a")" '$1 == d {print $2; exit}' /proc/mounts); m=${m:-$a}; }
+    if kept "$($BB readlink -f "$m" || echo "$m")"; then no=1; echo "umount: $a stays (RobustBoot runs on it)" >&2; else q="$q $a"; fi
+done
+[ -n "$q" ] || exit $no
+$BB umount $o $q || no=1
+exit $no
+GUARD
+    } > $1/umount; chmod 755 $1/umount
+    # The other commands here as well: a ROM's script (backuptool.sh, for GApps' addon.d) mounts its /system over ours, and
+    # the ones in /system/bin are gone while it runs
+    for _a in $($BB --list); do [ -e $1/$_a ] || ln -s $BB $1/$_a; done
+}
+df_mount() { $BB df -P "$1" 2>/dev/null | awk 'NR == 2 {print $6}'; }   # the storage a file is on
+mounts_keep() { cat /proc/mounts > $w/mounts.before; }
+mounts_restore() {   # an installer with its own umount took some away all the same: back, before anything else is read
+    [ -r /proc/mounts ] || $BB mount -t proc proc /proc
+    while read -r d_ m_ t_ _; do
+        case $m_ in /proc|/sys|/config|/dev/pts|/sys/fs/pstore|/cache|"$(df_mount0 "$z")") ;; *) continue ;; esac
+        awk -v m="$m_" '$2 == m {f = 1} END {exit !f}' /proc/mounts && continue
+        $BB mount -t $t_ $d_ $m_ && say "ok $m_ was unmounted by the installer: mounted again"
+    done < $w/mounts.before
+}
+df_mount0() { awk -v f="$1" 'index(f, $2 "/") == 1 && length($2) > l {l = length($2); m = $2} END {print m}' $w/mounts.before; }
+# An installer reads a piece, unpacks it, writes it, reads the next: the card waits while the eMMC works and the other way
+# round. So the zip is read into free memory ahead of it (the page cache: given up by itself when memory is needed).
+zip_ahead() {
+    ahead=""; [ -z "$TITLE" ] || return 0   # sideload: the zip comes from the computer piece by piece
+    [ $(( $(stat -c %s "$1") / 1024 + 600000 )) -lt $(awk '/^MemAvailable/ {print $2}' /proc/meminfo) ] || return 0
+    # its end first: on FAT that reads the file's whole chain. The installer starts there, and waited 55 s for those few
+    # blocks behind the reading ahead (2026-12-24)
+    tail -c 65536 "$1" > /dev/null
+    $BB dd if="$1" of=/dev/null bs=1048576 2>/dev/null &
+    ahead=$!
+}
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
     say "title ${TITLE:-Install $(basename "$z")}"
@@ -564,14 +781,17 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     chmod 755 $w/update-binary
     say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
     b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img /tmp/rb-keep-recovery.img
-    [ "${RB_KEEP_BOOT:-1}" = 1 ] && is_rb_boot $b && head -c $(img_bytes $b) $b > /tmp/rb-keep-boot.img
+    [ "${RB_KEEP_BOOT:-1}" = 1 ] && is_rb_boot $b && first $b $(img_bytes $b) > /tmp/rb-keep-boot.img
     # recovery holding RobustBoot (it is not in boot yet) is put back if the zip writes recovery
     r=$(dev_of recovery) && [ "${RB_KEEP_RECOVERY:-1}" = 1 ] && [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] &&
-        head -c $(img_bytes $r) $r > /tmp/rb-keep-recovery.img
+        first $r $(img_bytes $r) > /tmp/rb-keep-recovery.img
     # RobustBoot is in boot. Kernel zips (AnyKernel) and Magisk patch the image they find in boot: that must be the
     # system's, not RobustBoot. So boot holds the system's own image while the installer runs (boot_back undoes it,
     # whatever happens; a power cut leaves the system starting directly, and RobustBoot in recovery).
-    rm -f /tmp/rb-lent; id=$(get_setting boot_default)
+    # Whose image that is: the item being installed over (RB_ITEM_ID), or a new system's on the phone's own partitions
+    # (RB_ITEM_NAME: it has none yet, and another system's must not become it); a zip alone: the default system's
+    rm -f /tmp/rb-lent; tid=$(item_target)
+    id=$tid
     if [ -f /tmp/rb-keep-boot.img ] && [ -n "$id" ] && [ -s $ITEMS/$id/boot.img ]; then
         say "step Putting $(sed -n 's/^name=//p' $ITEMS/$id/item)'s boot image in place for the installer"
         echo "$id" > /tmp/rb-lent
@@ -581,7 +801,9 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     pre_format
     say "step Running it"
     say "watch $(disk_of $BYNAME/boot)"
-    f=""
+    f=""; lps=""; rest=""
+    for n in $RB_SKIP; do [ -e /dev/block/mapper/$n ] && [ ! -e $BYNAME/$n -o $n = system ] && lps="$lps $n" || rest="$rest $n"; done
+    lp_keep "${lps# }"; RB_SKIP=${rest# }
     if [ -n "$RB_SKIP" ]; then   # unticked partitions: the installer sees /dev/null under their names
         fake_byname
         for n in $RB_SKIP; do ln -sf /dev/null $f/$n; done
@@ -591,12 +813,15 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     super_open
     # a sideload can be stopped: rb-sideload then stops handing out the zip. CANCEL stays 0: no write of ours is ever cut
     [ -z "$TITLE" ] || echo "cancel 2" >> $ST
+    zip_ahead "$z"
     run_updater "$z" $f; r=$?
+    [ -z "$ahead" ] || kill $ahead 2>/dev/null
     [ -z "$TITLE" ] || echo "cancel 0" >> $ST
-    unlock_parts; super_back
+    unlock_parts; super_back; lp_back
+    [ $r = 0 ] || boot_ours
     [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
-    run_extras "$f" || fail "a queued zip stopped (see the log); the main one was installed"
+    run_extras "$f" || { boot_ours; fail "a queued zip stopped (see the log); the main one was installed"; }
     sync
     if [ -f /tmp/rb-lent ]; then
         id=$(cat /tmp/rb-lent); b=$(dev_of boot); nm=$(sed -n 's/^name=//p' $ITEMS/$id/item)
@@ -609,17 +834,17 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         b=$(dev_of boot)
         if ! is_rb_boot $b; then
             say "step Keeping RobustBoot in boot"
-            id=$(get_setting boot_default); d=$ITEMS/$id
+            id=$tid; d=$ITEMS/$id
             if [ -z "$id" ] || [ ! -f $d/item ]; then   # no system there yet: the phone's own partitions become one
                 nm=${RB_ITEM_NAME:-Android}
-                id=$(echo "$nm" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
+                id=$(item_id_of "$nm"); id=${id:-os}
                 d=$ITEMS/$id; mkdir -p $d
                 { echo "name=$nm"; echo "kind=android"; echo "kernel="
                   echo "where=Internal eMMC (the phone's own partitions)"
                   echo "uses=$(sed -n 's/^OS_PARTS=//p' /rb/device.env | tr -d '"')"; echo "sha256="; } > $d/item
                 set_setting boot_default $id
             fi
-            mkdir -p $d && head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot keep the new boot image"
+            mkdir -p $d && first $b $(img_bytes $b) > $d/boot.img || fail "cannot keep the new boot image"
             h=$(sha256sum $d/boot.img | cut -d' ' -f1)
             sed -i "s/^sha256=.*/sha256=$h/; s/^kernel=.*/kernel=$(kver_of $d/boot.img)/" $d/item
             write_verify /tmp/rb-keep-boot.img $b
@@ -627,6 +852,8 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         fi
         rm -f /tmp/rb-keep-boot.img
     fi
+    # (a ROM: GApps, Magisk and kernels bring no system of their own and change nothing here)
+    [ -n "$id" ] && $BB unzip -l "$z" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|system\.(new\.dat|transfer\.list).*)$' && item_rom_set "$id" "$z"
     if [ -f /tmp/rb-keep-recovery.img ]; then   # the zip wrote its own recovery: RobustBoot goes back
         r=$(dev_of recovery)
         if [ "$(img_cmdline $r)" != "$(cat /rb/own-cmdline.txt)" ]; then
@@ -658,8 +885,23 @@ fake_byname() {   # $w/by-name: the phone's partition links, for the installer t
     f=$w/by-name; mkdir -p $f
     for l in $BYNAME/*; do ln -s "$(readlink -f $l)" $f/$(basename $l); done
 }
+# After rb-writeback: everything really onto the storage, and nothing went wrong on the way (the installer was told "done"
+# before it was). The kernel's log is asked too: a device closed in between has forgotten its error.
+io_errors() { dmesg 2>/dev/null | grep -cE 'I/O error|EXT4-fs error|mmc[0-9]+: .*(error|timeout)'; }
+flush_checked() {   # errors before
+    say "step Writing the rest to the storage"
+    sync; _fe=0
+    for _d in /dev/block/mapper/* $(readlink -f $BYNAME/* | sort -u); do
+        [ -b "$_d" ] && [ "$($BB blockdev --getro "$_d" 2>/dev/null)" = 0 ] || continue
+        $BB dd if=/dev/null of="$_d" bs=512 conv=notrunc,fsync 2>/dev/null || { echo "flush: error on $_d" >> $LOG; _fe=1; }
+    done
+    [ "$(io_errors)" -gt "$1" ] && { dmesg | grep -E 'I/O error|EXT4-fs error|mmc[0-9]+: .*(error|timeout)' | tail -5 >> $LOG; _fe=1; }
+    [ $_fe = 0 ] && say "ok all of it is written" || say "ok note: the storage reported an error (see the log)"
+    return $_fe
+}
 run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir, in a namespace where by-name is it
-    mkfifo $w/pipe
+    mkfifo $w/pipe; _ioe=$(io_errors)
+    umount_guard $w/bin; mounts_keep
     updater_reader $w/pipe &
     reader=$!
     if [ -n "$2" ]; then
@@ -683,15 +925,17 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         trim="/dev/blkio /dev/cg2_bpf /dev/cpuctl /acct /dev/cpuset /dev/memcg /dev/stune /apex /linkerconfig"
         trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /data"
         untrim=""; for m in $trim; do untrim="$untrim $BB umount -l $m 2>/dev/null;"; done
-        PATH=/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && ./update-binary 3 3 '$1'" \
+        PATH=$w/bin:/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && rb-writeback ./update-binary 3 3 '$1'" \
             3>$w/pipe >> $LOG 2>&1; _r=$?
         [ -n "$pc" ] && rm -f /property_contexts
         links_back
     else
-        ( cd $w && ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
+        ( cd $w && PATH=$w/bin:$PATH rb-writeback ./update-binary 3 3 "$1" 3>$w/pipe >> $LOG 2>&1 ); _r=$?
+        mounts_restore
     fi
     wait $reader
     rm -f $w/pipe
+    flush_checked $_ioe || { [ $_r = 0 ] && _r=5; }
     return $_r
 }
 # The queue (TWRP's "Add more zips"): RB_EXTRA, zip paths separated by |, each run after the main one, in order, with
@@ -782,7 +1026,7 @@ rb_self_image() {   # -> /tmp/rb-self.img, with rb.slot=boot added to its comman
     r=$(dev_of recovery) || fail "no recovery partition"
     [ "$(img_cmdline $r)" = "$(cat /rb/own-cmdline.txt)" ] || fail "the recovery partition does not hold this RobustBoot"
     n=$(img_bytes $r)
-    head -c $n $r > /tmp/rb-self.img
+    first $r $n > /tmp/rb-self.img
     img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
 }
 write_verify() {   # file device
@@ -815,7 +1059,7 @@ op_rb_install_boot() {
         os=$(get_setting os_name); os=${os:-Android}
         id=$(echo "$os" | tr 'A-Z' 'a-z' | sed 's/[^a-z0-9]\{1,\}/-/g; s/^-//; s/-$//' | cut -c1-20); id=${id:-os}
         d=$ITEMS/$id; mkdir -p $d
-        head -c $(img_bytes $b) $b > $d/boot.img || fail "cannot copy boot"
+        first $b $(img_bytes $b) > $d/boot.img || fail "cannot copy boot"
         h=$(sha256sum $d/boot.img | cut -d' ' -f1)
         [ "$(sha_of_dev $b $(stat -c %s $d/boot.img))" = "$h" ] || fail "the copy differs from boot"
         { echo "name=$os"; echo "kind=android"; echo "kernel=$(kver_of $d/boot.img)"
@@ -880,7 +1124,7 @@ op_rb_install_recovery() {
     guard $r
     is_rb_boot $b || fail "boot does not hold RobustBoot"
     say "step Preparing the image"
-    head -c $(img_bytes $b) $b > /tmp/rb-rec.img
+    first $b $(img_bytes $b) > /tmp/rb-rec.img
     img_set_cmdline /tmp/rb-rec.img "$(cat /rb/own-cmdline.txt)"
     [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
     say "ok RobustBoot from boot, without the boot marker"
@@ -916,13 +1160,21 @@ fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesyst
     *) mkfs_on $1 $2 || fail "mkfs $2 failed on $1" ;;
     esac
 }
+# /metadata on this layout is a named partition (oem). One without a file system holds no key: nothing to remove. One
+# that does not mount stops a wipe before it begins: data erased and its old key kept is a phone that does not start
+meta_check() {
+    _md=$(dev_of oem) && [ -n "$(fs_of $_md)" ] && ! grep -q " /metadata " /proc/mounts || return 0
+    _mm=/tmp/rb-meta.$$; mkdir -p $_mm
+    run mount -t $(fs_of $_md) -o ro $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
+    run umount $_mm; rmdir $_mm
+}
 remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does
-    md=$(dev_of oem) || return 0
+    md=$(dev_of oem) && [ -n "$(fs_of $md)" ] || return 0
     mm=/tmp/rb-meta.$$; mkdir -p $mm
     # /metadata's partition is read-only in the kernel (identity, rb-part-class.sh): a factory reset deletes the old
     # key folder there, so it is writable for this step; rb-do puts the guard back when it ends
     $BB blockdev --setrw $md
-    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t ext4 $md $mm || fail "cannot mount /metadata"; fi
+    if grep -q " /metadata " /proc/mounts; then mm=/metadata; else run mount -t $(fs_of $md) $md $mm || fail "cannot mount /metadata"; fi
     run rm -rf $mm/vold/metadata_encryption $mm/vold/checkpoint
     [ "$mm" = /metadata ] || { run umount $mm; rmdir $mm; }
 }
@@ -940,7 +1192,7 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
             iid=$(basename $(dirname $it)); [ "$iid" = "$_owner" ] && continue
             sed -n 's/^uses=//p' $it | tr ',' '\n' | grep -q "^$dn:" && fail "$dn is used by $(sed -n 's/^name=//p' $it) too: not removed"
         done
-        unmount_dev $dd_; grep -q "^$dd_ " /proc/mounts && fail "$dn is still mounted"
+        unmount_dev $dd_; [ -z "$(mounts_of $dd_)" ] || fail "$dn is still mounted"
         dnums="$dnums $(cat /sys/class/block/$(basename $dd_)/partition)"
     done
     # A disk the phone starts from (it holds a protected partition: the eMMC) must keep its table without holes:
@@ -998,7 +1250,7 @@ $(sed -n 's/^shrink=//p' $plan)
 EOF
     sed -n 's/^zip=//p; s/^pkg=//p' $plan | while IFS= read -r _pf; do
         [ -e "$_pf" ] || continue
-        _pd=$($BB readlink -f "$($BB df "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
+        _pd=$(blk "$($BB df -P "$_pf" 2>/dev/null | awk 'NR == 2 {print $1}')")
         for _e in $_er; do
             case "$_pd" in "$_e"|"$_e"p[0-9]*|"$_e"[0-9]*)
                 echo "$(basename "$_pf") is on $(name_of $_pd || echo $_pd), which this would erase: move it to another storage first (Files)" > /tmp/rb-pkg.why ;;
@@ -1121,7 +1373,7 @@ EOF
         eval "sn=\$SN$j sd=\$SD$j newsec=\$SNEW$j sfs=\$SFS$j"
         say "step Unmounting $sn"
         unmount_dev $sd
-        grep -q "^$sd " /proc/mounts && fail "$sn is still mounted"
+        [ -z "$(mounts_of $sd)" ] || fail "$sn is still mounted"
         say "ok"
         if [ "$sfs" = keep ]; then   # files kept: the filesystem is made smaller first (ext4 only: resize2fs)
             say "step Shrinking $sn's filesystem (files kept)"
@@ -1285,7 +1537,7 @@ ramdisk_of() {   # boot image (header v0), out: its ramdisk, decompressed (gzip,
     [ "$($BB head -c 8 $_ri)" = "ANDROID!" ] && [ "$(u32 $_ri 40)" = 0 ] || fail "the boot image is not header v0: not handled"
     _rks=$(u32 $_ri 8); _rrs=$(u32 $_ri 16); _rps=$(u32 $_ri 36)
     $BB dd if=$_ri bs=$_rps skip=$((1 + (_rks + _rps - 1) / _rps)) count=$(( (_rrs + _rps - 1) / _rps )) 2>/dev/null |
-        $BB head -c $_rrs > $2.c
+        $BB dd bs=1048576 count=$_rrs iflag=count_bytes,fullblock 2>/dev/null > $2.c
     case "$($BB head -c 4 $2.c | $BB hexdump -v -e '4/1 "%02x"')" in
     1f8b*) $BB gunzip -c $2.c > $2 ;;
     02214c18|04224d18) $B/lz4 -dc $2.c > $2 2>/dev/null ;;
@@ -1346,7 +1598,7 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     _bf=$(ramdisk_fstab $_bi $_bw/x) || exit 1
     fstab_patch $_bw/x/$_bf $_bw/fstab "$4" "$5"
     mv $_bw/fstab $_bw/x/$_bf; chmod 640 $_bw/x/$_bf
-    $BB dd if=$_bi bs=$_bps skip=$((1 + _bkp)) count=$(( (_brs + _bps - 1) / _bps )) 2>/dev/null | $BB head -c $_brs > $_bw/rd
+    $BB dd if=$_bi bs=$_bps skip=$((1 + _bkp)) count=$(( (_brs + _bps - 1) / _bps )) 2>/dev/null | $BB dd bs=1048576 count=$_brs iflag=count_bytes,fullblock 2>/dev/null > $_bw/rd
     # the overlay in the original's compression (the kernel takes mixed ones too, but keep it plain)
     ( cd $_bw/x && echo $_bf | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 > ../over.gz )
     _bpad=$(( (4 - _brs % 4) % 4 ))
@@ -1357,7 +1609,7 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     [ "$(u32 $_bo 16)" = $_bnrs ] || fail "cannot set the ramdisk size"
     img_set_cmdline $_bo "$(img_cmdline $_bi)"
     img_set_opt $_bo androidboot.super_partition $3
-    $BB dd if=$_bo bs=$_bps skip=$((1 + _bkp)) count=$(( (_bnrs + _bps - 1) / _bps )) 2>/dev/null | $BB head -c $_brs | cmp -s - $_bw/rd ||
+    $BB dd if=$_bo bs=$_bps skip=$((1 + _bkp)) count=$(( (_bnrs + _bps - 1) / _bps )) 2>/dev/null | $BB dd bs=1048576 count=$_brs iflag=count_bytes,fullblock 2>/dev/null | cmp -s - $_bw/rd ||
         fail "the item's ramdisk does not start with the original"
     rm -rf $_bw
 }
@@ -1366,7 +1618,7 @@ dm_release() {   # unmount and remove every device-mapper device (TWRP's map of 
         d=$(readlink -f /dev/block/mapper/$n 2>/dev/null)
         # an unlocked /data (rbdata...) has no link there: found by its number
         [ -n "$d" ] && [ -e "$d" ] || d=/dev/block/dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
-        for m in $(awk -v a="$d" -v b="/dev/block/mapper/$n" -v c="/dev/${d##*/}" '$1==a || $1==b || $1==c {print $2}' /proc/mounts | sort -r); do
+        for m in $(mounts_of "$d"); do
             run umount $m || run umount -l $m
         done
         run $RBLP dm-remove $n || fail "cannot remove the mapping $n (in use?)"
@@ -1512,14 +1764,14 @@ boot_overlay() {   # in out dir: in's ramdisk + a second gzip cpio of dir's file
     _oks=$(u32 $_oi 8); _ors=$(u32 $_oi 16); _oss=$(u32 $_oi 24); _ops=$(u32 $_oi 36)
     [ "$_oss" = 0 ] || fail "the boot image has a second stage: not handled"
     _okp=$(( (_oks + _ops - 1) / _ops ))
-    $BB dd if=$_oi bs=$_ops skip=$((1 + _okp)) count=$(( (_ors + _ops - 1) / _ops )) 2>/dev/null | $BB head -c $_ors > $_oo.rd
+    $BB dd if=$_oi bs=$_ops skip=$((1 + _okp)) count=$(( (_ors + _ops - 1) / _ops )) 2>/dev/null | $BB dd bs=1048576 count=$_ors iflag=count_bytes,fullblock 2>/dev/null > $_oo.rd
     ( cd $_od && find . ! -name . | sed 's#^\./##' | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 ) > $_oo.over
     { cat $_oo.rd; $BB head -c $(( (4 - _ors % 4) % 4 )) /dev/zero; cat $_oo.over; } > $_oo.rd2
     _onrs=$(stat -c %s $_oo.rd2)
     { $BB head -c $((_ops + _okp * _ops)) $_oi; cat $_oo.rd2; $BB head -c $(( (_ops - _onrs % _ops) % _ops )) /dev/zero; } > $_oo
     put32 $_oo 16 $_onrs
     [ "$(u32 $_oo 16)" = $_onrs ] || fail "cannot set the ramdisk size"
-    $BB dd if=$_oo bs=$_ops skip=$((1 + _okp)) count=$(( (_onrs + _ops - 1) / _ops )) 2>/dev/null | $BB head -c $_ors |
+    $BB dd if=$_oo bs=$_ops skip=$((1 + _okp)) count=$(( (_onrs + _ops - 1) / _ops )) 2>/dev/null | $BB dd bs=1048576 count=$_ors iflag=count_bytes,fullblock 2>/dev/null |
         cmp -s - $_oo.rd || fail "the new ramdisk does not start with the original"
     rm -f $_oo.rd $_oo.over $_oo.rd2
 }
@@ -1778,7 +2030,7 @@ op_install_sysimg() {
             { umount $w/root/data; umount $w/root/system; fail "cannot unpack $(basename "$f")"; }
         rm -f $w/root/removed
     done
-    say "ok $($BB df -m $w/root/system | awk 'NR==2 {print $3}') MiB in $sp"
+    say "ok $($BB df -mP $w/root/system | awk 'NR==2 {print $3}') MiB in $sp"
 
     # the Android container's partitions (its fstab, in the Android system image): the item uses them, read as
     # firmware; RobustBoot does not change how the container mounts them
@@ -1836,11 +2088,11 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
     nm=$(sed -n 's/^name=//p' $it)
     say "title Delete $nm"
     b=$(dev_of boot) && ! is_rb_boot $b && [ "$(sha256sum < $ITEMS/$id/boot.img | cut -d' ' -f1)" = \
-        "$(head -c $(stat -c %s $ITEMS/$id/boot.img) $b | sha256sum | cut -d' ' -f1)" ] &&
+        "$(sha_first $b $(stat -c %s $ITEMS/$id/boot.img))" ] &&
         fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
     fmt="" rm_="" odisk=""
     # RobustBoot's own store (items, settings, made list, table snapshots) lives on this partition: never emptied
-    store=$($BB readlink -f "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
+    store=$(blk "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
     if [ "$2" = free ]; then
         for u in $(sed -n 's/^uses=//p' $it | tr ',' ' '); do
             pn=${u%%:*}
@@ -1852,7 +2104,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
             done
             [ -n "$o" ] && { say "ok $pn: $o uses it too, kept"; continue; }
             d=$(dev_of $pn) || continue
-            [ -n "$store" ] && [ "$($BB readlink -f $d)" = "$store" ] &&
+            [ -n "$store" ] && [ "$(blk $d)" = "$store" ] &&
                 { say "ok $pn: RobustBoot keeps its boot items and settings there, kept"; continue; }
             fmt="$fmt $pn"
             grep -qx "$pn" $MADE 2>/dev/null || continue
@@ -1863,7 +2115,7 @@ op_delete_item() {   # id [free]: the boot item goes; with free, its partitions 
             d=$(dev_of $pn); guard $d
             say "step Formatting $pn"; unmount_dev $d; fs_format $d none
             [ "$pn" = userdata ] && remove_meta_key
-            say "ok emptied"
+            say "ok $pn is empty"
         done
         [ -n "$rm_" ] && { say "step Removing its partitions"; part_delete $odisk $id $rm_; }
     fi
@@ -1886,7 +2138,7 @@ op_delete_snapshot() {
     say "done deleted"
 }
 
-mnt_of() { awk -v d="$1" '$1==d {print $2; exit}' /proc/mounts; }
+mnt_of() { mounts_of "$1" | tail -1; }
 encrypted_by() {   # partition: a system's metadata encryption has it (its key in that system's meta partition)
     for it in $ITEMS/*/item; do
         [ -f "$it" ] || continue
@@ -1919,9 +2171,120 @@ op_mount() {
         say "done mounted read-only at $mp (the write guard keeps $1 read-only)"
         return
     fi
-    mkdir -p $mp; run mount -t $f $d $mp || fail "mount failed (see the log)"
+    mkdir -p $mp; run k_mount $f $d $mp || fail "mount failed (see the log)"
     mounted_by_hand "$1"
     say "done mounted at $mp, listed in Storage"
+}
+# usb-drive on|off: the SD card as an ordinary USB drive on the computer (mass storage beside adb, any system reads it).
+# One side at a time: a card written by two at once is ruined, so the phone lets go of it first. /data cannot be shown this
+# way: it is encrypted, and the phone runs on it.
+UDG=/config/usb_gadget/g1; UDF=$UDG/functions/mass_storage.rb; UDS=/tmp/rb-usb-drive
+usb_detach() { : > /tmp/rb-usb-hold; echo "" > $UDG/UDC 2>/dev/null; sleep 1; }      # (rb-adbd.sh attaches it again
+usb_attach() { rm -f /tmp/rb-usb-hold; }                                             #  once the hold is gone)
+op_usb_drive() {
+    trap '' HUP PIPE; exec </dev/null   # asked for over the very cable it lets go of: it must finish all the same
+    mp=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env)
+    case $1 in
+    on)
+        say "title The SD card as a USB drive"
+        [ -s $UDS ] && { say "done it is one already"; return; }
+        [ -d $UDG ] || fail "no USB gadget (is adb running?)"
+        c=""; for bd in /sys/block/mmcblk*; do [ "$(cat $bd/device/type 2>/dev/null)" = SD ] && c=$(basename $bd); done
+        [ -n "$c" ] || fail "no SD card"
+        # a card that also holds a system's partitions: only its storage partition is shown
+        sd_=$c; for pp in /sys/block/$c/$c*; do
+            pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent 2>/dev/null)
+            [ -n "$pn" ] && cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -q "^$pn:" && sd_=""
+        done
+        if [ -z "$sd_" ]; then
+            sd_=$(awk -v m="$mp" '$2 == m {sub(".*/", "", $1); print $1; exit}' /proc/mounts)
+            [ -n "$sd_" ] || fail "a system lives on this card and its storage is not mounted: mount it first"
+            say "ok only $sd_: the rest of the card holds a system"
+        fi
+        say "step Letting go of the card"
+        for pp in /sys/block/$c/$c* /sys/block/$c; do [ -e $pp/dev ] || continue; d=/dev/block/$(basename $pp)
+            [ "$sd_" = "$c" ] || [ "$(basename $pp)" = "$sd_" ] || continue
+            for m in $(mounts_of $d); do run umount "$m" || fail "the card is in use ($m)"; done; done
+        say "ok unmounted"
+        # as a fixed drive: from a "removable" one a Mac takes the card out again within seconds (2026-12-24)
+        say "step Showing it to the computer"
+        usb_detach
+        if ! { mkdir -p $UDF && echo 0 > $UDF/lun.0/removable && echo 0 > $UDF/lun.0/ro && echo /dev/block/$sd_ > $UDF/lun.0/file &&
+               { [ -e $UDG/configs/b.1/f2 ] || ln -s $UDF $UDG/configs/b.1/f2; }; } 2>>$LOG; then
+            rm -f $UDG/configs/b.1/f2; rmdir $UDF 2>/dev/null; usb_attach; run sh $0 mount-storage sd
+            fail "this kernel cannot show a drive over USB (mass storage)"
+        fi
+        echo $sd_ > $UDS; usb_attach
+        say "done the computer sees the card as a drive. Eject it there before switching this off" ;;
+    off)
+        say "title The SD card back to the phone"
+        [ -s $UDS ] || { say "done it was not shown"; return; }
+        say "step Taking it from the computer"
+        usb_detach; rm -f $UDG/configs/b.1/f2; echo "" > $UDF/lun.0/file 2>/dev/null; rmdir $UDF 2>/dev/null
+        rm -f $UDS; usb_attach; sync; echo 3 > /proc/sys/vm/drop_caches
+        # the computer may have made a new table on it
+        c=$(for bd in /sys/block/mmcblk*; do [ "$(cat $bd/device/type 2>/dev/null)" = SD ] && basename $bd; done)
+        [ -n "$c" ] && { $BB blockdev --rereadpt /dev/block/$c 2>/dev/null; sleep 1; }
+        ( op_mount_storage sd ) || true ;;
+    *) fail "usage: usb-drive on|off" ;;
+    esac
+}
+# fastbootd (core/rb-fastbootd): a second function on the cable, next to adb. on | off
+FBD=/dev/usb-ffs/fastboot; FBO=/tmp/rb-fastbootd.on
+fbd_gone() {   # its function out of the gadget: with nobody behind it the whole gadget, adb too, would stop
+    usb_detach
+    for _p in $(pidof rb-fastbootd); do kill $_p 2>/dev/null; done
+    rm -f $UDG/configs/b.1/f3; $BB umount $FBD 2>/dev/null; rmdir $UDG/functions/ffs.fastboot 2>/dev/null
+    rm -f $FBO /tmp/rb-fastboot.img; usb_attach
+}
+op_fastbootd() {
+    trap '' HUP PIPE; exec </dev/null
+    case $1 in
+    on)
+        say "title fastboot"
+        [ -d $UDG ] || fail "no USB gadget (is adb running?)"
+        [ -e $FBO ] && pidof rb-fastbootd >/dev/null && { say "done fastboot is on already"; return; }
+        say "step Adding it to the cable"
+        fbd_gone; usb_detach; : > /tmp/rb-fastbootd.log
+        if ! { mkdir -p $UDG/functions/ffs.fastboot $FBD && $BB mount -t functionfs fastboot $FBD; } 2>>$LOG; then fbd_gone; fail "this kernel has no room for a second USB function"; fi
+        # as much at a time as memory allows; the computer cuts a larger image into pieces by itself
+        _m=$(awk '/^MemAvailable/ {m = int($2 / 1024 / 3); print (m > 512 ? 512 : m < 32 ? 32 : m)}' /proc/meminfo)
+        RB_FASTBOOT_MAX=$(printf '0x%x' $((_m * 1048576))) $BB setsid $B/rb-fastbootd usb $FBD </dev/null >> $LOG 2>&1 &
+        _i=0; while [ ! -e $FBD/ep2 ] && [ $_i -lt 30 ]; do sleep 0.1; _i=$((_i + 1)); done
+        if [ ! -e $FBD/ep2 ] || ! ln -s $UDG/functions/ffs.fastboot $UDG/configs/b.1/f3 2>>$LOG; then fbd_gone; fail "fastboot did not start (see the log)"; fi
+        : > $FBO; usb_attach
+        say "done fastboot is on, next to adb" ;;
+    off) say "title fastboot"; fbd_gone; say "done fastboot is off" ;;
+    *) fail "usage: fastbootd on|off" ;;
+    esac
+}
+# The partitions inside super, for fastboot: create|resize <name> <bytes>, delete <name>, flash <name> <image>, new <super_empty>
+lp_others() { $RBLP dump $1 2>/dev/null | awk -v n="$lpn" '($1 == "part" || $1 == "extent") && $2 != n'; }
+op_lp() {
+    _s=$(super_part); sd_=$(dev_of "$_s") || fail "this phone has no super"
+    guard $sd_; w_=$1; lpn=$2
+    say "title Partitions in $_s"
+    say "step Letting go of them"; super_unmap; : > /tmp/rb-super-open   # (mapped again when rb-do ends: super_back)
+    case $w_ in
+    create|resize|delete) say "step $w_ $lpn"
+        # the table as it is, to put back should any other partition change with it (the first 1 MiB holds only the table)
+        run $BB dd if=$sd_ of=/tmp/rb-lp.head bs=1048576 count=1 || fail "the table could not be read"
+        lp_others $sd_ > /tmp/rb-lp.was
+        run $RBLP $w_ $sd_ "$lpn" $3 || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"
+        lp_others $sd_ > /tmp/rb-lp.now
+        cmp -s /tmp/rb-lp.was /tmp/rb-lp.now || { run $BB dd if=/tmp/rb-lp.head of=$sd_ bs=1048576 conv=notrunc,fsync; fail "another partition would have changed: the table was put back as it was"; }
+        case $w_ in create) say "done $lpn made" ;; resize) say "done $lpn resized" ;; *) say "done $lpn deleted" ;; esac ;;
+    new) run $RBLP init-from $sd_ "$2" || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"; say "done $_s has the new, empty layout" ;;
+    flash)
+        run $RBLP map $sd_ "" rw || fail "the partitions do not map"
+        d=$(readlink -f /dev/block/mapper/$lpn); [ -b "$d" ] || fail "$lpn has no size yet"
+        sz=$(stat -c %s "$3"); sp=""
+        [ "$($BB od -An -tx4 -N4 "$3" | tr -d ' ')" = ed26ff3a ] && { sp=1; sz=$($B/rb-simg size "$3" 2>>$LOG) || fail "a damaged sparse image"; }
+        [ "$sz" -le "$(size_of $d)" ] || fail "the image is $sz bytes, $lpn only $(size_of $d)"
+        say "step Writing $lpn, then comparing"; $BB blockdev --setrw $d 2>/dev/null
+        if [ -n "$sp" ]; then run $B/rb-simg write "$3" $d || fail "$(tail -1 $LOG)"; else write_verify "$3" $d; fi
+        say "done $lpn written and read back" ;;
+    esac
 }
 op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with files, at the storage path
     case $1 in
@@ -1932,6 +2295,7 @@ op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with 
     say "title Mount the $what"
     [ -n "$mp" ] || fail "this phone has no $what path (device.env)"
     grep -q " $mp " /proc/mounts && { say "done already mounted at $mp"; return; }
+    [ $1 = sd ] && [ -s /tmp/rb-usb-drive ] && fail "the computer has the card (ADB > SD card as a USB drive): switch that off first"
     for bd in /sys/block/*; do
         n=$(basename $bd)
         case $1 in
@@ -1945,13 +2309,13 @@ op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with 
             pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent 2>/dev/null)
             [ -n "$pn" ] && cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -q "^$pn:" && continue
             t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
-            case $t in vfat|exfat|ext4|f2fs) ;; *) continue ;; esac
+            k_card_fs "$t" || continue
             [ -n "$(mnt_of $d)" ] && umount "$(mnt_of $d)" 2>/dev/null   # an extra storage at /mnt/rb: moved here
             mkdir -p "$mp"
-            run mount -t $t $d "$mp" && { say "done $(basename $d) ($t${pn:+, $pn}) mounted at $mp"; return; }
+            run k_mount $t $d "$mp" && { grep -q "^[^ ]* $mp [^ ]* ro" /proc/mounts && ro_=", only to read"; say "done $(basename $d) ($t${pn:+, $pn}) mounted at $mp$ro_"; return; }
         done
     done
-    fail "no $what with a readable partition (FAT32, exFAT, ext4 or f2fs): is it inserted?"
+    fail "no $what with a readable partition (FAT32, exFAT, NTFS, ext4 or f2fs): is it inserted?"
 }
 op_unmount() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Unmount $1"
@@ -1961,7 +2325,7 @@ op_unmount() {
 }
 op_repair() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Repair $1"; guard $d
-    f=$(fs_of $d); unmount_dev $d
+    f=$(fs_of $d); storage_was $d; unmount_dev $d
     say "step Checking its $f filesystem"
     case $f in
     ext4|ext3|ext2) run $B/e2fsck -fy $d; r=$?; [ $r -le 1 ] || fail "e2fsck: errors left (code $r)" ;;
@@ -1970,7 +2334,8 @@ op_repair() {
     exfat) run $B/fsck.exfat -y $d || fail "fsck.exfat failed" ;;
     *) fail "no repair tool for ${f:-raw data}" ;;
     esac
-    say "done $1 checked and repaired"
+    storage_again $d
+    say "done $(basename $1) checked and repaired"
 }
 # resize.f2fs is fsck.f2fs called by that name (f2fs-tools picks the tool by its name): grows an unmounted f2fs
 f2fs_grow() {
@@ -2059,7 +2424,7 @@ op_resize_part() {
         case $f in ext4|f2fs) ;; *) fail "$pn is ${f:-raw data}: its files can be kept only on ext4 or f2fs (format it instead)" ;; esac
     fi
     say "step Unmounting $pn"
-    unmount_dev $d; grep -q "^$d " /proc/mounts && fail "$pn is still mounted"
+    unmount_dev $d; [ -z "$(mounts_of $d)" ] || fail "$pn is still mounted"
     say "ok"
     say "step Saving the partition table"
     mkdir -p /cache/robustboot/gpt; snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
@@ -2119,8 +2484,9 @@ op_wipe_part() {
     f=$(fs_of $d); unmount_dev $d
     case $f in
     ext4|f2fs|vfat|exfat) say "step Quick format, $f"; mkfs_on $d $f "$1" || fail "mkfs failed (see the log)" ;;
-    "") [ $(size_of $d) -le 67108864 ] || fail "raw partitions over 64 MiB are not zeroed here"
-        say "step Zeroing (raw data)"; run dd if=/dev/zero of=$d bs=1048576 conv=fsync
+    "") say "step Zeroing (raw data)"; _z=$(size_of $d)   # with its size: past the end dd would report an error
+        track $_z $BB dd if=/dev/zero of=$d bs=1048576 count=$_z iflag=count_bytes conv=fsync || fail "write failed"
+        echo 3 > /proc/sys/vm/drop_caches; say "step Zeroing (checking)"
         [ "$($BB tr -d '\000' < $d | head -c 1 | wc -c)" = 0 ] || fail "not all zero after writing" ;;
     *) fail "unknown filesystem $f" ;;
     esac
@@ -2197,7 +2563,8 @@ other_androids() {   # boot items with an encrypted /data of their own: "<data> 
         [ -n "$od" ] && [ "$od" != userdata ] && [ -n "$os_" ] && [ -n "$om" ] && echo "$od $os_ $om $(sed -n 's/^name=//p' $it)"
     done
 }
-unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
+# (Android's time service, which that starts for TrustZone, sets the clock to what this Android last knew: ours again after it)
+unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; sh /system/bin/rb-clock.sh load; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
 unlock_why() { sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1; }
 mount_plain_data() {   # device
     [ "$(mnt_of $1)" = /mnt/rb/userdata ] && run umount /mnt/rb/userdata
@@ -2211,10 +2578,14 @@ op_unlock_data() {
     bad=""; end="/data is mounted already"
     # a wiped /data that no Android has encrypted yet is mounted as it is
     if ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
-        say "step Mounting the new, empty /data"
-        if mount_plain_data $ud; then end="/data is mounted (new and not encrypted yet)"; else bad="the new /data does not mount (see the log)"; fi
+        say "step Mounting /data: it is not encrypted"
+        rm -f /tmp/rb-data-plain
+        # used already (an Android has started on it): that system does not encrypt at all. Else it is new
+        if mount_plain_data $ud; then
+            if [ -e /data/system/packages.xml ]; then end="/data is mounted: the installed system does not encrypt it"; : > /tmp/rb-data-plain
+            else end="/data is mounted (new and not encrypted yet)"; fi
+        else bad="the new /data does not mount (see the log)"; fi
     elif ! grep -q " /data " /proc/mounts; then
-        . /system/bin/rb-kernel.sh
         why=$(k_unlock_ready) || fail "$why"
         [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
         say "step Unlocking with the installed Android's Keymaster"
@@ -2253,126 +2624,105 @@ op_unlock_files() {   # [data partition of another Android]
     echo "unlock-files $(date +%s)" > /tmp/rb-keymaster-used
     exec 5< /tmp/.rb-cred; rm -f /tmp/.rb-cred
     sh /rb/unlock/rb-unlock-env.sh unlock-user 0 <&5 > /tmp/rb-unlock.log 2>&1; _ur=$?; exec 5<&-
+    sh /system/bin/rb-clock.sh load
     cat /tmp/rb-unlock.log >> $LOG
     [ $_ur = 0 ] || fail "$(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
     say "done the files are unlocked"
 }
 
-# launch-image <boot image> <out>: the image the boot menu puts in the launch slot (recovery). Its ramdisk gets two
-# files more (rb1/start, rb1/busybox) and its command line rdinit=/rb1/start: the kernel runs that script first; it
-# copies RobustBoot from boot back into recovery (when boot holds RobustBoot), then starts the system's own /init,
-# unchanged. So once a system has started, recovery is RobustBoot again (Volume Up + Power), and a launch image still
-# in recovery at the next power-up means that system never got as far as its /init.
-op_launch_image() {
-    say "title Preparing the start"
-    _li=$1; _lo=$2
-    [ "$($BB head -c 8 "$_li")" = "ANDROID!" ] && [ "$(u32 "$_li" 40)" = 0 ] || fail "not a header v0 boot image"
-    _lc=$(img_cmdline "$_li")
-    case " $_lc " in *" rdinit="*) fail "it sets rdinit itself" ;; esac
-    [ "$(u32 "$_li" 24)" = 0 ] || fail "it has a second stage"
-    # the busybox is arm64: an arm64 kernel (Image magic ARMd at 56, after gzip when compressed)
-    _lks=$(u32 "$_li" 8); _lps=$(u32 "$_li" 36)
-    $BB dd if="$_li" bs=$_lps skip=1 count=$(( (_lks + _lps - 1) / _lps )) 2>/dev/null | $BB head -c $_lks > /tmp/rb-lk
-    if [ "$($BB head -c 2 /tmp/rb-lk | $BB hexdump -v -e '2/1 "%02x"')" = 1f8b ]; then
-        _lm=$($BB gunzip -c /tmp/rb-lk 2>/dev/null | $BB dd bs=1 skip=56 count=4 2>/dev/null)
-    else _lm=$($BB dd if=/tmp/rb-lk bs=1 skip=56 count=4 2>/dev/null); fi
-    rm -f /tmp/rb-lk
-    [ "$_lm" = ARMd ] || fail "not an arm64 kernel"
-    _ld=/tmp/rb-lrd; rm -rf "${_ld:?}"; mkdir -p $_ld/rb1
-    cp $BB $_ld/rb1/busybox; chmod 755 $_ld/rb1/busybox
-    cat > $_ld/rb1/start <<'RBSTART'
-#!/rb1/busybox sh
-# RobustBoot (one-shot launch): this system was started from the recovery partition. RobustBoot goes back there
-# from boot (only if boot holds RobustBoot), then the system's own /init starts, as it would have.
-B=/rb1/busybox
-if [ "$$" = 1 ]; then
-    $B mkdir -p /sys; $B mount -t sysfs sysfs /sys 2>/dev/null && m=1
-    b=""; r=""
-    for u in /sys/class/block/*/uevent; do
-        case "$($B sed -n 's/^PARTNAME=//p' $u)" in
-        boot) [ -z "$b" ] && b=$($B dirname $u) ;;
-        recovery) [ -z "$r" ] && r=$($B dirname $u) ;;
-        esac
+# Several files and folders from one folder to another, on the same storage or not (rb-ui, Files):
+#   copy-list / move-list [both|replace|skip]   /tmp/rb-copy.list: the folder they are in, the folder they go to, then a name
+#                                               a line. For a name that is there already: keep both ("name (2)", the default),
+#                                               replace it (only once the new one is complete) or leave it out
+#   copy-file / move-file <file or folder> <folder>     one of them, keeping both
+like_folder() {   # new things <$1> get the owner, the rights and the label of the folder <$2> they are in: Android's apps cannot
+    # open what belongs to root (internal storage). FAT, exFAT and NTFS have none of that
+    case "$(fs_at "$2")" in ext4|f2fs) ;; *) return 0 ;; esac
+    _lo=$(stat -c %u:%g "$2"); _lm=$(stat -c %a "$2"); _lx=$(getfattr -n security.selinux --only-values "$2" 2>/dev/null | tr -d '\000')
+    [ "$_lo" = 0:0 ] && return 0
+    $BB chown -R "$_lo" "$1"
+    $BB find "$1" -type d -exec chmod "$_lm" {} +
+    $BB find "$1" -type f -exec chmod 660 {} +
+    [ -z "$_lx" ] || $BB find "$1" -exec setfattr -n security.selinux -v "$_lx" {} + 2>/dev/null
+    return 0
+}
+fs_at() { awk -v m="$(df_mount "$1")" '$2 == m {t = $3} END {print t}' /proc/mounts; }
+free_name() {   # folder name: "name (2).ext", the first that is free
+    _fb=$2; _fe=""; [ -d "$1/$2" ] || case "$2" in ?*.*) _fb=${2%.*}; _fe=.${2##*.} ;; esac
+    _fn=2; while [ -e "$1/$_fb ($_fn)$_fe" ]; do _fn=$((_fn + 1)); done
+    echo "$_fb ($_fn)$_fe"
+}
+copy_tree() {   # from to: with the whole job's progress ($_done and $_need, KiB); can be stopped
+    $BB cp -r "$1" "$2" >> $LOG 2>&1 &
+    _tp=$!; _tl=-1; _tk=0
+    while kill -0 $_tp 2>/dev/null; do
+        asked_to_stop && { kill $_tp 2>/dev/null; wait $_tp 2>/dev/null; return 130; }
+        sleep 0.3; _tr=$(sed -n 's/^rchar: //p' /proc/$_tp/io 2>/dev/null); _tk=$((${_tr:-0} / 1024))
+        _tc=$(( (_done + _tk) * 100 / (_need + 1) )); [ $_tc -gt 100 ] && _tc=100
+        [ $_tc = $_tl ] || { _tl=$_tc; echo "step $_verb $_k of $_cnt: $(basename "$1")  $_tc%" >> $ST; }
     done
-    # both on the same disk
-    if [ -n "$b" ] && [ -n "$r" ] && [ "$($B readlink -f $b/..)" = "$($B readlink -f $r/..)" ]; then
-        $B mknod /rb1/b b $($B cut -d: -f1 $b/dev) $($B cut -d: -f2 $b/dev)
-        $B mknod /rb1/r b $($B cut -d: -f1 $r/dev) $($B cut -d: -f2 $r/dev)
-        if $B dd if=/rb1/b bs=1 skip=64 count=512 2>/dev/null | $B grep -q "rb.slot=boot" &&
-           [ "$($B cat $b/size)" -le "$($B cat $r/size)" ]; then
-            $B dd if=/rb1/b of=/rb1/r bs=1048576 2>/dev/null
-            # boot's copy says rb.slot=boot (started at power-up: the menu, no waiting for /data); in recovery it
-            # must not: Volume Up + Power is RobustBoot's full start (TWRP's, /data unlocked). The header id does not
-            # cover the command line, so the copy stays the same RobustBoot.
-            c=$($B dd if=/rb1/r bs=1 skip=64 count=512 2>/dev/null | $B tr -d '\000')
-            n=${c% rb.slot=boot}
-            if [ "$n" != "$c" ]; then
-                $B mknod /rb1/z c 1 5   # /dev/zero: /dev is not filled yet here
-                { printf '%s' "$n"; $B head -c $((512 - ${#n})) /rb1/z; } | $B dd of=/rb1/r bs=1 seek=64 conv=notrunc 2>/dev/null
-                $B rm -f /rb1/z
-            fi
-            $B sync
-        fi
-        $B rm -f /rb1/b /rb1/r
-    fi
-    [ -n "$m" ] && $B umount /sys
-fi
-exec /init "$@"
-RBSTART
-    chmod 755 $_ld/rb1/start
-    boot_overlay "$_li" "$_lo" $_ld
-    rm -rf "${_ld:?}"
-    img_set_cmdline "$_lo" "$_lc rdinit=/rb1/start"
-    # the bootloader starts nothing whose ramdisk runs past RAMDISK_END_MAX (device.env)
-    _lmax=$(sed -n 's/^RAMDISK_END_MAX=//p' /rb/device.env)
-    if [ -n "$_lmax" ]; then
-        _lend=$(( $(u32 "$_lo" 20) + $(u32 "$_lo" 16) ))
-        [ $_lend -le $((_lmax)) ] || { rm -f "$_lo"; fail "its ramdisk would end past $_lmax"; }
-    fi
-    say "done $(( $(stat -c %s "$_lo") / 1048576 )) MiB, RobustBoot back into recovery at its start"
+    wait $_tp
 }
-
-# copy-file / move-file <file or folder> <folder>: from one storage to another, or within one
-op_copy_file() {
-    _s=${1%/}; _dd=${2%/}; _mv=$3; _n=$(basename "$_s"); _t="$_dd/$_n"
-    if [ -n "$_mv" ]; then say "title Move $_n"; else say "title Copy $_n"; fi
-    on_storage "$_s" || fail "refused: only files on a storage (SD card, USB, internal) are copied or moved"
+op_copy_list() {   # move|"" both|replace|skip
+    _mv=$1; _same=${2:-both}; _l=/tmp/rb-copy.now; _verb=Copying; [ -z "$_mv" ] || _verb=Moving
+    mv /tmp/rb-copy.list $_l 2>/dev/null || fail "nothing was chosen"
+    _sd=$(sed -n 1p $_l); _dd=$(sed -n 2p $_l); tail -n +3 $_l > $_l.names; _cnt=$(wc -l < $_l.names)
+    _what="$_cnt items"; [ "$_cnt" = 1 ] && _what=$(cat $_l.names)
+    if [ -n "$_mv" ]; then say "title Move $_what"; else say "title Copy $_what"; fi
+    case $_same in both|replace|skip) ;; *) fail "not a choice: $_same" ;; esac
+    [ "$_cnt" -gt 0 ] || fail "nothing was chosen"
     on_storage "$_dd" root || fail "refused: the destination is not on a storage"
-    [ -e "$_s" ] || fail "$_n is no longer there"
     [ -d "$_dd" ] || fail "no folder $_dd"
-    case "$_dd/" in "$_s"/*) fail "a folder cannot go into itself" ;; esac
-    [ -e "$_t" ] && fail "$_dd already has a $_n: rename one of them first"
-    if [ -n "$_mv" ] && [ "$(stat -c %d "$_s")" = "$(stat -c %d "$_dd")" ]; then   # the same storage: renamed in place
-        say "step Moving"; run mv "$_s" "$_t" || fail "cannot move (see the log)"
-        sync; say "done moved to $_dd"; return
-    fi
-    _need=$($BB du -sk "$_s" | cut -f1); _free=$($BB df -k "$_dd" | awk 'NR == 2 {print $4}')
-    [ "${_need:-0}" -le "${_free:-0}" ] ||
-        fail "it needs $((_need / 1024)) MiB; $_dd has $((${_free:-0} / 1024)) MiB free"
-    _fat=""; grep " $($BB df "$_dd" | awk 'NR == 2 {print $6}') vfat " /proc/mounts >/dev/null && _fat=1
-    if [ -n "$_fat" ] && $BB find "$_s" -type f -size +4194303k 2>/dev/null | grep -q .; then
-        fail "$_dd is FAT32, which holds no file of 4 GiB or more"
-    fi
-    if [ -f "$_s" ]; then
-        say "step Copying $((_need / 1024)) MiB"; can_cancel 1
-        copy if="$_s" of="$_t" bs=1048576 || { rm -f "$_t"; asked_to_stop && fail "Cancelled. The unfinished copy was removed."; fail "copy failed (see the log)"; }
-        can_cancel 0
-        sync
-        [ "$(stat -c %s "$_s")" = "$(stat -c %s "$_t")" ] || { rm -f "$_t"; fail "the copy is not the same size"; }
-    else
-        say "step Copying $((_need / 1024)) MiB ($($BB find "$_s" -type f | wc -l) files)"
-        can_cancel 1; $BB cp -r "$_s" "$_t" >> $LOG 2>&1 & finish $! ||
-            { rm -rf "${_t:?}"; asked_to_stop && fail "Cancelled. The unfinished copy was removed."; fail "copy failed (see the log)"; }
-        can_cancel 0
-        sync
-        [ "$($BB find "$_s" | wc -l)" = "$($BB find "$_t" | wc -l)" ] || { rm -rf "${_t:?}"; fail "the copy is not complete"; }
-    fi
-    say "ok copied and checked"
-    if [ -n "$_mv" ]; then
-        say "step Removing the original"; rm -rf "${_s:?}" || fail "copied, but the original could not be removed"
-        sync; say "done moved to $_dd"
-    else say "done copied to $_dd"; fi
+    _sd=${_sd%/}; _dd=${_dd%/}
+    [ -n "$_mv" ] && [ "$_sd" = "$_dd" ] && fail "they are in this folder already"
+    _onedev=""; [ -n "$_mv" ] && [ "$(stat -c %d "$_sd")" = "$(stat -c %d "$_dd")" ] && _onedev=1
+    # everything is looked at before the first byte is written
+    _need=0; _fat=""; [ "$(fs_at "$_dd")" = vfat ] && _fat=1
+    while IFS= read -r _n; do
+        case "$_n" in ""|.|..|*/*) fail "not a name: $_n" ;; esac
+        on_storage "$_sd/$_n" || fail "refused: only files on a storage (SD card, USB, internal) are copied or moved"
+        [ -e "$_sd/$_n" ] || fail "$_n is no longer there"
+        case "$_dd/" in "$_sd/$_n"/*) fail "a folder cannot go into itself: $_n" ;; esac
+        [ -e "$_dd/$_n" ] && [ $_same = skip ] && continue
+        [ -n "$_onedev" ] && continue
+        [ -n "$_fat" ] && $BB find "$_sd/$_n" -type f -size +4194303k 2>/dev/null | grep -q . &&
+            fail "$_n: the destination is FAT32, which holds no file of 4 GiB or more"
+        _need=$((_need + $($BB du -sk "$_sd/$_n" | cut -f1)))
+    done < $_l.names || exit 1
+    _free=$($BB df -kP "$_dd" | awk 'NR == 2 {print $4}')
+    [ $_need -le "${_free:-0}" ] || fail "it needs $((_need / 1024)) MiB; there are $((${_free:-0} / 1024)) MiB free"
+    _done=0; _k=0; _left=0; _ok=0
+    say "step $_verb"; can_cancel 1
+    while IFS= read -r _n <&7; do
+        _k=$((_k + 1)); _s="$_sd/$_n"; _t="$_dd/$_n"; _old=""
+        if [ -e "$_t" ]; then
+            if [ $_same = skip ]; then _left=$((_left + 1)); continue
+            elif [ $_same = both ] || [ "$_sd" = "$_dd" ]; then _t="$_dd/$(free_name "$_dd" "$_n")"
+            else _old=1; fi
+        fi
+        if [ -n "$_onedev" ]; then
+            if [ -n "$_old" ]; then _o="$_dd/.rb-old.$$"; mv "$_t" "$_o" || fail "cannot replace $_n"; fi
+            mv "$_s" "$_t" 2>> $LOG || { [ -z "$_old" ] || mv "$_o" "$_t"; fail "cannot move $_n ($_ok of $_cnt moved)"; }
+            [ -z "$_old" ] || rm -rf "${_o:?}"
+            _ok=$((_ok + 1)); continue
+        fi
+        # under another name until it is complete: what is there is never half overwritten
+        _p="$_dd/.rb-new.$$"; rm -rf "${_p:?}"
+        copy_tree "$_s" "$_p" || { rm -rf "${_p:?}"; asked_to_stop && fail "Cancelled: $_ok of $_cnt done, the unfinished one was removed."; fail "cannot copy $_n (see the log); $_ok of $_cnt done"; }
+        [ "$(tree_sum "$_s")" = "$(tree_sum "$_p")" ] || { rm -rf "${_p:?}"; fail "the copy of $_n is not complete; $_ok of $_cnt done"; }
+        like_folder "$_p" "$_dd"
+        [ -z "$_old" ] || rm -rf "${_t:?}"
+        mv "$_p" "$_t" || fail "cannot name the copy of $_n"
+        _done=$((_done + $($BB du -sk "$_s" | cut -f1)))
+        if [ -n "$_mv" ]; then sync; rm -rf "${_s:?}" || fail "$_n was copied, but the original could not be removed"; fi
+        _ok=$((_ok + 1))
+    done 7< $_l.names || exit 1
+    can_cancel 0; say "step Writing the rest to the storage"; sync; rm -f $_l $_l.names
+    _w=copied; [ -z "$_mv" ] || _w=moved
+    if [ $_left -gt 0 ]; then say "done $_ok $_w, $_left left out (already there)"; else say "done $_what $_w"; fi
 }
+tree_sum() { $BB find "$1" -type f -exec stat -c %s {} + 2>/dev/null | awk '{n++; s += $1} END {printf "%d %.0f\n", n, s}'; }
+op_copy_file() { printf '%s\n%s\n%s\n' "$(dirname "${1%/}")" "$2" "$(basename "$1")" > /tmp/rb-copy.list; op_copy_list "$3" both; }
 op_rename_item() {   # id new-name: the name the boot menu shows
     say "title Rename a system"
     need_cache
@@ -2414,8 +2764,8 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    trap 'links_back; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
-    sh /system/bin/rb-cores.sh all ;;
+    rs_parts=""; STILL=""; trap 'bk_go; links_back; restore_open; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
 # (the screen, for the next one) cannot change this one halfway
@@ -2443,7 +2793,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|rename-file|delete-file|delete-list|launch-image|can-write) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|unlock-files|backup|copy-file|move-file|copy-list|move-list|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -2457,12 +2807,13 @@ wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset ;; everything
 backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
 restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;
+copy-list) op_copy_list "" "$1" ;;
+move-list) op_copy_list move "$1" ;;
 move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_copy_file "$1" "$2" move ;;
 unlock-data) op_unlock_data ;;
 unlock-files) op_unlock_files "$1" ;;
 sideload) op_sideload "$1" ;;
 wipe-list) [ $# -ge 1 ] || fail "nothing chosen"; op_wipe_list "$@" ;;
-launch-image) [ $# = 2 ] || fail "usage: launch-image <boot image> <out>"; op_launch_image "$1" "$2" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;
 install) [ $# = 1 ] || fail "usage: install <zip>"; op_install "$1" ;;
@@ -2476,6 +2827,9 @@ install-item) [ $# = 1 ] || fail "usage: install-item <plan file>"; op_install_i
 install-zip) [ $# = 1 ] || fail "usage: install-zip <plan file>"; op_install_zip "$1" ;;
 mount) op_mount "$1" ;;
 mount-storage) op_mount_storage "$1" ;;
+usb-drive) op_usb_drive "$1" ;;
+fastbootd) op_fastbootd "$1" ;;
+lp) [ $# -ge 2 ] || fail "usage: lp create|resize|delete|flash|new ..."; op_lp "$@" ;;
 unmount) op_unmount "$1" ;;
 repair) op_repair "$1" ;;
 grow) op_grow "$1" ;;

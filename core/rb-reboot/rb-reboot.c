@@ -3,8 +3,10 @@
  *   rb-reboot                 a plain restart
  *   rb-reboot recovery        into the recovery partition (bootloader, edl, ... likewise: the reason is passed as is)
  *   rb-reboot poweroff        switch off
+ *   rb-reboot kexec           into the kernel loaded with kexec -l (rb-kexec-boot.sh); a plain restart if that fails
  * Processes are asked to end, file systems are synced and remounted read-only first.
  */
+#include <fcntl.h>
 #include <linux/reboot.h>
 #include <signal.h>
 #include <stdio.h>
@@ -37,6 +39,9 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     signal(SIGTERM, SIG_IGN);
     setsid();
+    /* kexec: the display must still run when the next kernel takes over (as the bootloader leaves it). It goes off when
+     * the last program using it ends: held open here, past rb-ui's end */
+    if (!strcmp(r, "kexec") && open("/dev/graphics/fb0", O_RDWR) < 0) open("/dev/fb0", O_RDWR);
     sync();
     kill(-1, SIGTERM);   /* everything but init and us */
     usleep(500000);
@@ -45,6 +50,16 @@ int main(int argc, char **argv) {
     sync();
     if (!strcmp(r, "poweroff") || !strcmp(r, "shutdown"))
         return (int)syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_POWER_OFF, NULL);
+    if (!strcmp(r, "kexec")) {
+        /* The USB controller off the bus: it writes to memory by itself, and neither kernel's driver stops it here */
+        int u = open("/config/usb_gadget/g1/UDC", O_WRONLY);
+        if (u >= 0) {
+            if (write(u, "\n", 1) != 1) perror("usb");
+            close(u);
+        }
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_KEXEC, NULL);
+        r = "";   /* nothing was loaded: everything is closed already, so a restart */
+    }
     if (*r)
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, r);
     syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, NULL);

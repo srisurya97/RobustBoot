@@ -12,6 +12,9 @@
 # with a dead disk still gets its screen and adb. Prints the wait, in tenths of a second.
 k_wait_disk() {   # disk (mmcblk0)
     _w=0; while [ $_w -lt 100 ] && [ ! -e /sys/class/block/${1}p1 ]; do /rb/bin/busybox usleep 100000; _w=$((_w + 1)); done
+    # The first partition is there, the others may still be coming (7.4: 32 of 51 at this point, and no userdata for the
+    # unlock). The kernel keeps the disk locked while it reads the table: opening it returns when all are there.
+    /rb/bin/busybox dd if=/dev/$1 of=/dev/null bs=512 count=1 2>/dev/null
     echo $_w
 }
 # The SD card slot. Android's sdhci-msm adds only the boot disk's controller by itself and waits for this; Linux adds all
@@ -20,9 +23,14 @@ k_sd_slot() { [ ! -e /sys/kernel/sdhci_msm/add_host ] || echo 1 > /sys/kernel/sd
 # --- CPU
 # The governor that rises at once: ondemand in Android's kernel; where there is none the kernel's own choice stays
 # (schedutil in Linux)
+# k_cpu_governor [governor]
 k_cpu_governor() {
+    _kg=${1:-ondemand}
     for _g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-        grep -qw ondemand ${_g%/*}/scaling_available_governors 2>/dev/null && echo ondemand 2>/dev/null > $_g
+        _kw=$_kg
+        # leaving "performance" where there is no ondemand
+        grep -qw $_kw ${_g%/*}/scaling_available_governors 2>/dev/null || { [ "$(cat $_g 2>/dev/null)" = performance ] && _kw=schedutil; }
+        grep -qw $_kw ${_g%/*}/scaling_available_governors 2>/dev/null && echo $_kw 2>/dev/null > $_g
     done; return 0
 }
 
@@ -87,4 +95,19 @@ k_unlock_ready() {
 #   manual            not by itself at start, and then look only (tests)
 k_unlock_mode() {
     _m=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rb\.unlock=//p' | tail -1); echo ${_m:-rw}
+}
+
+# --- Mounting a card or a drive: what RobustBoot opens, and how
+K_CARD_FS="vfat exfat ext4 f2fs ntfs"
+k_card_fs() { case " $K_CARD_FS " in *" $1 "*) return 0 ;; esac; return 1; }
+# FAT keeps long names as Unicode; the kernels' default shows them in Latin-1, any other script as "????" (such a file
+# cannot even be opened). exFAT, ext4 and f2fs are UTF-8 by themselves. NTFS: mainline's ntfs3 writes (a drive Windows
+# did not close cleanly only opens to read); 4.19's old driver can hardly write, so it only reads.
+# k_mount <type> <device> <folder>
+k_mount() {
+    case $1 in
+    vfat|msdos) mount -t vfat -o utf8 "$2" "$3" ;;
+    ntfs) mount -t ntfs3 -o iocharset=utf8 "$2" "$3" 2>/dev/null || mount -t ntfs3 -o ro,iocharset=utf8 "$2" "$3" 2>/dev/null || mount -t ntfs -o ro,nls=utf8 "$2" "$3" ;;
+    *) mount -t "$1" "$2" "$3" ;;
+    esac
 }

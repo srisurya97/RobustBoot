@@ -80,8 +80,8 @@ static void screen_off_tick(lv_timer_t *t) {
 }
 static const char *const REVERT_KEYS[] = {"accent", "orientation", "brightness", "screen_off",
                                            "install_wipe_cache", "install_reboot", "bootmenu_show", "bootmenu_wait",
-                                           "bootmenu_remember", "boot_kexec"};
-static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "5", "1", "0"};
+                                           "bootmenu_remember", "vibrate", "vibrate_strength"};
+static const char *const REVERT_VALS[] = {"lime", "0", "70", "120", "0", "0", "multi", "30", "1", "1", "medium"};
 static void defaults_cb(lv_event_t *e) {
     (void)e;
     for (size_t i = 0; i < sizeof REVERT_KEYS / sizeof REVERT_KEYS[0]; i++) rb_setting_set_str(REVERT_KEYS[i], REVERT_VALS[i]);
@@ -91,6 +91,16 @@ static void defaults_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_SETTINGS);
 }
 
+/* Each tap steps to the next strength, and is felt with it */
+static const char *const VIB_V[3] = {"medium", "strong", "light"};   /* the first is the default */
+static const char *const VIB_L[3] = {"Medium", "Strong", "Light"};
+static const cycle_def VIB_LEVEL = {"vibrate_strength", VIB_V, VIB_L, 3};
+static void vib_level_cb(lv_event_t *e) {
+    (void)e;
+    rb_setting_set_str(VIB_LEVEL.key, VIB_LEVEL.vals[(cycle_index(&VIB_LEVEL) + 1) % VIB_LEVEL.n]);
+    rb_buzz(RB_BUZZ_DONE);
+    lv_async_call(go_now, (void *)(intptr_t)current);
+}
 static void lock_settings(lv_obj_t *s);
 static void orientation_cb(lv_event_t *e) {
     rb_setting_set_int("orientation", (int)(intptr_t)lv_event_get_user_data(e));
@@ -129,6 +139,52 @@ static void accent_picker(lv_obj_t *c) {
     }
 }
 
+/* The clock: kept in minutes from UTC, half an hour a tap. rb-do.sh and the logs get it as TZ too */
+void rb_tz_apply(void) {
+    int m = rb_setting_int("time_zone", 0), a = abs(m);
+    char z[48];
+    snprintf(z, sizeof z, "<%c%02d%02d>%c%d:%02d", m < 0 ? '-' : '+', a / 60, a % 60, m < 0 ? '+' : '-', a / 60, a % 60);
+    setenv("TZ", m ? z : "UTC0", 1);
+    tzset();
+}
+static lv_obj_t *tz_label;
+static void tz_show(void) {
+    int m = rb_setting_int("time_zone", 0), a = abs(m);
+    char t[64], n[32];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(n, sizeof n, "%d %b %Y  %H:%M", &tm);
+    if (live) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  UTC%c%d:%02d", n, m < 0 ? '-' : '+', a / 60, a % 60);
+    else snprintf(t, sizeof t, "UTC%c%d:%02d", m < 0 ? '-' : '+', a / 60, a % 60);
+    lv_label_set_text(tz_label, t);
+}
+static void tz_cb(lv_event_t *e) {
+    int m = rb_setting_int("time_zone", 0) + (int)(intptr_t)lv_event_get_user_data(e);
+    if (m > 14 * 60 || m < -12 * 60) return;
+    rb_setting_set_int("time_zone", m);
+    rb_tz_apply();
+    tz_show();
+}
+static void clock_settings(lv_obj_t *s) {
+    lv_obj_t *c = card(s);
+    section(c, "CLOCK");
+    lv_obj_t *r = row(c, 12), *col = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(col, 1);
+    text(col, "Time zone", &lv_font_montserrat_24, C_TEXT);
+    tz_label = text(col, "", &lv_font_montserrat_20, C_MUTED);
+    static const int STEP[2] = {-30, 30};
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *b = button(r, i ? LV_SYMBOL_PLUS : LV_SYMBOL_MINUS, C_CARD2, C_TEXT, 72);
+        lv_obj_set_width(b, 88);
+        lv_obj_add_event_cb(b, tz_cb, LV_EVENT_CLICKED, (void *)(intptr_t)STEP[i]);
+        lv_obj_add_event_cb(b, tz_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void *)(intptr_t)STEP[i]);
+    }
+    wrap_text(c, "Wi-Fi sets the date and time by itself; they are kept for starts without it.", &lv_font_montserrat_20, C_MUTED);
+    tz_show();
+}
+
 static lv_obj_t *build_settings(void) {
     lv_obj_t *s = scroll_screen("Settings", SCR_HOME);
     lv_obj_t *ab = row_box(s, C_CARD, 20, R_IN);
@@ -152,10 +208,23 @@ static lv_obj_t *build_settings(void) {
     setting_switch(cg, "Remember Wi-Fi & ADB",
                    "Turn Wi-Fi and wireless ADB back on automatically after a reboot or power cycle", "remember", 1);
 
+    clock_settings(s);
+
     lv_obj_t *ci = card(s);
     section(ci, "INSTALL");
     setting_switch(ci, "Wipe caches after an install", NULL, "install_wipe_cache", 0);
     setting_switch(ci, "Restart after an install", NULL, "install_reboot", 0);
+
+    if (!live || rb_buzz_there()) {
+        lv_obj_t *cv = card(s);
+        section(cv, "VIBRATION");
+        setting_switch(cv, "Vibrate", "On touch, and when an operation ends: one long buzz, or three short ones if it "
+                       "failed", "vibrate", 1);
+        lv_obj_t *vr = value_row(cv, OWN("Strength"), VIB_LEVEL.labels[cycle_index(&VIB_LEVEL)]);
+        lv_obj_set_clickable(vr, true);
+        mark_control(vr);
+        lv_obj_add_event_cb(vr, vib_level_cb, LV_EVENT_CLICKED, NULL);
+    }
 
     lv_obj_t *c = card(s);
     section(c, "DISPLAY");

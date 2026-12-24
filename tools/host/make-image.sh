@@ -51,7 +51,11 @@ case $KERNEL in
 "${KERNEL_VERSION:-}") KERNEL=$KDIST/robustboot/$KERNEL_TARGET ;;
 mainline)
     ML=$(rb_file kernel-mainline/source.env); [ -n "$ML" ] || { echo "$DEV has no mainline kernel"; exit 1; }
-    . "$ML"; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline-$MAINLINE_VERSION/$BOOT_KERNEL_FORMAT ;;
+    . "$ML"; LABEL_PREFIX=ml; KERNEL=$KDIST/mainline-$MAINLINE_VERSION/$BOOT_KERNEL_FORMAT
+    # The last kernel compiled may be another branch's trial: only the commit source.env names goes into an image
+    KV=$(cat "$KDIST/mainline-$MAINLINE_VERSION/version.txt" 2>/dev/null || echo none); KG=${KV##*-g}
+    case $MAINLINE_REV in "$KG"*) ;; *) [ -n "${RB_ANY_KERNEL:-}" ] || {
+        echo "the compiled kernel is $KV, but this RobustBoot needs ${MAINLINE_REV:0:12}: run kernel-mainline/build.sh (a trial on purpose: RB_ANY_KERNEL=1)"; exit 1; } ;; esac ;;
 esac
 [ -f "$KERNEL" ] || { echo "no kernel $KERNEL"; exit 1; }
 echo "kernel: $KERNEL"
@@ -75,9 +79,9 @@ zstd -dc "$RBT" | tar -x -C "$T"
 for f in "$T"/rb-tools/bin/*; do case " $NOT_IN_IMAGE " in *" ${f##*/} "*) continue ;; esac; cp "$f" "$R/rb/bin/"; done
 cp "$T/rb-tools/etc/mke2fs.conf" "$R/rb/etc/"
 [ -x "$R/rb/bin/adbd" ] || { echo "the rb-tools bundle has no adbd: rebuild rb-tools (ONLY=adbd)"; exit 1; }
-for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do
+for src in core/rb-lp/rb-lp.c core/rb-props/rb-props.c core/rb-reboot/rb-reboot.c core/rb-fdt/rb-fdt.c core/rb-sha256/sha256sum.c core/rb-writeback/rb-writeback.c core/rb-pack/rb-pack.c core/rb-fastbootd/rb-fastbootd.c core/unlock/rb-dmkey.c core/unlock/rb-fskey.c core/rb-simg/rb-simg.c core/rb-sideload/rb-sideload.c; do
     docker run --rm -v "$PWD/$(dirname $src):/src:ro" -v "$R/rb/bin:/out" "$RBT_IMAGE" sh -c \
-        "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) && strip /out/$(basename $src .c)" ||
+        "gcc -static -Os -Wall -Wextra -Werror -o /out/$(basename $src .c) /src/$(basename $src) -lz -lpthread && strip /out/$(basename $src .c)" ||
         { echo "cannot build $src"; exit 1; }
 done
 # Every busybox applet as a command in /system/bin (Android's paths: scripts and installers call them there), except
@@ -88,6 +92,7 @@ for a in $APPLETS; do
     ln -sf /rb/bin/busybox "$R/system/bin/$a"
 done
 mkdir -p "$R/rb/unlock"; mv "$R/rb/bin/rb-dmkey" "$R/rb/bin/rb-fskey" "$R/rb/unlock/"   # part of the unlock module (3b)
+ln -sf /rb/bin/sha256sum "$R/system/bin/sha256sum"   # ours, not the applet: 15 times as fast
 for t in "$R"/rb/bin/*; do n=${t##*/}; [ -e "$R/system/bin/$n" ] || ln -sf "/rb/bin/$n" "$R/system/bin/$n"; done
 ln -sf /rb/bin/rb-props "$R/system/bin/getprop"
 ln -sf /rb/bin/rb-props "$R/system/bin/setprop"
@@ -105,10 +110,11 @@ cp core/init/rb-init.sh core/init/rb-hotplug.sh core/init/rb-adbd.sh "$R/rb/init
 chmod 755 "$R"/rb/init/*.sh
 
 # 3. RobustBoot: the scripts, rb-ui, the family's shared files, then each device's profile
-for s in rb-kernel.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-launch.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
+for s in rb-kernel.sh rb-clock.sh rb-fastboot.sh rb-do.sh rb-cores.sh rb-crashlog.sh rb-model.sh rb-wifi.sh rb-kexec-boot.sh rb-ui-start.sh rb-part-class.sh; do cp core/scripts/$s "$R/system/bin/"; done
 cp "$UI" "$R/system/bin/rb-ui"
 chmod 755 "$R"/system/bin/rb-*.sh "$R/system/bin/rb-ui"
 cp core/scripts/os-types.conf core/scripts/qcom-partitions.conf "$R/rb/"
+[ -n "$(ls core/scripts/keys 2>/dev/null)" ] || { echo "core/scripts/keys/ is empty: it needs UBports' public archive-master.tar.xz (their system-image server, gpg/); .gitignore leaves archives out of Git"; exit 1; }
 cp core/scripts/keys/* "$R/rb/keys/"
 cp CREDITS "$R/rb/"
 

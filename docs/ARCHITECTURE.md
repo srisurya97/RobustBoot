@@ -34,8 +34,8 @@ Everything a phone needs to know comes from its profile (docs/PORTING.md): gener
 - Its proprietary parts (Keymaster, qseecomd...) could not be shipped in a public project anyway.
 
 What TWRP gave and RobustBoot now does itself: init and device nodes (busybox init, devtmpfs), properties for zip
-installers (rb-props), adbd (static build), super partitions (rb-lp). Still open: unlocking encrypted /data
-(docs/UNLOCK.md), fastbootd.
+installers (rb-props), adbd (static build), super partitions (rb-lp), encrypted /data
+(docs/UNLOCK.md), fastbootd (rb-fastbootd).
 
 ## UI choice: LVGL
 | Option | Verdict |

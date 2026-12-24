@@ -63,6 +63,7 @@ start_pronto() {
             [ -f "$src" ] && { cp "$src" $FW/fw/wlan/prima/$f; break; }
         done
     done
+    touch /tmp/rb-wifi-used   # until the next restart: rb-kexec-boot.sh
     why=$(k_wcnss_start $FW/fw $LOG) || fail "$why"
 }
 
@@ -139,7 +140,9 @@ B=/rb/bin/busybox
 case $1 in
 bound|renew) $B ifconfig $interface $ip netmask ${subnet:-255.255.255.0}
              for r in $router; do $B route add default gw $r dev $interface 2>/dev/null; break; done
-             for d in $dns; do setprop net.dns1 $d; break; done ;;
+             for d in $dns; do setprop net.dns1 $d; break; done
+             for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
+             [ $1 = bound ] && sh /system/bin/rb-clock.sh sync ${ntpsrv%% *} </dev/null >/dev/null 2>&1 & ;;
 deconfig) $B ifconfig $interface 0.0.0.0 ;;
 esac
 EOF
@@ -163,15 +166,15 @@ net_id() { cli list_networks | tail -n +2 | awk -F'\t' -v s="$1" '$2 == s { prin
 quote() { printf '"%s"' "$1"; }
 
 op_connect() {
-    ssid=$1; pass=$2
+    want_=$1; pass=$2   # (not ssid: op_on sets that to the network it joined by itself)
     wpa_running || op_on
     wpa_running || exit 1   # op_on wrote why
-    state "connecting $ssid"
-    id=$(net_id "$ssid")
+    state "connecting $want_"
+    id=$(net_id "$want_")
     if [ -z "$id" ] || [ -n "$pass" ]; then
         [ -n "$id" ] && cli remove_network $id >/dev/null
         id=$(cli add_network | tail -1)
-        cli set_network $id ssid "$(quote "$ssid")" | grep -q OK || nojoin "bad network name"
+        cli set_network $id ssid "$(quote "$want_")" | grep -q OK || nojoin "bad network name"
         if [ -n "$pass" ]; then
             [ ${#pass} -ge 8 ] || nojoin "a WPA password has at least 8 characters"
             cli set_network $id psk "$(quote "$pass")" | grep -q OK || nojoin "the password was not accepted"
@@ -189,11 +192,11 @@ op_connect() {
     if [ "$s" != COMPLETED ]; then
         cli enable_network all >/dev/null
         case "$(tail -n +$((n0 + 1)) $WLOG)" in *WRONG_KEY*|*"may be incorrect"*) nojoin "wrong password" ;; esac
-        nojoin "could not join $ssid"
+        nojoin "could not join $want_"
     fi
     cli enable_network all >/dev/null   # select_network disabled the others: saved ones stay saved and usable
     cli save_config >/dev/null
-    dhcp || nojoin "joined $ssid but got no address (DHCP)"
+    dhcp || nojoin "joined $want_ but got no address (DHCP)"
     op_status
 }
 

@@ -55,20 +55,52 @@ starting LineageOS from RobustBoot's own ramdisk once it exists (this test used 
 The kexec tools need `--dtb` left out (the running device tree is used) and an uncompressed `Image`: rb-tools'
 kexec is built without zlib, so RobustBoot unpacks `Image.gz-dtb` first (tools/host/bootimg.py does the same).
 
-### Launch slot (the default since 2026-12-15)
+### Neither boot nor recovery is written to start a system (2026-12-23)
 
-Tested on santoni, 2026-12-15: Sailfish OS 2.1.4 (3.18 kernel, which kexec cannot start) chosen in RobustBoot 0.9.0
-(image z2, running from recovery). rb-launch.sh copied its boot image into recovery and restarted with reason
-"recovery"; Sailfish reached its home screen, Wi-Fi works. kexec stays as Settings > Boot > "Start with kexec
-(experimental)".
+From 2026-12-15 to 0.5.8 a system was started through the recovery partition (the "launch slot"): its boot image was
+copied there, the phone restarted into it, and RobustBoot was copied back. That is gone. RobustBoot in boot and in
+recovery changes only when it is updated; `core/scripts/rb-kexec-boot.sh` starts every system, from any kernel
+RobustBoot runs on (4.19, mainline).
 
-### How the launch slot works
+Why kexec had failed on santoni since 2026-12-15, one test each:
 
-Fallback using only the bootloader's own behaviour: RobustBoot copies the chosen boot image into the
-**recovery** partition (only when it differs, checked by sha256) and reboots with reason `recovery`; LK then
-starts it. Costs: a second trip through LK (~10 s), and the recovery partition is no longer a recovery
-(RobustBoot in boot replaces it). Caveat: a system that reboots "to recovery" (OTA, `init_fatal_reboot_target`)
-comes back to itself; RobustBoot rewrites that command-line option when it fills the slot.
+| What was seen | Cause | Now |
+|---|---|---|
+| the next kernel resets 0.1 s into its start, right after `scm call IOMMU_SECURE_PTBL_INIT failed` (-8) | the 4.19 kernel had given TrustZone memory for secure IOMMU page tables: locked until a cold start, and free RAM to the next kernel. Whether it was touched depended on where it lay: some starts worked, large ramdisks failed | RobustBoot's 4.19 does not ask for them (kernel patch 0003); mainline never did |
+| the next kernel resets when it powers up Wi-Fi | the Wi-Fi chip runs on its own and was still on | only a fresh start hands over, see below |
+| mainline: the next kernel's ramdisk is damaged now and then | the USB controller stayed on the bus and wrote received data into memory (chipidea has no shutdown) | `rb-reboot kexec` takes the gadget off the controller first |
+| EvoX's kernel runs, but no picture: surfaceflinger restarts for ever, or a panic in `mdss_dsi_wait4active_region` | the display was off at the jump. The next kernel can only go on from a running one | the display stays on, black, reading no memory (patch 0004; `rb-reboot` holds it open). Mainline never touches it |
+| mainline refused: "this phone's device tree suits 7.4 kernels" | the running tree was passed on | `rb-fdt` takes the system's own tree for this phone and fills in what the bootloader would |
+
+The watchdog also gets one longer period for the jump (patch 0002, a precaution): it stays on, so a system that hangs
+while starting still ends in a restart, back to RobustBoot.
+
+Tested on santoni 2026-12-23 with EvoX (4.19.325), three starts each from RobustBoot's 4.19 and from mainline 7.4: start
+finished after 54-60 s, lock screen drawn, screen off and on, Wi-Fi on, no display fault in the log; boot and recovery
+had the same sha256 before and after each. Not tried: a SIM, a day of use, ugg.
+
+**Old kernels (3.18), since 2026-12-24.** The rule is the same for every system: hand the phone over as the bootloader
+would. Newer kernels forgive a difference, the 3.18 ones do not. Three were left, found with Sailfish OS (3.18.102):
+
+| What was seen | Cause | Now |
+|---|---|---|
+| (found first, may not have mattered alone) the kernel lay 64 MiB above the start of RAM | kexec keeps off what the running kernel lists as reserved, its own inside too; a kernel before 4.6 loses the memory below itself | `rb-kexec-boot.sh` gives kexec the list without them when the kernel's header asks for the start of RAM |
+| it waits for ever in `msm_rpm_dev_probe` | the channel to the RPM (power and clocks) was still open: 3.18 waits for it to be opened | closed at the jump (mainline: `smd-rpm`; 4.19: patch 0007) |
+| any system, rarely: stuck for ever in `spmi_pmic_arb_probe`, 0.08 s into its start | an interrupt of the power chip that RobustBoot had switched on came between the two kernels; the next one does not know it and answers it for ever, feeding the watchdog meanwhile | all of them off at the jump (mainline: `spmi-pmic-arb`; 4.19: patch 0008) |
+| it stops dead in `clock_a53_probe` | it reprograms the CPU PLLs, and a cluster still ran on one | both clusters go to GPLL0 at the jump, where the bootloader leaves them (mainline: `apcs-msm8916`; 4.19: patch 0007) |
+
+Tested on santoni from both kernels: Sailfish OS 2.1.4 up to its home screen, Wi-Fi up, 18 to 20 s after the tap; InfinityX
+(4.19) three starts from mainline and two from 4.19, as before.
+
+How such a thing is found: `ramoops.mem_address=... ramoops.console_size=...` on the next kernel's command line gives it an
+uncached log in memory that RobustBoot has reserved; after the reset it is read with a kernel built without
+STRICT_DEVMEM. (`__log_buf` survives too, but its last lines are still in the CPU's cache: they mislead.)
+
+**A fresh start.** After /data was unlocked or Wi-Fi was on, RobustBoot writes the choice to `/cache/robustboot/start-next`,
+restarts itself and starts the system first thing. At power-up remembered Wi-Fi waits until the menu is left for Home.
+
+**A system that does not start.** `/cache/robustboot/last-start` holds the time and name of each start. A phone that is
+back within two minutes shows the menu without a countdown.
 
 ## Safety
 
@@ -273,11 +305,7 @@ it survives a restart. The display is turned in software by LVGL, touches are tu
 out again for the new width and height. There is no auto-rotate: phones whose accelerometer sits behind a sensor DSP
 (santoni: see its NOTES.md) have none readable in recovery, and a fixed angle behaves the same on every phone.
 
-## kexec limit: large ramdisks
+## Large ramdisks
 
-Found 2026-12-14 on the first device: a boot image whose ramdisk is 17 MiB (TWRP 3.7.1 and other recovery images) does
-not start with kexec: the phone restarts cold into what is installed (nothing written). LineageOS's kernel with its own
-3.4 MiB ramdisk zero-padded to 17 MiB fails the same way, so the size alone causes it. Ruled out, one test each: the
-image's own device tree (memory node and /chosen copied in), the kernel version, `--no-checks`, the watchdog's sysfs
-`disable`, `--mem-min=0xa0000000`. No log of the failed start reaches pstore. A boot item with a large ramdisk will hit
-this until it is solved.
+The limit found 2026-12-14 (a 17 MiB ramdisk restarted the phone) was the TrustZone memory above. A 9.6 MiB ramdisk starts
+every time since; 17 MiB has not been tried again.

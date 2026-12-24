@@ -8,11 +8,13 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
-| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to the real /data: not tried (proven on a scratch image, "/data unlock" below) |
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to an encrypted /data: off (read-only), proven on a scratch image only ("/data unlock" below) |
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
-| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | backup, install, wipe, flash on this kernel: not tried |
-| battery level, temperatures, cable detection | kexec; the watchdog; ugg |
+| Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | charging speed; the watchdog |
+| battery level, temperatures, cable detection | ugg: built and simulated only, never started on a real phone |
+| 2026-12-24: full backup and restore, installing a ROM, PIN, pattern and password, NTFS, the SD card as a USB drive | CPU deep sleep, the display driver, the graphics chip: not there yet |
+| 2026-12-24: starting Android (4.19) and Sailfish OS (3.18) by kexec; fastbootd over USB, writing inside super too | fastbootd: `flashall`, `update`, Windows |
 | ready 4 s after the kernel starts | |
 | /data and its files unlocked, read-only: 7999 files the same as on 4.19 | |
 
@@ -38,9 +40,9 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
   what the kernel offers and never at its version.
 - **True to Linux**: its own drivers and ways first; a patch only for what it does not have. What is ours stays in files
   of its own (`msm8940.dtsi`, `pmi8950-charger.dtsi`), so that a new version has little to disagree with.
-- **A newer kernel**: branch `robustboot-mainline-<version>` from `main` here and from the new kernel's tag in the kernel
-  repository, our patches on top; the version, tag and branch in `source.env`; `smoke.sh` and `tools/device/fs-crypt-test` with 4.19
-  in turns; then merge into `main`. Read again every place in f2fs and fscrypt that builds a bio (below: "7.4").
+- **A newer kernel**: branch `robustboot-mainline-<version>` from the last version's branch, here and in the kernel
+  repository, and bring the new Linux in there; the version, tag and branch in `source.env`; `smoke.sh` and
+  `tools/device/fs-crypt-test` with 4.19 in turns; then `robustboot-mainline`, then `main` (README, "Branches and releases"). Read again every place in f2fs and fscrypt that builds a bio (below: "7.4").
 
 ### 7.4 on santoni, 2026-12-23
 | Check | Result |
@@ -51,6 +53,52 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/linux, wh
 | CPU | as 7.1 and 4.19 |
 | Wi-Fi | the chip starts and scans; no network in range that day (none on 4.19 or 7.1 either): joining not seen on 7.4 |
 | not tried | the real /data read-write, PIN, kexec, charging current, USB host, backup/install/wipe/flash, ugg |
+
+### One source, two kernels
+`robustboot-mainline-7.4` holds everything for the Redmi 4X (and ugg): Linux 7.4, ours, and 133 patches of msm89x7-mainline (their
+7.3 development branch, moved to 7.4). What is built decides the configuration:
+
+| Kernel | Configuration | Device tree | State |
+|---|---|---|---|
+| RobustBoot's | `base.config` + `robustboot-mainline.config` here | `msm8940-xiaomi-santoni-robustboot` | the trimmed source before this merge ran on santoni; this one not yet |
+| a whole system's | `santoni_defconfig` + `pmos.config` + `santoni.config` in the kernel source | `msm8940-xiaomi-santoni[-<panel>]` | builds; never started. Every enabled part of santoni has a driver |
+
+### The whole phone: known problems, and what is done (2026-12-23, nothing of it seen on a phone yet)
+Sources: postmarketOS's wiki page of santoni (camera and GPS broken, flash partial), the issues and pull requests of
+codeberg.org/msm89x7-mainline/linux.
+
+| Problem | Now |
+|---|---|
+| cameras: not described for santoni | rear S5K3L8 and front OV5675 (ofilm), with santoni's pins from Android's tree. No driver for the other factory's OV13855 and S5K5E8 |
+| no CPU ever slept: idle states incomplete, cpuidle did not register | pull request 64 (Devon Openheim; 276 -> 91 mA idle on motorola-montana). The maintainer wants it corrected first. Off in RobustBoot |
+| CPU voltage, heat | "long loads" below |
+| GPS | the modem's memory for it (memshare) is on; needs a trial and a user-space part |
+| flash | LED works by itself; not tied to the camera (v4l2), as upstream |
+| video codec | crashes known on msm8937 (issue 21) |
+| bus speeds (interconnect) | driver there, not wired up (issue 27) |
+| ugg: screen | no panel driver in msm89x7-mainline yet: bootloader's framebuffer only |
+
+### Speed, voltage and heat on 7.4 (solved on santoni, 2026-12-23)
+- The CPUs' top speeds need 1.26 V and faster memory timing (Android's cpr- and mem-acc-regulator); the bootloader leaves 1.225 V and
+  the nominal timing. `aoss-thermal` switches the phone off at 85 degrees; the CPUs slow down from 72.
+- The first voltage driver froze santoni (a hung-task message in the log of the next start showed why): its `set_voltage_sel()` called
+  `regulator_set_voltage()` on the supply under it, and cpufreq of the two CPU clusters (`sugov:0`, `sugov:1`) took the regulator
+  locks in opposite orders: a deadlock. The kernel was alive, so the watchdog had no reason to restart it. A second mistake, found on
+  the way: it had MSM8937's memory timing registers; MSM8940 has others (read from santoni's tree in the 4.19 kernel).
+- The driver now (`qcom-msm8940-apc.c`): the regulator core moves the supply, the driver only the memory timing. The voltages come from
+  each chip's fuses: 1.180 and 1.265 V on this phone (Android: 1.165 and 1.260), at most 1.35 for any chip. A restart from 4.19 can
+  leave the turbo timing: it is accepted and set back to nominal; anything unknown is not touched. ugg has the same chip; not tried there.
+- 106000 speed changes in five minutes, both clusters at once: no deadlock, no wrong result.
+- All CPUs busy, one change at a time, from RAM:
+
+| Kernel | Temperature | Checksums, wrong |
+|---|---|---|
+| cooling to 960/768 MHz only | stopped at 82 degrees after 16 minutes, still rising | not counted, none reported |
+| + the 400 MHz step | 20 minutes, steady at 73 | 19913, 0 |
+| + the voltage driver, up to 1.4 GHz | 20 minutes, steady at 79 | 23280, 0 |
+
+- Tools for such trials: `smoke.sh`, then every CPU repeating one checksum, stopped at 82 degrees. A risky kernel
+  gets a build of its own: `RB_TRIAL=<name>` with `kernel-mainline/build.sh` and `image.sh`.
 
 ### Who wrote what
 The Credits screen names the projects; the people behind the parts we carry, each also named in the file or its commit:

@@ -1,0 +1,107 @@
+smbcharger: a "weak charger" is tried again (RobustBoot profile only)
+
+A busy phone on a computer's 500 mA port, with the battery nearly full, makes the input voltage dip. The driver took that
+for a bad charger and left the input off until the cable was pulled out and put back: the phone went on discharging on
+the cable (santoni, 2026-12-24: 100 to 96 % during a backup). Now it tries again after a minute, then after 2, 4, 8 and
+16 minutes.
+
+diff --git a/power_supply/qcom/qpnp-smbcharger-mi8937.c b/power_supply/qcom/qpnp-smbcharger-mi8937.c
+index 9b89971..0fae7fc 100644
+--- a/power_supply/qcom/qpnp-smbcharger-mi8937.c
++++ b/power_supply/qcom/qpnp-smbcharger-mi8937.c
+@@ -253,6 +253,8 @@ struct smbchg_chip {
+ 	struct work_struct		usb_set_online_work;
+ 	struct delayed_work		vfloat_adjust_work;
+ 	struct delayed_work		hvdcp_det_work;
++	struct delayed_work		weak_retry_work;
++	unsigned int			weak_retry_s;
+ 	spinlock_t			sec_access_lock;
+ 	struct mutex			therm_lvl_lock;
+ 	struct mutex			usb_set_online_lock;
+@@ -4693,6 +4695,44 @@ close_time:
+ 	return rc;
+ }
+ 
++/*
++ * A dip of the input under load (a busy phone on a 500 mA port, the battery
++ * nearly full) looks like a bad charger. Without this the input stayed off
++ * until the cable was pulled out and put back. So: try again after a minute,
++ * and after twice as long each time it fails again (16 minutes at most).
++ */
++#define WEAK_RETRY_FIRST_S	60
++#define WEAK_RETRY_MAX_S	960
++static void smbchg_weak_retry_later(struct smbchg_chip *chip)
++{
++	if (delayed_work_pending(&chip->weak_retry_work))
++		return;
++	schedule_delayed_work(&chip->weak_retry_work,
++			msecs_to_jiffies(chip->weak_retry_s * 1000));
++	chip->weak_retry_s = min_t(unsigned int, chip->weak_retry_s * 2,
++			WEAK_RETRY_MAX_S);
++}
++
++static void smbchg_weak_retry_work(struct work_struct *work)
++{
++	struct smbchg_chip *chip = container_of(work, struct smbchg_chip,
++			weak_retry_work.work);
++
++	if (!chip->usb_present || !chip->very_weak_charger)
++		return;
++
++	pr_info("weak charger: trying it again\n");
++	chip->very_weak_charger = false;
++	chip->aicl_irq_count = 0;
++	chip->usb_health = POWER_SUPPLY_HEALTH_GOOD;
++	vote(chip->hw_aicl_rerun_disable_votable,
++			WEAK_CHARGER_HW_AICL_VOTER, false, 0);
++	vote(chip->usb_icl_votable, WEAK_CHARGER_ICL_VOTER, false, 0);
++	vote(chip->usb_suspend_votable, WEAK_CHARGER_EN_VOTER, false, 0);
++	power_supply_changed(chip->usb_psy);
++	schedule_work(&chip->usb_set_online_work);
++}
++
+ #define AICL_IRQ_LIMIT_SECONDS	60
+ #define AICL_IRQ_LIMIT_COUNT	25
+ static void increment_aicl_count(struct smbchg_chip *chip)
+@@ -4786,6 +4826,7 @@ static void increment_aicl_count(struct smbchg_chip *chip)
+ 			chip->usb_health = POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+ 			power_supply_changed(chip->usb_psy);
+ 			schedule_work(&chip->usb_set_online_work);
++			smbchg_weak_retry_later(chip);
+ 		}
+ 	}
+ }
+@@ -6439,6 +6480,7 @@ static irqreturn_t usbin_uv_handler(int irq, void *_chip)
+ 		chip->usb_health = POWER_SUPPLY_HEALTH_UNSPEC_FAILURE;
+ 		power_supply_changed(chip->usb_psy);
+ 		schedule_work(&chip->usb_set_online_work);
++		smbchg_weak_retry_later(chip);
+ 	}
+ 
+ out:
+@@ -6502,6 +6544,8 @@ static irqreturn_t src_detect_handler(int irq, void *_chip)
+ 	} else {
+ 		update_usb_status(chip, 0, false);
+ 		chip->aicl_irq_count = 0;
++		if (!is_usb_present(chip))	/* pulled out: the next charger starts afresh */
++			chip->weak_retry_s = WEAK_RETRY_FIRST_S;
+ 	}
+ out:
+ 	return IRQ_HANDLED;
+@@ -8070,6 +8114,8 @@ static int smbchg_probe(struct platform_device *pdev)
+ 			smbchg_parallel_usb_en_work);
+ 	INIT_DELAYED_WORK(&chip->vfloat_adjust_work, smbchg_vfloat_adjust_work);
+ 	INIT_DELAYED_WORK(&chip->hvdcp_det_work, smbchg_hvdcp_det_work);
++	INIT_DELAYED_WORK(&chip->weak_retry_work, smbchg_weak_retry_work);
++	chip->weak_retry_s = WEAK_RETRY_FIRST_S;
+ 	init_completion(&chip->src_det_lowered);
+ 	init_completion(&chip->src_det_raised);
+ 	init_completion(&chip->usbin_uv_lowered);
+@@ -8284,6 +8330,7 @@ static int smbchg_remove(struct platform_device *pdev)
+ {
+ 	struct smbchg_chip *chip = dev_get_drvdata(&pdev->dev);
+ 
++	cancel_delayed_work_sync(&chip->weak_retry_work);
+ 	debugfs_remove_recursive(chip->debug_root);
+ 
+ 	destroy_votable(chip->aicl_deglitch_short_votable);

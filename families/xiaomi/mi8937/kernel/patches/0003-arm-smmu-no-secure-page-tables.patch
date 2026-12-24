@@ -1,0 +1,26 @@
+arm-smmu: no secure page tables for TrustZone (RobustBoot profile only)
+
+msm_iommu_sec_pgtbl_init() gives TrustZone memory for the secure IOMMU page tables. TrustZone takes it once per cold
+start and keeps it locked. A kernel started by kexec knows nothing of it: its own request fails (scm 0x42000c04, -8)
+and it uses the locked memory as free RAM, which resets the phone at once, 0.1 s into its start. RobustBoot shows no
+protected video, so it leaves this to the system it starts, as after the bootloader.
+
+diff --git a/drivers/iommu/arm-smmu.c b/drivers/iommu/arm-smmu.c
+index f57530480..de4256e13 100644
+--- a/drivers/iommu/arm-smmu.c
++++ b/drivers/iommu/arm-smmu.c
+@@ -5635,7 +5635,13 @@ int register_iommu_sec_ptbl(void)
+ 
+ 	of_node_put(np);
+ 
+-	return msm_iommu_sec_pgtbl_init();
++	/*
++	 * RobustBoot: no secure page tables. TrustZone takes their memory once,
++	 * locked until the next cold start, and the kernel started by kexec
++	 * would use that memory as its own: the phone resets. Only protected
++	 * video and camera need them; the system started asks for them itself.
++	 */
++	return 0;
+ }
+ #endif
+ 

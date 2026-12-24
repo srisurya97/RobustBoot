@@ -39,7 +39,7 @@ m=$(k_unlock_mode)
 if [ $m = manual ]; then skip "/data: opened by hand in this image"
 else
     t "/data unlocked" "grep -q ' /data ' /proc/mounts && [ ! -s /tmp/rb-data-locked ] && ls /data/media/0"
-    [ $m = ro ] && t "/data read-only" "grep -q ' /data [^ ]* ro,' /proc/mounts && ! touch /data/rb-smoke"
+    [ $m = ro ] && [ ! -e /tmp/rb-data-plain ] && t "/data read-only" "grep -q ' /data [^ ]* ro,' /proc/mounts && ! touch /data/rb-smoke"
 fi
 n=$(dmesg | grep -v audit | grep -cE "BUG:|Oops|Unable to handle|Kernel panic|blocked for more than"); t "no kernel fault in the log" "[ $n = 0 ]"
 echo "== $bad failed"; exit $bad

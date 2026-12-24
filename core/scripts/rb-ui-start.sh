@@ -20,6 +20,15 @@ if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" 
     /rb/bin/busybox dd if=/dev/zero of=$MISC bs=64 seek=1 count=12 conv=notrunc,fsync 2>/dev/null
     slog "bootloader message cleared: the next restart starts boot, not recovery"
 fi
+# "adb reboot fastboot" (Android's, or ours: rb-props): recovery is to come up with fastboot on
+if [ -b $MISC ] && [ "$(/rb/bin/busybox dd if=$MISC bs=13 count=1 2>/dev/null)" = "boot-fastboot" ]; then
+    /rb/bin/busybox dd if=/dev/zero of=$MISC bs=32 count=1 conv=notrunc,fsync 2>/dev/null
+    : > /tmp/rb-want-fastboot; slog "fastboot was asked for"
+    # before anything else that takes its time (the unlock of /data waits for it below)
+    ( i=0; while [ $i -lt 60 ] && [ -z "$(cat /config/usb_gadget/g1/UDC 2>/dev/null)" ]; do sleep 0.5; i=$((i + 1)); done
+      sh /system/bin/rb-do.sh fastbootd on >/dev/null 2>&1; slog "fastboot: $(tail -1 /tmp/rb-op.status)" ) &
+    FBP=$!
+fi
 echo "15 starting RobustBoot" > $ST
 slog "CPU: $(cat /sys/devices/system/cpu/online) online"   # (rb-init.sh: every core, ondemand)
 # /cache first: the splash is drawn in the accent saved there
@@ -27,6 +36,7 @@ B=/rb/bin
 if ! grep -q " /cache " /proc/mounts && [ -e /dev/block/by-name/cache ]; then
     mkdir -p /cache; mount -t "$($B/blkid -o value -s TYPE /dev/block/by-name/cache)" /dev/block/by-name/cache /cache && slog "/cache mounted"
 fi
+sh /system/bin/rb-clock.sh load
 # The log of the kernel that ran before this start (pstore, in RAM: the next start overwrites it) is kept in /cache, the
 # newest 8: a kernel that does not start, however often the phone restarts, leaves its last words here (Logs)
 sh /system/bin/rb-crashlog.sh >> $SL 2>&1
@@ -35,6 +45,28 @@ k_console_off
 S="--fb $FB --fb-format $FBF"
 /system/bin/rb-ui --model /rb/model.txt $S --splash >> /tmp/rb-ui.log 2>&1 &
 SPLASH=$!
+# A system was chosen in the start before this one, which was not fresh (/data unlocked, or Wi-Fi on): it starts now,
+# before anything is turned on (rb-kexec-boot.sh). Read once: if it cannot, the menu says so and waits.
+K=/cache/robustboot
+if [ -s $K/start-next ]; then
+    nx=$(cat $K/start-next); rm -f $K/start-next; sync
+    nm=$(sed -n 's/^name=//p' "$(dirname "$nx")/item" 2>/dev/null)
+    slog "starting ${nm:-$nx}"; echo "60 starting ${nm:-the system}" > $ST
+    sh /system/bin/rb-kexec-boot.sh "$nx"
+    slog "not started: $(sed -n 's/^fail //p' /tmp/rb-boot.status | tail -1)"
+    echo "${nm:-$nx}" > /tmp/rb-launch-failed
+# The system started last: back within two minutes is not a start that worked. Then nothing starts by itself, so a system
+# that cannot start does not restart the phone for ever.
+elif [ -s $K/last-start ]; then
+    read -r t0 nm < $K/last-start; t1=$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null)
+    case "$t0$t1" in *[!0-9]*|"") ;; *)
+        # a restart somebody asked for (Android's power menu, adb reboot) is no failure: the kept log's last line says so
+        if grep -qE "last kernel's log kept.*with command '(userrequested|shell|adb)" $SL; then slog "$nm was restarted by its user"
+        elif [ $((t1 - t0)) -ge 0 ] && [ $((t1 - t0)) -lt 120 ]; then
+            echo "$nm" > /tmp/rb-launch-failed; slog "$nm was started $((t1 - t0)) s ago: no countdown"; fi ;;
+    esac
+fi
+[ -e $K/last-start ] && { rm -f $K/last-start; sync; }
 # 3. the SD card (the MMC disk whose type is SD; its first partition), after the write guard
 # the kernel write guard again, now that /cache says which partitions RobustBoot made (rb-part-class.sh)
 slog "$(sh /system/bin/rb-part-class.sh --apply)"
@@ -68,8 +100,11 @@ if [ "$(sget remember)" != 0 ]; then
           slog "remembered wireless adb: listening=$(listening && echo yes || echo no) after ${k}s" ) &
     fi
     if [ "$(sget wifi_on)" = 1 ]; then
-        sh /system/bin/rb-wifi.sh on >/dev/null 2>&1 &  # rejoins saved networks from /cache/robustboot/wifi/wpa.conf
-        slog "remembered Wi-Fi: turning on"
+        # At power-up only once the menu is left for RobustBoot (rb-ui's Home): a system starts from the menu, and with
+        # Wi-Fi on RobustBoot would have to restart first
+        [ -n "$UP" ] && slog "remembered Wi-Fi: on with RobustBoot's Home" || slog "remembered Wi-Fi: turning on"
+        ( while [ -n "$UP" ] && [ ! -e /tmp/rb-home ]; do sleep 1; done
+          sh /system/bin/rb-wifi.sh on >/dev/null 2>&1 ) &   # rejoins saved networks from /cache/robustboot/wifi/wpa.conf
     fi
 fi
 
@@ -81,35 +116,18 @@ if ! grep -q " $SD " /proc/mounts; then
         [ "$(cat $d/device/type 2>/dev/null)" = SD ] || continue
         n=$(basename $d); p=/dev/${n}p1; [ -e $p ] || p=/dev/$n   # devtmpfs nodes: there at once
         t=$($B/blkid -o value -s TYPE $p 2>/dev/null)
-        case $t in vfat|exfat|ext4|f2fs) mkdir -p $SD; mount -t $t $p $SD && slog "SD card: $p ($t) on $SD" ;; esac
+        k_card_fs "$t" && { mkdir -p $SD; k_mount $t $p $SD && slog "SD card: $p ($t) on $SD"; }
     done
 fi
-# 3b. At power-up: recovery holds RobustBoot again. A launch from the boot menu leaves the started system's boot
-#     image there (it starts from recovery); a system that fails and restarts would then come back to itself, never
-#     to RobustBoot. So it is put back from boot (rb-do.sh rb-install-recovery: read back and compared), before the
-#     menu, which may write recovery itself.
-if [ -n "$UP" ] && [ -e /dev/block/by-name/recovery ] && [ -f /rb/own-cmdline.txt ]; then
-    R=$(readlink -f /dev/block/by-name/recovery)
-    rc=$({ $B/busybox dd if=$R bs=1 skip=64 count=512; $B/busybox dd if=$R bs=1 skip=608 count=1024; } 2>/dev/null | tr -d '\000')
-    case " $rc " in *" rdinit=/rb1/start "*)   # the launch image is still there: that system never reached its /init
-        echo "$(cat /cache/robustboot/last-launch 2>/dev/null)" > /tmp/rb-launch-failed
-        slog "the last system started ($(cat /tmp/rb-launch-failed)) did not get as far as its start: no countdown" ;;
-    esac
-    if [ "$rc" != "$(cat /rb/own-cmdline.txt)" ]; then
-        echo "30 putting RobustBoot back into recovery" > $ST
-        slog "recovery holds another system's boot image (a launch): RobustBoot is put back there"
-        if sh /system/bin/rb-do.sh rb-install-recovery >/dev/null 2>&1; then slog "recovery holds RobustBoot again"
-        else slog "could not put RobustBoot back into recovery: $(tail -1 /tmp/rb-op.status)"; fi
-    fi
-fi
-# 3c. Recovery: /data's metadata encryption is opened in the background (rb-do.sh unlock-data). Not from boot: there
+# 3b. Recovery: /data's metadata encryption is opened in the background (rb-do.sh unlock-data). Not from boot: there
 #     the menu starts a system by kexec, which an unlock would turn into a restart.
 if [ -z "$UP" ] && [ "$(k_unlock_mode)" != manual ] && [ -x /rb/unlock/rb-unlock-env.sh ] && ! grep -q " /data " /proc/mounts &&
    { [ -e /dev/block/by-name/userdata ] ||
      grep -lq '^uses=.*:meta' /cache/robustboot/items/*/item 2>/dev/null; }; then
     slog "unlocking /data in the background"
     touch /tmp/rb-unlocking   # rb-ui shows "Unlocking" while it is there
-    ( sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
+    ( [ -z "$FBP" ] || while kill -0 $FBP 2>/dev/null; do sleep 0.5; done
+      sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
 fi
 # 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.
 #    If rb-ui ever exits (a crash), it is started again: at once the first times, then every 10 s (adb stays up

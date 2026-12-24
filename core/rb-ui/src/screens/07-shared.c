@@ -125,7 +125,7 @@ static bool scr_has_navbar(lv_obj_t *s, int scr) {
     switch (scr) {   /* full-screen / self-contained flows have no room (or no need) for it */
     case SCR_SPLASH: case SCR_BOOTING: case SCR_OP:
     case SCR_HOME: case SCR_LOCK: case SCR_BOOTMENU:   /* top-level / full-screen: their own roots, no Back/Home */
-    case SCR_WIPE_CONFIRM: case SCR_PART_SHEET:   /* a dimmed sheet rises over these; a floating bar would sit on it */
+    case SCR_WIPE_CONFIRM: case SCR_PART_SHEET: case SCR_CARD_PART:   /* a dimmed sheet rises over these; a floating bar would sit on it */
         return false;
     case SCR_TERMINAL: return true;   /* build_terminal leaves the room, keyboard shown or not */
     default: break;
@@ -153,7 +153,10 @@ static lv_obj_t *nav_button(lv_obj_t *bar, const char *sym, const char *label, l
 /* A floating bar pinned to the screen's bottom edge. Reserves bottom padding first so it never covers content
  * (a column is pushed up; a scroll screen gains scroll room). Positioned relative to the content origin, so it
  * lands at the same screen place whatever the (possibly large) top padding a scroll screen set. */
+static lv_obj_t *sheet_dim;   /* the open sheet (sheet_over): it ends where the bar at the bottom begins */
 static void add_nav_bar(lv_obj_t *s, int scr) {
+    lv_obj_t *sheet = sheet_dim;
+    sheet_dim = NULL;
     if (!scr_has_navbar(s, scr)) return;
     if (back_btn) {
         lv_obj_t *r = lv_obj_get_parent(back_btn);
@@ -174,6 +177,10 @@ static void add_nav_bar(lv_obj_t *s, int scr) {
     }
     if (scr != SCR_TERMINAL) lv_obj_set_style_pad_bottom(s, lv_obj_get_style_pad_bottom(s, 0) + NAVBAR_H + 14, 0);
 
+    if (sheet) {
+        lv_obj_set_y(sheet, -lv_obj_get_style_pad_top(s, 0));
+        lv_obj_set_height(sheet, H - NAVBAR_H);
+    }
     lv_obj_t *bar = box(s, C_CARD, 0);
     lv_obj_set_floating(bar, true);
     lv_obj_set_size(bar, W, NAVBAR_H);
@@ -207,7 +214,8 @@ static lv_obj_t *action_row_as_is(lv_obj_t *parent, const char *sym, uint32_t co
 /* A sheet rising from the bottom over a dimmed screen; tapping outside goes to close_to */
 static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
     lv_obj_t *dim = box(s, 0x000000, 0);
-    lv_obj_set_ignore_layout(dim, true);
+    lv_obj_set_floating(dim, true);   /* it stays while the screen under it is scrolled */
+    sheet_dim = dim;
     lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
     lv_obj_set_size(dim, W, H);
     lv_obj_set_pos(dim, -PAD, -lv_obj_get_style_pad_top(s, 0));   /* a scrolling screen has more room at its top */
@@ -216,7 +224,8 @@ static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
     lv_obj_set_size(d, W, LV_SIZE_CONTENT);
     lv_obj_set_style_pad_all(d, 28, 0);
     lv_obj_set_style_pad_bottom(d, 40, 0);
+    lv_obj_set_style_max_height(d, H - NAVBAR_H - 60, 0);
     lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, 26);
-    lv_obj_set_clickable(d, true);
+    lv_obj_set_clickable(d, true);   /* taps on the sheet itself do not close it */
     return d;
 }
