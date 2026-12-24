@@ -1,0 +1,45 @@
+A restart that jams in a driver is forced after ten seconds, and says in the log what was stuck (RobustBoot profile only)
+
+2026-12-24, once, right after a long operation: "adb reboot" never ended. The screens still ran, adb was offline, and
+switching a CPU on (rb-cores.sh) did not return: device_shutdown() holds each device's lock. Which driver it waited for
+is not known; ramoops keeps the answer next time.
+
+--- a/kernel/reboot.c
++++ b/kernel/reboot.c
+@@ -12,9 +12,11 @@
+ #include <linux/kmod.h>
+ #include <linux/kmsg_dump.h>
+ #include <linux/reboot.h>
++#include <linux/sched/debug.h>
+ #include <linux/suspend.h>
+ #include <linux/syscalls.h>
+ #include <linux/syscore_ops.h>
++#include <linux/timer.h>
+ #include <linux/uaccess.h>
+ 
+ /*
+@@ -66,8 +68,24 @@
+ }
+ EXPORT_SYMBOL_GPL(emergency_restart);
+ 
++/*
++ * A driver that never returns from its shutdown leaves the phone half switched
++ * off: a picture on the screen, no USB, and only a long press on the power key
++ * ends it. Ten seconds after the start of a restart (it takes a tenth of one),
++ * what is stuck goes to the log, which survives in ramoops, and the phone
++ * restarts all the same.
++ */
++static void restart_jammed(struct timer_list *unused)
++{
++	pr_emerg("the restart is stuck: forced. Blocked tasks:\n");
++	show_state_filter(TASK_UNINTERRUPTIBLE);
++	emergency_restart();
++}
++static DEFINE_TIMER(restart_jam_timer, restart_jammed);
++
+ void kernel_restart_prepare(char *cmd)
+ {
++	mod_timer(&restart_jam_timer, jiffies + 10 * HZ);
+ 	blocking_notifier_call_chain(&reboot_notifier_list, SYS_RESTART, cmd);
+ 	system_state = SYSTEM_RESTART;
+ 	usermodehelper_disable();
