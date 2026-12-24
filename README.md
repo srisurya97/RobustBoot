@@ -48,8 +48,8 @@ with a read-back check.
 See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/PORTING.md).
 
 ## Branches and releases
-The same names and the same order here and in the kernel repository
-([srisurya97/linux](https://github.com/srisurya97/linux)):
+The same order here and in the kernel repository ([srisurya97/linux](https://github.com/srisurya97/linux)). That one has no
+`main`: there `robustboot-mainline` is the main branch, and the tags are on it.
 
 | Branch | What it holds |
 |---|---|
@@ -66,7 +66,7 @@ robustboot-mainline-7.4 ──► robustboot-mainline ──► main ──► t
 1. Work on `robustboot-mainline-<version>`: the kernel, and RobustBoot itself (its code is one for all kernels).
 2. Done: merge it into `robustboot-mainline`, build both kernels from there and try them on a phone
    (`tools/device/smoke.sh`, then what was changed).
-3. Works well: merge `robustboot-mainline` into `main`, and tag it in both repositories, for example `v0.5.9-mainline-7.4`.
+3. Works well: merge `robustboot-mainline` into `main` (here only), and tag both repositories, for example `v0.5.9-mainline-7.4`.
    The tag names the exact source of a released image.
 4. A new Linux version: branch `robustboot-mainline-<next>` from the last version's branch, bring the new Linux in, and
    go through 1 to 3 again.
