@@ -2483,7 +2483,8 @@ other_androids() {   # boot items with an encrypted /data of their own: "<data> 
         [ -n "$od" ] && [ "$od" != userdata ] && [ -n "$os_" ] && [ -n "$om" ] && echo "$od $os_ $om $(sed -n 's/^name=//p' $it)"
     done
 }
-unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
+# (Android's time service, which that starts for TrustZone, sets the clock to what this Android last knew: ours again after it)
+unlock_env() { sh /rb/unlock/rb-unlock-env.sh "$@" > /tmp/rb-unlock.log 2>&1; _ur=$?; sh /system/bin/rb-clock.sh load; cat /tmp/rb-unlock.log >> $LOG; return $_ur; }
 unlock_why() { sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1; }
 mount_plain_data() {   # device
     [ "$(mnt_of $1)" = /mnt/rb/userdata ] && run umount /mnt/rb/userdata
@@ -2543,6 +2544,7 @@ op_unlock_files() {   # [data partition of another Android]
     echo "unlock-files $(date +%s)" > /tmp/rb-keymaster-used
     exec 5< /tmp/.rb-cred; rm -f /tmp/.rb-cred
     sh /rb/unlock/rb-unlock-env.sh unlock-user 0 <&5 > /tmp/rb-unlock.log 2>&1; _ur=$?; exec 5<&-
+    sh /system/bin/rb-clock.sh load
     cat /tmp/rb-unlock.log >> $LOG
     [ $_ur = 0 ] || fail "$(sed -n 's/^rb-unlock-env: //p' /tmp/rb-unlock.log | grep -v '^down$' | tail -1)"
     say "done the files are unlocked"

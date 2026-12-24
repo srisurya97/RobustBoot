@@ -16,7 +16,7 @@ sync)
     mkdir /tmp/rb-clock.lock 2>/dev/null || exit 0
     trap 'rmdir /tmp/rb-clock.lock' EXIT
     for s in $2 pool.ntp.org time.android.com; do
-        $B timeout 15 $B ntpd -n -q -p $s >> $L 2>&1
+        $B timeout 15 $B ntpd -n -q -p $s >> $L 2>&1 || continue   # no answer: the clock is still what it was
         t=$($B date +%s); sane $t || continue
         r=$(rtc); [ -n "$r" ] || exit 0
         n=$((t - r)); { read -r o < $F; } 2>/dev/null; case "$o" in ''|*[!0-9-]*) o=0 ;; esac

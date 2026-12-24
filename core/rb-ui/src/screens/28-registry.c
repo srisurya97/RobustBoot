@@ -98,7 +98,7 @@ static lv_obj_t *build_op(void) {
                   &lv_font_montserrat_24, C_AMBER);
     }
     lv_obj_t *c = card(s);
-    text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
     int first = nok > 10 ? nok - 10 : 0;   /* the newest ten */
     for (int i = first; i < nok; i++) {
         lv_obj_t *r = row(c, 12);
@@ -199,6 +199,11 @@ static lv_obj_t *build_op(void) {
     }
     if (ended) {
         lv_obj_t *r = row(s, 12);
+        if (!strncmp(why, "wrong ", 6)) {   /* a mistyped PIN, password or pattern (rb-unlock-env.sh) */
+            lv_obj_t *ag = button(r, LV_SYMBOL_REFRESH "  Try again", C_ACCENT, 0xffffff, 76);
+            lv_obj_set_flex_grow(ag, 1);
+            on_tap(ag, SCR_UNLOCK_FILES);
+        }
         lv_obj_t *d = button(r, "Done", why[0] ? C_CARD : C_ACCENT, why[0] ? C_TEXT : 0xffffff, 76);
         lv_obj_set_flex_grow(d, 1);
         on_tap(d, op_back);
