@@ -440,11 +440,19 @@ bk_still() {   # device: its mounted file system stops being written while it is
     for _bm in $(mounts_of $1) $_bh; do
         case " $STILL " in *" $_bm "*) continue ;; esac
         awk -v m="$_bm" '$2 == m {print $4}' /proc/mounts | grep -q '^rw' || continue
-        $BB mount -o remount,ro "$_bm" 2>>$LOG && STILL="$STILL $_bm"
+        # /cache read-only: RobustBoot's own screens write settings there and must get an answer. Any other is frozen: that
+        # works with files open too, and writers wait (found on santoni: /data stayed busy and changed under the copy)
+        if [ "$_bm" = /cache ] && $BB mount -o remount,ro "$_bm" 2>>$LOG; then STILL="$STILL ro:$_bm"
+        elif $BB timeout 30 $BB fsfreeze --freeze "$_bm" 2>>$LOG; then STILL="$STILL fz:$_bm"
+        else bk_go; return 1; fi
     done
-    sync
+    echo 3 > /proc/sys/vm/drop_caches   # nor what the raw partition's own cache still has from before
 }
-bk_go() { for _bm in $STILL; do $BB mount -o remount,rw "$_bm" 2>>$LOG; done; STILL=""; }
+bk_go() {   # also when rb-do ends early
+    for _bm in $STILL; do case $_bm in
+        ro:*) $BB mount -o remount,rw "${_bm#ro:}" 2>>$LOG ;;
+        fz:*) $BB fsfreeze --unfreeze "${_bm#fz:}" 2>>$LOG ;; esac; done; STILL=""
+}
 op_backup() {
     dir=$1; shift
     case " $* " in *" oem "*) ;; *" userdata "*) dev_of oem >/dev/null && set -- oem "$@" ;; esac   # its encryption key (op_restore)
@@ -456,22 +464,23 @@ op_backup() {
     done
     sums=$dir/SHA256SUMS; made=""; STILL=""; all=0; packed=0
     can_cancel 1
-    stopped() { bk_go; asked_to_stop && backup_undo; [ "$1" = 3 ] && backup_undo "The storage is full."; fail "$2"; }
+    stopped() { bk_go; asked_to_stop && backup_undo; [ "$1" = 3 ] && backup_undo "The storage is full."; backup_undo "$2."; }
     for p in "$@"; do
         d=$(dev_of "$p"); sz=$(size_of $d)
         say "step $p"
         made="$made $p"; bk_forget $p
-        bk_still $d
+        bk_still $d || stopped 1 "$p is being written by something and cannot be held still"
         track $sz rb-pack c $d "$dir/$p.img.gz" || stopped $? "$p could not be saved (see the log)"
         say "step $p  (checking)"
-        sync; echo 3 > /proc/sys/vm/drop_caches   # read back from the storage, not from memory
+        # read back from the storage, not from memory (rb-pack has flushed it; a plain sync would wait for what is frozen)
+        echo 3 > /proc/sys/vm/drop_caches
         gz=0; for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do [ -f "$g" ] && gz=$((gz + $(stat -c %s "$g"))); done
         rb-pack d "$dir/$p.img.gz" - 2>>$LOG | sha256sum > /tmp/rb-op.raw &
         finish $! || stopped $? "cannot read $p back"
         h=$(cut -d' ' -f1 /tmp/rb-op.raw); rm -f /tmp/rb-op.raw
         hash_of $d $sz || stopped $? "read of $p failed"
         bk_go
-        [ "$HASH" = "$h" ] || { [ -z "$(mounts_of $d)" ] && fail "$p reads back differently"; fail "$p changed while it was read"; }
+        [ "$HASH" = "$h" ] || stopped 1 "$p reads back differently: the storage may be failing"
         for g in "$dir/$p.img.gz" "$dir/$p.img.gz".[0-9]*; do
             [ -f "$g" ] || continue
             hash_of "$g" || stopped $? "cannot read ${g##*/} back"
@@ -2689,7 +2698,7 @@ mount|mount-storage) ;;
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    rs_parts=""; trap 'links_back; restore_open; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    rs_parts=""; STILL=""; trap 'bk_go; links_back; restore_open; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
