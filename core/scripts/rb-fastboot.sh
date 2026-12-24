@@ -4,6 +4,7 @@
 # Every write goes through rb-do.sh: its refusals (bootloader, identity), its check afterwards, one job at a time.
 # Answers: "i <text>" shown on the computer, then "o <text>" done or "f <text>" not done.
 [ -x /rb/bin/busybox ] && export PATH=/system/bin:/rb/bin
+. /system/bin/rb-kernel.sh
 BY=/dev/block/by-name; ST=/tmp/rb-op.status
 cmd=$1; arg=$2; file=$3
 o() { echo "o $*"; exit 0; }
@@ -37,8 +38,8 @@ var() {   # one variable; fails when there is none
     current-slot) echo "" ;;
     super-partition-name) echo "${super:-super}" ;;
     max-download-size) echo "${RB_FASTBOOT_MAX:-0x10000000}" ;;
-    battery-soc) cat /sys/class/power_supply/battery/capacity 2>/dev/null || echo "" ;;
-    battery-voltage) v=$(cat /sys/class/power_supply/battery/voltage_now 2>/dev/null); echo $((${v:-0} / 1000)) ;;
+    battery-soc) cat $(k_battery)/capacity 2>/dev/null || echo "" ;;
+    battery-voltage) v=$(cat $(k_battery)/voltage_now 2>/dev/null); echo $((${v:-0} / 1000)) ;;
     has-slot:*) echo no ;;
     is-logical:*) clean "${1#*:}"; if logical "${1#*:}" >/dev/null; then echo yes; elif [ -n "$(gpt "${1#*:}")" ]; then echo no; else return 1; fi ;;
     partition-size:*) clean "${1#*:}"; if s=$(logical "${1#*:}"); then :
