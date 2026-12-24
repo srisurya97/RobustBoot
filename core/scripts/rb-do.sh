@@ -614,12 +614,13 @@ links_back() {
 }
 super_part() { sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env | tr -d '"'; }
 super_unmap() {
-    for n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
-        dn=dm-$($RBLP dm-list | awk -v n="$n" '$1==n {sub(/.*:/, "", $2); print $2}')
-        for m in $(mounts_of /dev/$dn); do
-            run umount "$m" || run umount -l "$m"
+    # own names (su_): a caller's $n was once the partition to delete, and became the last one unmapped here
+    for su_n in $($RBLP dm-list | awk '$1 !~ /^rbdata/ {print $1}'); do
+        su_d=dm-$($RBLP dm-list | awk -v n="$su_n" '$1==n {sub(/.*:/, "", $2); print $2}')
+        for su_m in $(mounts_of /dev/$su_d); do
+            run umount "$su_m" || run umount -l "$su_m"
         done
-        run $RBLP dm-remove $n || { sleep 1; run $RBLP dm-remove $n; } || say "ok note: $n stays mapped (in use)"
+        run $RBLP dm-remove $su_n || { sleep 1; run $RBLP dm-remove $su_n; } || say "ok note: $su_n stays mapped (in use)"
     done
 }
 # Unticked partitions inside super. The zip removes the whole layout and makes it anew, and writes them all: the ones to keep
@@ -2258,24 +2259,31 @@ op_fastbootd() {
     esac
 }
 # The partitions inside super, for fastboot: create|resize <name> <bytes>, delete <name>, flash <name> <image>, new <super_empty>
+lp_others() { $RBLP dump $1 2>/dev/null | awk -v n="$lpn" '($1 == "part" || $1 == "extent") && $2 != n'; }
 op_lp() {
     _s=$(super_part); sd_=$(dev_of "$_s") || fail "this phone has no super"
-    guard $sd_; w_=$1; n=$2
+    guard $sd_; w_=$1; lpn=$2
     say "title Partitions in $_s"
     say "step Letting go of them"; super_unmap; : > /tmp/rb-super-open   # (mapped again when rb-do ends: super_back)
     case $w_ in
-    create|resize|delete) say "step $w_ $n"; run $RBLP $w_ $sd_ "$n" $3 || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"
-        case $w_ in create) say "done $n made" ;; resize) say "done $n resized" ;; *) say "done $n deleted" ;; esac ;;
+    create|resize|delete) say "step $w_ $lpn"
+        # the table as it is, to put back should any other partition change with it (the first 1 MiB holds only the table)
+        run $BB dd if=$sd_ of=/tmp/rb-lp.head bs=1048576 count=1 || fail "the table could not be read"
+        lp_others $sd_ > /tmp/rb-lp.was
+        run $RBLP $w_ $sd_ "$lpn" $3 || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"
+        lp_others $sd_ > /tmp/rb-lp.now
+        cmp -s /tmp/rb-lp.was /tmp/rb-lp.now || { run $BB dd if=/tmp/rb-lp.head of=$sd_ bs=1048576 conv=notrunc,fsync; fail "another partition would have changed: the table was put back as it was"; }
+        case $w_ in create) say "done $lpn made" ;; resize) say "done $lpn resized" ;; *) say "done $lpn deleted" ;; esac ;;
     new) run $RBLP init-from $sd_ "$2" || fail "$(tail -1 $LOG | sed 's/^rb-lp: //')"; say "done $_s has the new, empty layout" ;;
     flash)
         run $RBLP map $sd_ "" rw || fail "the partitions do not map"
-        d=$(readlink -f /dev/block/mapper/$n); [ -b "$d" ] || fail "$n has no size yet"
+        d=$(readlink -f /dev/block/mapper/$lpn); [ -b "$d" ] || fail "$lpn has no size yet"
         sz=$(stat -c %s "$3"); sp=""
         [ "$($BB od -An -tx4 -N4 "$3" | tr -d ' ')" = ed26ff3a ] && { sp=1; sz=$($B/rb-simg size "$3" 2>>$LOG) || fail "a damaged sparse image"; }
-        [ "$sz" -le "$(size_of $d)" ] || fail "the image is $sz bytes, $n only $(size_of $d)"
-        say "step Writing $n, then comparing"; $BB blockdev --setrw $d 2>/dev/null
+        [ "$sz" -le "$(size_of $d)" ] || fail "the image is $sz bytes, $lpn only $(size_of $d)"
+        say "step Writing $lpn, then comparing"; $BB blockdev --setrw $d 2>/dev/null
         if [ -n "$sp" ]; then run $B/rb-simg write "$3" $d || fail "$(tail -1 $LOG)"; else write_verify "$3" $d; fi
-        say "done $n written and read back" ;;
+        say "done $lpn written and read back" ;;
     esac
 }
 op_mount_storage() {   # sd | usb: the card's (or drive's) first partition with files, at the storage path
