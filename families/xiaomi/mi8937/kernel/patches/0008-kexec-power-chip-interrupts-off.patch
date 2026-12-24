@@ -1,0 +1,70 @@
+kexec: the power chip's interrupts off, as the bootloader leaves them (RobustBoot profile only)
+
+One that came between the two kernels was unknown to the next: raised for ever in spmi_pmic_arb_probe(), 0.08 s into its
+start (InfinityX, 2026-12-24: seven good starts, then this one). The watchdog did not end it: that kernel still fed it.
+The same is done in the mainline kernel (spmi-pmic-arb).
+
+diff --git a/drivers/spmi/spmi-pmic-arb.c b/drivers/spmi/spmi-pmic-arb.c
+index 14c1e3893..4282f779b 100644
+--- a/drivers/spmi/spmi-pmic-arb.c
++++ b/drivers/spmi/spmi-pmic-arb.c
+@@ -10,6 +10,7 @@
+ #include <linux/irqdomain.h>
+ #include <linux/irq.h>
+ #include <linux/kernel.h>
++#include <linux/kexec.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/platform_device.h>
+@@ -1362,9 +1363,51 @@ static const struct of_device_id spmi_pmic_arb_match_table[] = {
+ };
+ MODULE_DEVICE_TABLE(of, spmi_pmic_arb_match_table);
+ 
++#ifdef CONFIG_KEXEC_CORE
++/*
++ * kexec: the interrupts that were switched on here go off again, in the PMIC and
++ * in the arbiter, as the bootloader leaves them. One that comes between the two
++ * kernels is unknown to the next one: it is raised for ever as soon as the
++ * chained handler is there, and the start ends in spmi_pmic_arb_probe().
++ */
++static void spmi_pmic_arb_shutdown(struct platform_device *pdev)
++{
++	struct spmi_controller *ctrl = platform_get_drvdata(pdev);
++	struct spmi_pmic_arb *pmic_arb;
++	const struct pmic_arb_ver_ops *ver_ops;
++	u8 off = 0xff;
++	int i;
++
++	if (!kexec_in_progress || !ctrl)
++		return;
++
++	pmic_arb = spmi_controller_get_drvdata(ctrl);
++	ver_ops = pmic_arb->ver_ops;
++	disable_irq(pmic_arb->irq);
++	for (i = pmic_arb->min_apid; i <= pmic_arb->max_apid; i++) {
++		u16 ppid = pmic_arb->apid_data[i].ppid;
++		u16 per = (ppid & 0xff) << 8;
++
++		if (pmic_arb->apid_data[i].irq_ee != pmic_arb->ee ||
++		    !(readl_relaxed(ver_ops->acc_enable(pmic_arb, i)) &
++		      SPMI_PIC_ACC_ENABLE_BIT))
++			continue;
++		pmic_arb_write_cmd(ctrl, SPMI_CMD_EXT_WRITEL, ppid >> 8,
++				   per + QPNPINT_REG_EN_CLR, &off, 1);
++		pmic_arb_write_cmd(ctrl, SPMI_CMD_EXT_WRITEL, ppid >> 8,
++				   per + QPNPINT_REG_LATCHED_CLR, &off, 1);
++		writel_relaxed(0, ver_ops->acc_enable(pmic_arb, i));
++		writel(0xff, ver_ops->irq_clear(pmic_arb, i));
++	}
++}
++#endif
++
+ static struct platform_driver spmi_pmic_arb_driver = {
+ 	.probe		= spmi_pmic_arb_probe,
+ 	.remove		= spmi_pmic_arb_remove,
++#ifdef CONFIG_KEXEC_CORE
++	.shutdown	= spmi_pmic_arb_shutdown,
++#endif
+ 	.driver		= {
+ 		.name	= "spmi_pmic_arb",
+ 		.of_match_table = spmi_pmic_arb_match_table,

@@ -86,6 +86,7 @@ would. Newer kernels forgive a difference, the 3.18 ones do not. Three were left
 |---|---|---|
 | (found first, may not have mattered alone) the kernel lay 64 MiB above the start of RAM | kexec keeps off what the running kernel lists as reserved, its own inside too; a kernel before 4.6 loses the memory below itself | `rb-kexec-boot.sh` gives kexec the list without them when the kernel's header asks for the start of RAM |
 | it waits for ever in `msm_rpm_dev_probe` | the channel to the RPM (power and clocks) was still open: 3.18 waits for it to be opened | closed at the jump (mainline: `smd-rpm`; 4.19: patch 0007) |
+| any system, rarely: stuck for ever in `spmi_pmic_arb_probe`, 0.08 s into its start | an interrupt of the power chip that RobustBoot had switched on came between the two kernels; the next one does not know it and answers it for ever, feeding the watchdog meanwhile | all of them off at the jump (mainline: `spmi-pmic-arb`; 4.19: patch 0008) |
 | it stops dead in `clock_a53_probe` | it reprograms the CPU PLLs, and a cluster still ran on one | both clusters go to GPLL0 at the jump, where the bootloader leaves them (mainline: `apcs-msm8916`; 4.19: patch 0007) |
 
 Tested on santoni from both kernels: Sailfish OS 2.1.4 up to its home screen, Wi-Fi up, 18 to 20 s after the tap; InfinityX
