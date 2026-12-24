@@ -50,8 +50,8 @@ Multi-boot: both LineageOS items share TrustZone, so one driver stack unlocks bo
 3. **One Keymaster setting per power cycle** (to verify): Qualcomm's Keymaster takes the OS version and patch level
    once until restart. So after an unlock no system may start by kexec: it would find Keymaster still set to the
    unlock's values and could upgrade its keys to them, then fail at its next real start. Done already:
-   `op_unlock_data` writes `/tmp/rb-keymaster-used`; `rb-kexec-boot.sh` refuses and the start screen takes the
-   restart path while it exists.
+   `op_unlock_data` writes `/tmp/rb-keymaster-used`; while it exists `rb-kexec-boot.sh` restarts
+   RobustBoot first and starts the system from that fresh start.
 4. **Metadata key**: unwrap the key in `<metadata>/vold/metadata_encryption/key`, set up dm-default-key over the
    data partition (same cipher and sector size as the ROM), then mount.
 5. **DE keys**: unwrap and install with the fscrypt ioctls (`FS_IOC_ADD_ENCRYPTION_KEY`, v2 policies). That already
@@ -115,8 +115,10 @@ read-write and installs the file keys. A user with a screen lock: `unlock-user`
 4. User CE, with a screen lock: `rb-sp stretch` makes scrypt(credential) with the salt in `<id>.pwd`; `rb-gk` gives its
    hash to the vendor's Gatekeeper module (uid 100000 + user), which counts wrong tries and answers with an auth token;
    Keymaster wants that token for keystore2's key; the rest is as in 3 with the stretched credential in place of
-   "default-password". A pattern is its dots as the digits 1 to 9. The credential goes through `/tmp/.rb-cred` (root
-   only, deleted before use) and stdin, never a command line or a log. PIN tested on santoni; password and pattern not.
+   "default-password". A pattern is its dots as the digits 1 to 9. It is drawn on nine dots, as on
+   Android's lock screen (rb-ui sends the digits). The credential goes through `/tmp/.rb-cred` (root
+   only, deleted before use) and stdin, never a command line or a log. PIN, pattern and password
+   tested on santoni (LineageOS 24, 2026-12-24).
 
 **`/dev/block/bootdevice` must be a symlink.** Qualcomm's librpmb (inside qseecomd) finds the eMMC with
 `readlink("/dev/block/bootdevice")`; Android's init links it to `/dev/block/platform/<androidboot.boot_devices>`. When

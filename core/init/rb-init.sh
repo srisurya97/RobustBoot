@@ -2,6 +2,7 @@
 # RobustBoot's system start (busybox init, sysinit): everything the TWRP base used to set up, as small as possible.
 B=/rb/bin/busybox
 export PATH=/rb/bin:/system/bin
+. /system/bin/rb-kernel.sh   # k_...: what differs between kernels
 $B mount -t proc proc /proc
 $B mount -t sysfs sysfs /sys
 $B mount -t devtmpfs devtmpfs /dev
@@ -50,17 +51,14 @@ $B sed -n 's/^DISK=//p' /rb/device.env | $B sed 's#.*/##' > /rb/disk
 # /proc/sys/kernel/hotplug is ignored. Device events come over netlink instead (busybox uevent, like Android's
 # ueventd); it is started before the coldplug, so nothing in between is missed.
 $B uevent /rb/init/rb-hotplug.sh </dev/null >/dev/null 2>&1 &
-# A kernel may start init before it has found the phone's own disk (mainline does, by 2 s): the links, the write guard
-# and super below need its partitions. 10 s at most, so a phone with a dead disk still gets its screen and adb.
-w=0; while [ $w -lt 100 ] && [ ! -e /sys/class/block/$($B cat /rb/disk)p1 ]; do $B usleep 100000; w=$((w + 1)); done
+# The links, the write guard and super below need the disk's partitions
+w=$(k_wait_disk $($B cat /rb/disk))
 [ $w = 0 ] || T "waited for the disk: $((w / 10)).$((w % 10)) s"
 for u in /sys/class/block/*/uevent; do
     ( . "$u" 2>/dev/null; RB_COLDPLUG=1 ACTION=add SUBSYSTEM=block DEVNAME=$DEVNAME PARTNAME=$PARTNAME $B sh /rb/init/rb-hotplug.sh )
 done
 echo /rb/init/rb-hotplug.sh > /proc/sys/kernel/hotplug 2>/dev/null   # kernels that do allow helpers
-# Qualcomm's sdhci-msm adds only the boot disk's controller by itself; the others (the SD card slot) wait for this
-# (Android and TWRP write it from their init scripts)
-[ -e /sys/kernel/sdhci_msm/add_host ] && echo 1 > /sys/kernel/sdhci_msm/add_host
+k_sd_slot
 T "coldplug done: $($B ls /dev/block/by-name | $B wc -l) partition links"
 # The write guard in the kernel, before adb starts: protected, identity and unknown partitions read-only
 # (rb-part-class.sh; partitions RobustBoot made are writable again once /cache is mounted, rb-ui-start.sh)
@@ -78,5 +76,5 @@ sm=$($B sed -n 's/^SUPER_METADATA_PART=//p' /rb/device.env)
 T "super mapped"
 # Every CPU core online (the bootloader leaves some off), a governor that rises at once
 for c in /sys/devices/system/cpu/cpu[0-9]*; do echo 1 2>/dev/null > $c/online; done
-for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do echo ondemand 2>/dev/null > $g; done
+k_cpu_governor
 echo "[$($B cut -d' ' -f1 /proc/uptime)] init done"

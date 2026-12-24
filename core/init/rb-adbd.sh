@@ -41,9 +41,13 @@ echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget on '$(cat $G/UDC)' after $n retr
 # When the cable goes out, adbd may close ep0 and open it again; the kernel then takes the gadget off the controller, and
 # no computer sees the phone any more when the cable is back (found on santoni 2026-12-23, "connected" stayed on the
 # screen). Android's init attaches it again (sys.usb.ffs.ready); here this loop does, once the endpoints are back.
+held=0
 while kill -0 $pid 2>/dev/null; do
     c=""; read -r c < $G/UDC 2>/dev/null
-    if [ -z "$c" ] && [ -e /dev/usb-ffs/adb/ep1 ]; then
+    # a hold left by a change that was cut short must not leave the phone without USB: 15 s at most
+    if [ -e /tmp/rb-usb-hold ]; then held=$((held + 1)); [ $held -gt 15 ] && rm -f /tmp/rb-usb-hold; else held=0; fi
+    # (rb-do.sh usb-drive changes the gadget: hands off while it does)
+    if [ -z "$c" ] && [ ! -e /tmp/rb-usb-hold ] && [ -e /dev/usb-ffs/adb/ep1 ]; then
         u=$($B ls /sys/class/udc 2>/dev/null | $B head -1)
         [ -n "$u" ] && echo "$u" 2>/dev/null > $G/UDC &&
             echo "[$($B cut -d' ' -f1 /proc/uptime)] gadget attached again" >> /tmp/rb-adbd.log

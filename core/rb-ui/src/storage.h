@@ -5,6 +5,7 @@
  * rbd fills from the device profile; everything else is read live. */
 #ifndef RB_STORAGE_H
 #define RB_STORAGE_H
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -22,7 +23,7 @@ typedef struct {
 } rb_storage;
 
 typedef struct {
-    char name[128];
+    char name[256];
     bool dir;
     uint64_t size;
 } rb_entry;
@@ -34,6 +35,9 @@ const char *rb_file_kind(const char *name);                   /* "zip", "img" or
 /* One partition, read-only: its block device, the filesystem found in its superblock (ext4, f2fs, vfat,
  * erofs; "" = raw data) and where it is mounted ("" = not mounted). byname: the profile's BYNAME dir. */
 typedef struct { char dev[64], fs[12], mnt[128]; } rb_part_info;
+/* Where a block device ("mmcblk1p1", or a path) is mounted, by its number: /proc/mounts has the path it was mounted by, and
+ * /dev/block/by-name/x, /dev/block/x and /dev/x are the same device. false: not mounted */
+bool rb_dev_mount(const char *dev, char *mnt, size_t len);
 int rb_part_probe(const char *byname, const char *part, rb_part_info *out);
 
 /* The last n lines of the kernel log (read-only). Returns the number of bytes written to out. */

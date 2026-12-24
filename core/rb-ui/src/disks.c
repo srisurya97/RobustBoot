@@ -25,6 +25,7 @@ const char *rb_fs_probe(const char *blockdev, char *out, int len) {
     else if (le32(b + 1024) == 0xE0F5E1E2) fs = "erofs";
     else if (le32(b + 4096) == 0x616c4467) fs = "super";
     else if (!memcmp(b + 3, "EXFAT", 5)) fs = "exfat";
+    else if (!memcmp(b + 3, "NTFS    ", 8)) fs = "ntfs";
     else if (!memcmp(b + 0x52, "FAT32", 5) || !memcmp(b + 0x36, "FAT", 3)) fs = "vfat";
     else if (!memcmp(b, "hsqs", 4)) fs = "squashfs";
     else {

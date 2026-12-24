@@ -1,5 +1,8 @@
 /* ui.c: RobustBoot screens (LVGL). Everything shown comes from the model (model.h) or, for adb, from the
  * live adb state (adb.h); nothing here knows a device. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE   /* nftw */
+#endif
 #include "ui.h"
 #include "ostypes.h"
 #include <signal.h>
@@ -8,9 +11,13 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/xattr.h>
+#include <ftw.h>
 #include <sys/wait.h>
 #include <dirent.h>
 #include "touch.h"
+#include "vibrate.h"
+#include "remote.h"
 #include "orient.h"
 #include "settings.h"
 #include "adb.h"

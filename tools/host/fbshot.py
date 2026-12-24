@@ -22,10 +22,16 @@ def sh(cmd):
 info = sh(f"cd /sys/class/graphics/{fb} && cat virtual_size bits_per_pixel stride pan").decode().split()
 vw, vh = map(int, info[0].split(",")); bpp = int(info[1]); stride = int(info[2]); px, py = map(int, info[3].split(","))
 w = vw; h = vh if vh < 2 * vw else vh // 2           # double-buffered: one screen is half the virtual height
-assert bpp == 32, f"only 32 bpp handled, got {bpp}"
+assert bpp in (24, 32), f"only 24 and 32 bpp handled, got {bpp}"
 raw = sh(f"dd if=/dev/graphics/{fb} bs={stride} skip={py} count={h} iflag=fullblock 2>/dev/null")
 assert len(raw) >= stride * h, f"short read {len(raw)}"
 fmt = sys.argv[4] if len(sys.argv) > 4 else "RGBX"
+if bpp == 24:   # the bootloader's framebuffer (mainline): blue first
+    n = bytearray(w * h * 4)
+    for y in range(h):
+        l = raw[y * stride:y * stride + w * 3]
+        for c in range(3): n[y * w * 4 + c:(y + 1) * w * 4:4] = l[2 - c::3]
+    raw, stride, fmt = bytes(n), w * 4, "RGBX"
 rows = bytearray()
 for y in range(h):
     line = raw[y * stride: y * stride + w * 4]

@@ -18,6 +18,7 @@ PATH=$BBDIR:$PATH
 stage() { [ -n "$RB_START" ] && echo "$*" > /tmp/rb-start.status; }
 slog() { [ -n "$RB_START" ] || return 0; read -r up _ < /proc/uptime; echo "[$up] $*" >> /tmp/rb-start.log; }
 . /rb/device.env
+. /system/bin/rb-kernel.sh
 PCONF=/rb/partitions.conf
 ITEMS=/cache/robustboot/items
 SET=/cache/robustboot/settings.conf
@@ -71,7 +72,7 @@ boot_kver() {
 }
 boot_kver_read() {
     img=$1; ks=$2; ps=$3
-    $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | head -c $ks > /tmp/rbm.k
+    $BB dd if=$img bs=$ps skip=1 count=$(( (ks + ps - 1) / ps )) 2>/dev/null | $BB dd bs=1048576 count=$ks iflag=count_bytes,fullblock 2>/dev/null > /tmp/rbm.k
     if [ "$($BB od -An -tx1 -N2 /tmp/rbm.k | tr -d ' ')" = 1f8b ]; then $BB gunzip -c /tmp/rbm.k 2>/dev/null; else cat /tmp/rbm.k; fi |
         $BB grep -a -o -m1 'Linux version [^ ]*' | sed 's/^Linux version //'   # grep stops at the first: 10x faster than strings
     rm -f /tmp/rbm.k
@@ -140,9 +141,9 @@ echo "backup_dir=$BK"
 echo "today=$(date +%F)"
 echo "time=$(date +%H:%M)"
 echo "timezone=$(date +%Z)"
-bat=/sys/class/power_supply/battery   # mainline kernels: each driver's own name, found by its type
-[ -d $bat ] || bat=$(dirname "$(grep -lx Battery /sys/class/power_supply/*/type 2>/dev/null | head -1)")
+bat=$(k_battery)
 echo "battery=$(cat $bat/capacity 2>/dev/null || echo 0)"
+[ -n "$bat" ] && echo "battery_file=$bat/capacity"   # the status bar reads it by itself
 ls /sys/fs/pstore/console-ramoops* >/dev/null 2>&1 && echo "pstore=Last boot's log saved" || echo "pstore=No log from the last boot"
 # A partition a boot item uses is never storage: the recovery mounts the SD card's first partition at the SD path
 # whatever it is (after a multi-boot install: another system's own). Unmounted, and a free partition with an ordinary
@@ -158,7 +159,7 @@ if [ -n "$sd_dev" ]; then
             [ -e "$pp/partition" ] || continue
             pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); item_part "$pn" && continue
             d=/dev/block/$(basename $pp); t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
-            case $t in vfat|exfat|ext4|f2fs) mount -t $t $d "$STORAGE_SD" 2>/dev/null && break ;; esac
+            k_card_fs "$t" && k_mount $t $d "$STORAGE_SD" 2>/dev/null && break
         done
     fi
 fi
@@ -184,7 +185,7 @@ for bd in /sys/block/mmcblk* /sys/block/sd*; do
         pn=$(sed -n 's/^PARTNAME=//p' $pp/uevent); [ -n "$pn" ] || pn=$(basename $pp)
         item_part "$pn" && continue
         t=$($B/blkid -o value -s TYPE $d 2>/dev/null)
-        case $t in vfat|exfat|ext4|f2fs) mkdir -p /mnt/rb/$pn; mount -t $t $d /mnt/rb/$pn 2>/dev/null || rmdir /mnt/rb/$pn ;; esac
+        k_card_fs "$t" && { mkdir -p /mnt/rb/$pn; k_mount $t $d /mnt/rb/$pn 2>/dev/null || rmdir /mnt/rb/$pn; }
     done
 done
 # what was mounted by hand (Partitions, Mount: rb-do.sh) is listed wherever it is mounted, a system's partition too
@@ -278,10 +279,11 @@ for it in $ITEMS/*/item; do
     def=""; [ "$(get_set boot_default "")" = "$id" ] && def=default
     echo "bootentry=$id|$(v name)|$(v kind)|$(v kernel)|$(v where)|$def"
     echo "bootimg=$id|$d/boot.img"
+    [ -n "$(v rom)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
 done
 echo "bootmenu_show=$(get_set bootmenu_show always)"
-echo "bootmenu_wait=$(get_set bootmenu_wait 5)"
+echo "bootmenu_wait=$(get_set bootmenu_wait 30)"
 echo "bootmenu_remember=$(get_set bootmenu_remember 1)"
 echo "os_name=$(get_set os_name "${OS_NAME_DEFAULT:-Android}")"
 echo "recovery_name=RobustBoot"
@@ -303,7 +305,9 @@ for w in "SD card:$STORAGE_SD" "Internal storage:$STORAGE_INTERNAL" "USB drive:$
         d=$(dirname $s); id=$(basename $d)
         n=0; bytes=0; ident=0
         for f in $(awk '{print $2}' $s); do
-            p=${f%.img}; n=$((n + 1)); bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
+            bytes=$((bytes + $(stat -c %s $d/$f 2>/dev/null || echo 0)))
+            case $f in *.gz.[0-9]*) continue ;; esac   # a big one's further parts
+            p=${f%.gz}; p=${p%.img}; n=$((n + 1))
             [ "$(cls $p)" = identity ] && ident=$((ident + 1))
         done
         echo "snapshot=$id|$wn|$bytes|$n|verified|$ident"

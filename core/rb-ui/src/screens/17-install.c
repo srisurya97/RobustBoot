@@ -102,7 +102,7 @@ static lv_obj_t *build_install_one(void) {
     text(ic, "Install into", &lv_font_montserrat_28, C_TEXT);
     for (int i = 0; i < nboots; i++) {
         if (!strcmp(BOOTS[i].id, "new")) continue;
-        bool same = zk_same(zk, BOOTS[i].kind);
+        bool same = zk_updates(zk, i);
         inst_plan_make(&IP, i);
         snprintf(t, sizeof t, "%s %s", same ? "Update" : "Replace", BOOTS[i].name);
         snprintf(how, sizeof how, "%.70s  " LV_SYMBOL_BULLET "  %s", BOOTS[i].where,
@@ -126,6 +126,13 @@ static lv_obj_t *build_install_one(void) {
         } else snprintf(how, sizeof how, on ? "No disk has room for it" : "On partitions of its own");
         lv_obj_t *col = into_row(ic, INTO_NEW, 0, "A new system", how, on && !nsl ? C_RED : C_MUTED, need > 0);
         (void)col;
+        const char *lock = on ? android_lock() : NULL;
+        if (lock) {
+            char lw[240];
+            snprintf(lw, sizeof lw, LV_SYMBOL_WARNING "  Your Android has a %s. A second Android makes the security chip forget it at "
+                     "its first start: take it off first, or you are locked out.", lock);
+            wrap_text(ic, lw, &lv_font_montserrat_20, C_AMBER);
+        }
         if (on) on_tap(button(ic, LV_SYMBOL_EDIT "  Set partitions for the system", C_ACCENT, 0xffffff, 72), SCR_ADD_DISK);
     }
     (void)nold;
@@ -148,7 +155,7 @@ static lv_obj_t *build_install_one(void) {
     }
 
     /* the name, for a system that is made now */
-    if (inst_into < 0) {
+    if (inst_into < 0 || (zk == ZK_ANDROID && !zk_updates(zk, inst_into))) {
         lv_obj_t *nc = card(s);
         lv_obj_t *nr = row(nc, 12);
         lv_obj_t *col = column(box(nr, C_CARD, 0), 2);

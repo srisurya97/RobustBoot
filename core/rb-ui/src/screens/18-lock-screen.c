@@ -200,15 +200,31 @@ static void menu_tick(lv_timer_t *timer) {
     if (menu_bar && menu_wait > 0) lv_bar_set_value(menu_bar, menu_left * 100 / menu_wait, LV_ANIM_ON);
 }
 
-/* The system started last never reached its own start (rb-ui-start.sh found its launch image still in recovery at
- * power-up): its name, or "" if not known. Then the menu waits for a choice. */
+/* The system started last did not get going (rb-ui-start.sh: the phone was back within two minutes, or it could not be
+ * started at all): its name, or "" if not known. Then the menu waits for a choice, unless it is another system than the
+ * one that would start by itself now: that one cannot restart the phone for ever. */
 static bool launch_failed(char *name, int len) {
     name[0] = 0;
     FILE *f = live ? fopen("/tmp/rb-launch-failed", "r") : NULL;
     if (!f) return false;
     if (fgets(name, len, f)) name[strcspn(name, "\n")] = 0;
     fclose(f);
-    return true;
+    int d = default_boot();
+    return !name[0] || d < 0 || !strcmp(BOOTS[d].name, name);
+}
+static lv_timer_t *menu_clock;
+static void menu_clock_tick(lv_timer_t *t) {
+    char b[16];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    strftime(b, sizeof b, "%H:%M", &tm);
+    lv_label_set_text(lv_timer_get_user_data(t), b);
+}
+static void menu_clock_gone(lv_event_t *e) {   /* a redraw makes the new menu first, then the old one goes: only its own */
+    if (!menu_clock || (e && lv_event_get_target(e) != lv_timer_get_user_data(menu_clock))) return;
+    lv_timer_delete(menu_clock);
+    menu_clock = NULL;
 }
 static lv_obj_t *build_bootmenu(void) {
     lv_obj_t *s = screen_base();
@@ -218,13 +234,19 @@ static lv_obj_t *build_bootmenu(void) {
     lv_obj_set_style_pad_top(h, 10, 0);
     text(h, "Multiboot Menu", &lv_font_montserrat_36, C_TEXT);
     spacer(h);
-    text(h, rb_get("time", ""), &lv_font_montserrat_24, C_MUTED);
+    lv_obj_t *ck = text(h, rb_get("time", ""), &lv_font_montserrat_24, C_MUTED);
+    if (live) {
+        menu_clock_gone(NULL);
+        menu_clock = lv_timer_create(menu_clock_tick, 5000, ck);
+        lv_obj_add_event_cb(ck, menu_clock_gone, LV_EVENT_DELETE, NULL);
+        menu_clock_tick(menu_clock);
+    }
 
     for (int i = 0; i < nboots; i++) boot_row(s, i, true, SCR_BOOTING);
 
     lv_obj_t *cd = card(s);
-    menu_left = atoi(cfg("bootmenu_wait", "5"));
-    if (menu_left < 1) menu_left = 5;
+    menu_left = atoi(cfg("bootmenu_wait", "30"));
+    if (menu_left < 1) menu_left = 30;
     char t[96];
     int d = default_boot();
     if (d < 0) {   /* nothing installed: nothing counts down */
@@ -269,8 +291,7 @@ static lv_obj_t *build_bootmenu(void) {
     return s;
 }
 
-/* Handing over to the chosen system. On the phone: rb-launch.sh (the launch slot: copied to recovery, restart) or,
- * with boot_kexec, rb-kexec-boot.sh (RAM only); each reports its steps in /tmp/rb-boot.status, which this screen
+/* Handing over to the chosen system. On the phone: rb-kexec-boot.sh, from RAM; no partition is written. It reports its steps in /tmp/rb-boot.status, which this screen
  * polls. Where a boot item's image is: bootimg=<id>|<file or partition> */
 static const char *boot_image_of(const boot_entry *b) {
     static char path[160];
@@ -406,10 +427,6 @@ static lv_obj_t *build_booting(void) {
     text(col, t, &lv_font_montserrat_20, C_MUTED);
     lv_obj_t *c = card(s);
     const char *img = boot_image_of(b);
-    bool kx = rb_setting_int("boot_kexec", 0);
-    /* /data unlocked in this boot: Keymaster keeps the unlock's patch level until a restart, so no kexec
-     * (rb-kexec-boot.sh refuses too; docs/UNLOCK.md). The launch path restarts the phone. */
-    if (kx && live && access("/tmp/rb-keymaster-used", F_OK) == 0) kx = false;
     if (live && img) {
         if (boot_run != sel_boot) {   /* start it once; redraws only read the progress */
             boot_run = sel_boot;
@@ -417,19 +434,15 @@ static lv_obj_t *build_booting(void) {
                 rb_setting_set_str("boot_default", b->id);   /* the one picked starts by itself next time */
             unlink("/tmp/rb-boot.status");
             char cmd[300];
-            snprintf(cmd, sizeof cmd, "/system/bin/sh /system/bin/%s '%s' >/dev/null 2>&1 &",
-                     kx ? "rb-kexec-boot.sh" : "rb-launch.sh", img);
+            snprintf(cmd, sizeof cmd, "/system/bin/sh /system/bin/rb-kexec-boot.sh '%s' >/dev/null 2>&1 &", img);
             if (system(cmd)) fprintf(stderr, "rb-ui: cannot start %s\n", cmd);
         }
-        static const char *kx_names[][2] = {{"read", "Boot image read"}, {"unpack", "Kernel unpacked"},
-                                            {"cmdline", "Command line built"}, {"loaded", "Loaded into memory (kexec)"},
-                                            {"go", "Handing over"}};
-        static const char *slot_names[][2] = {{"read", "Boot image read"}, {"check", "Launch slot checked"},
-                                              {"write", "Put in the launch slot (recovery)"},
-                                              {"restart", "Restarting into it"}, {"-", ""}};
-        const char *(*names)[2] = kx ? kx_names : slot_names;
-        int nn = kx ? 5 : 4;
-        char line[300], st[5][160] = {{0}}, why[240] = "";
+        static const char *names[][2] = {{"fresh", "Phone ready to hand over"}, {"read", "Boot image read"},
+                                         {"unpack", "Kernel unpacked"}, {"tree", "Hardware description"},
+                                         {"cmdline", "Command line built"}, {"loaded", "Loaded into memory"},
+                                         {"go", "Handing over"}};
+        enum { nn = sizeof names / sizeof names[0] };
+        char line[300], st[nn][160] = {{0}}, why[240] = "";
         FILE *f = fopen("/tmp/rb-boot.status", "r");
         while (f && fgets(line, sizeof line, f)) {
             line[strcspn(line, "\n")] = 0;
@@ -463,16 +476,14 @@ static lv_obj_t *build_booting(void) {
             lv_obj_t *bk = button(s, "Back", C_CARD, C_TEXT, 72);
             lv_obj_add_event_cb(bk, boot_leave, LV_EVENT_CLICKED, NULL);
         } else {
-            lv_obj_t *n = text(s, kx ? "The screen goes dark for a moment" : "The phone restarts into it (about 10 s); "
-                               "when it restarts, RobustBoot comes back", &lv_font_montserrat_20, C_MUTED);
+            lv_obj_t *n = text(s, "The screen goes dark for a moment. When the system restarts, RobustBoot comes back", &lv_font_montserrat_20, C_MUTED);
             lv_obj_set_width(n, LV_PCT(100));
             lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
             if (!boot_poll) boot_poll = lv_timer_create(boot_poll_cb, 400, NULL);
         }
         return s;
     }
-    const char *steps[4] = {"Boot image read", "Launch slot checked", "Put in the launch slot (recovery)",
-                            "Restarting into it"};
+    const char *steps[4] = {"Boot image read", "Hardware description", "Loaded into memory", "Handing over"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *r = row(c, 12);
         text(r, i < 3 ? LV_SYMBOL_OK : LV_SYMBOL_RIGHT, &lv_font_montserrat_24, i < 3 ? C_GREEN : C_ACCENT);

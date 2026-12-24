@@ -5,6 +5,7 @@
 
 static void act_wireless(void *p) { rb_adb_set_wireless((int)(intptr_t)p); }
 
+static void act_usb_drive(void *p) { op_run(SCR_ADB, "usb-drive", (intptr_t)p ? "on" : "off", NULL); op_quick = true; }
 static void adb_tick(lv_timer_t *t);
 
 /* Disconnect = block the address and cut it (see adb.h for why a plain disconnect does not last) */
@@ -53,8 +54,7 @@ static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg) {
 
 static lv_obj_t *build_adb(void) {
     nactions = 0;
-    lv_obj_t *s = screen_base();
-    status_bar(s, "ADB", SCR_HOME);
+    lv_obj_t *s = scroll_screen("ADB", SCR_HOME);
     char t[160];
 
     /* USB: one line of state, one line of why */
@@ -67,6 +67,39 @@ static lv_obj_t *build_adb(void) {
     else chip(ur, ADB.usb_cable ? LV_SYMBOL_OK " Computer connected" : "No cable", ADB.usb_cable ? C_GREEN : C_MUTED);
     wrap_text(u, "Always on",
               &lv_font_montserrat_20, C_MUTED);
+
+    /* The screen on a computer (remote.c): over the cable or wireless, whatever adb goes through */
+    lv_obj_t *rc = card(s);
+    lv_obj_t *rr = row(rc, 12);
+    bool seen = live && rb_remote_seen();
+    text(rr, LV_SYMBOL_EYE_OPEN, &lv_font_montserrat_28, seen ? C_GREEN : C_MUTED);
+    text(rr, "Screen on a computer", &lv_font_montserrat_28, C_TEXT);
+    spacer(rr);
+    if (seen) chip(rr, LV_SYMBOL_OK " In use", C_GREEN);
+    lv_obj_t *rk = box(rc, C_BG, 12);
+    lv_obj_set_size(rk, LV_PCT(100), LV_SIZE_CONTENT);
+    lv_obj_set_style_pad_all(rk, 16, 0);
+    snprintf(t, sizeof t, "adb forward tcp:%d tcp:%d\nhttp://localhost:%d", RB_REMOTE_PORT, RB_REMOTE_PORT, RB_REMOTE_PORT);
+    wrap_text(rk, t, &lv_font_montserrat_24, C_ACCENT);
+    wrap_text(rc, "Type the first line in the computer's terminal, open the second in its browser: this screen, with mouse "
+              "and keyboard. By cable or wireless; only through adb.", &lv_font_montserrat_20, C_MUTED);
+
+    /* The SD card as an ordinary drive (rb-do.sh usb-drive); the cable only */
+    bool shown = live && access("/tmp/rb-usb-drive", F_OK) == 0;
+    lv_obj_t *dc = card(s);
+    lv_obj_t *dr = row(dc, 12);
+    text(dr, LV_SYMBOL_DRIVE, &lv_font_montserrat_28, shown ? C_GREEN : C_MUTED);
+    text(dr, "SD card as a USB drive", &lv_font_montserrat_28, C_TEXT);
+    spacer(dr);
+    lv_obj_t *ds = lv_switch_create(dr);
+    lv_obj_set_size(ds, 96, 52);
+    lv_obj_set_ext_click_area(ds, 12);
+    if (shown) lv_obj_set_checked(ds, true);
+    lv_obj_set_style_bg_color(ds, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
+    on_action(ds, LV_EVENT_VALUE_CHANGED, act_usb_drive, !shown);
+    wrap_text(dc, shown ? "The computer has the card; the phone does not see it meanwhile. Eject it on the computer first, then switch this off."
+              : "Over the cable the card shows up on the computer like a USB stick: Mac, Windows, Linux. adb stays on.",
+              &lv_font_montserrat_20, shown ? C_AMBER : C_MUTED);
 
     /* Wireless */
     lv_obj_t *w = card(s);

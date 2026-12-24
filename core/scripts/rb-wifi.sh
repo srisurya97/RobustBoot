@@ -18,6 +18,7 @@
 #   WIFI_IFACE           the interface (wlan0)
 B=/rb/bin
 . /rb/device.env
+. /system/bin/rb-kernel.sh
 IF=${WIFI_IFACE:-wlan0}
 ST=/tmp/rb-wifi.state
 CONF_DIR=/cache/robustboot/wifi
@@ -62,34 +63,8 @@ start_pronto() {
             [ -f "$src" ] && { cp "$src" $FW/fw/wlan/prima/$f; break; }
         done
     done
-    echo -n $FW/fw > /sys/module/firmware_class/parameters/path
-    if [ ! -e /dev/wcnss_wlan ]; then   # a mainline kernel: the core is a remoteproc, the driver (wcn36xx) follows it
-        for r in /sys/class/remoteproc/*; do
-            case "$(cat $r/firmware 2>/dev/null)" in wcnss*) ;; *) continue ;; esac
-            [ "$(cat $r/state)" = running ] || echo start > $r/state 2>>$LOG || fail "the Wi-Fi core did not start"
-            return
-        done
-        fail "this kernel has no driver for the Wi-Fi core"
-    fi
-    # Opening the control node boots the WCNSS core (its firmware); the driver starts when fwpath is written
-    ( exec 3<>/dev/wcnss_wlan; sleep 4 ) 2>>$LOG &
-    sleep 1
-    echo sta > /sys/module/wlan/parameters/fwpath 2>>$LOG
-}
-
-# The interface's address. Android kernels' driver finds it by itself: it is kept in $CONF_DIR/address. Mainline's gets
-# none from this bootloader (all zeros, and the interface does not start): it is given the kept one, so the router
-# knows the phone again, or else a fixed one made from the serial number (02: = given locally, not by a maker).
-own_address() {
-    a=$(cat /sys/class/net/$IF/address 2>/dev/null)
-    case $a in
-    00:00:00:00:00:00)
-        a=$(cat $CONF_DIR/address 2>/dev/null)
-        [ -n "$a" ] || a=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^androidboot.serialno=//p' | $B/busybox sha256sum |
-                           sed -E 's/^(..)(..)(..)(..)(..).*/02:\1:\2:\3:\4:\5/')
-        $B/busybox ifconfig $IF hw ether $a 2>>$LOG || fail "cannot give $IF an address" ;;
-    ??:??:??:??:??:??) [ "$(cat $CONF_DIR/address 2>/dev/null)" = "$a" ] || echo "$a" > $CONF_DIR/address ;;
-    esac
+    touch /tmp/rb-wifi-used   # until the next restart: rb-kexec-boot.sh
+    why=$(k_wcnss_start $FW/fw $LOG) || fail "$why"
 }
 
 op_on() {
@@ -106,7 +81,7 @@ op_on() {
         up || fail "the Wi-Fi chip did not start (see /tmp/rb-wifi.log)"
     fi
     mkdir -p $CONF_DIR $CTRL; chmod 700 $CONF_DIR
-    own_address
+    why=$(k_wifi_address $IF $CONF_DIR/address $LOG) || fail "$why"
     $B/busybox ifconfig $IF up || fail "cannot bring $IF up"
     [ -f $CONF ] || printf 'ctrl_interface=%s\nupdate_config=1\nap_scan=1\n' $CTRL > $CONF
     chmod 600 $CONF
@@ -165,7 +140,9 @@ B=/rb/bin/busybox
 case $1 in
 bound|renew) $B ifconfig $interface $ip netmask ${subnet:-255.255.255.0}
              for r in $router; do $B route add default gw $r dev $interface 2>/dev/null; break; done
-             for d in $dns; do setprop net.dns1 $d; break; done ;;
+             for d in $dns; do setprop net.dns1 $d; break; done
+             for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
+             [ $1 = bound ] && sh /system/bin/rb-clock.sh sync ${ntpsrv%% *} </dev/null >/dev/null 2>&1 & ;;
 deconfig) $B ifconfig $interface 0.0.0.0 ;;
 esac
 EOF
@@ -189,15 +166,15 @@ net_id() { cli list_networks | tail -n +2 | awk -F'\t' -v s="$1" '$2 == s { prin
 quote() { printf '"%s"' "$1"; }
 
 op_connect() {
-    ssid=$1; pass=$2
+    want_=$1; pass=$2   # (not ssid: op_on sets that to the network it joined by itself)
     wpa_running || op_on
     wpa_running || exit 1   # op_on wrote why
-    state "connecting $ssid"
-    id=$(net_id "$ssid")
+    state "connecting $want_"
+    id=$(net_id "$want_")
     if [ -z "$id" ] || [ -n "$pass" ]; then
         [ -n "$id" ] && cli remove_network $id >/dev/null
         id=$(cli add_network | tail -1)
-        cli set_network $id ssid "$(quote "$ssid")" | grep -q OK || nojoin "bad network name"
+        cli set_network $id ssid "$(quote "$want_")" | grep -q OK || nojoin "bad network name"
         if [ -n "$pass" ]; then
             [ ${#pass} -ge 8 ] || nojoin "a WPA password has at least 8 characters"
             cli set_network $id psk "$(quote "$pass")" | grep -q OK || nojoin "the password was not accepted"
@@ -215,11 +192,11 @@ op_connect() {
     if [ "$s" != COMPLETED ]; then
         cli enable_network all >/dev/null
         case "$(tail -n +$((n0 + 1)) $WLOG)" in *WRONG_KEY*|*"may be incorrect"*) nojoin "wrong password" ;; esac
-        nojoin "could not join $ssid"
+        nojoin "could not join $want_"
     fi
     cli enable_network all >/dev/null   # select_network disabled the others: saved ones stay saved and usable
     cli save_config >/dev/null
-    dhcp || nojoin "joined $ssid but got no address (DHCP)"
+    dhcp || nojoin "joined $want_ but got no address (DHCP)"
     op_status
 }
 

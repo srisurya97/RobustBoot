@@ -25,13 +25,17 @@ esac
 cd "$SRC/kernel"
 # Device patches (devices/<id>/kernel/patches/*.patch), RobustBoot profile only: the rom profile must stay a
 # byte-exact rebuild of the phone's kernel. Applied to the shared source tree and taken out again on exit.
+# A patch in a folder of its own, patches/module-<name>/, is for the driver tree $SRC/module/<name> instead of the kernel.
 PATCHES=()
 if [ "$PROFILE" = robustboot ]; then   # the family's patches, then the device's own
-  for p in ${FAMILY_DIR:+"$FAMILY_DIR"/kernel/patches/*.patch} "$DEVICE_DIR"/kernel/patches/*.patch; do [ -f "$p" ] && PATCHES+=("$p"); done
+  for k in ${FAMILY_DIR:+"$FAMILY_DIR"} "$DEVICE_DIR"; do
+    for p in "$k"/kernel/patches/*.patch "$k"/kernel/patches/module-*/*.patch; do [ -f "$p" ] && PATCHES+=("$p"); done
+  done
 fi
-unpatch(){ local i; for ((i=${#PATCHES[@]}-1; i>=0; i--)); do git apply -R "${PATCHES[$i]}" 2>/dev/null || true; done; }
+tree_of(){ local d; d=$(basename "$(dirname "$1")"); case $d in module-*) echo "$SRC/module/${d#module-}";; *) echo "$SRC/kernel";; esac; }
+unpatch(){ local i; for ((i=${#PATCHES[@]}-1; i>=0; i--)); do git -C "$(tree_of "${PATCHES[$i]}")" apply -R "${PATCHES[$i]}" 2>/dev/null || true; done; }
 trap unpatch EXIT
-for p in "${PATCHES[@]}"; do echo "patch: ${p##*/}"; git apply "$p" || rb_die "patch does not apply: ${p##*/}"; done
+for p in "${PATCHES[@]}"; do echo "patch: ${p##*/}"; git -C "$(tree_of "$p")" apply "$p" || rb_die "patch does not apply: ${p##*/}"; done
 # shellcheck disable=SC2206  # KERNEL_TOOLCHAIN is a list of make variables
 MAKE=(make -j"$JOBS" O="$OUT" ARCH="$ARCH" $KERNEL_TOOLCHAIN KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)
 

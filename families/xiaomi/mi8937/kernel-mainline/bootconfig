@@ -1,0 +1,14 @@
+# Parameters built into the mainline kernel (BOOT_CONFIG_EMBED); the image's own come after them and win.
+kernel {
+	console = tty0
+	# the bootloader's picture needs clocks and supplies that no driver here holds
+	clk_ignore_unused
+	pd_ignore_unused
+	regulator_ignore_unused
+	# some nodes name suppliers this kernel has no driver for; the default waits 10 s for them
+	deferred_probe_timeout = 1
+	# SELinux only warns here, and its messages (several a second) push the useful ones out of the log
+	audit = 0
+	# /data: look only, until writing to the real one is proven (core/scripts/rb-kernel.sh, k_unlock_mode)
+	rb.unlock = ro
+}

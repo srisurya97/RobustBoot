@@ -8,6 +8,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/statvfs.h>
 #include <sys/klog.h>
 #include <fcntl.h>
@@ -115,6 +116,23 @@ static void probe_fs(const char *dev, char *fs, size_t len) {
     else if (b[1024] == 0xE2 && b[1025] == 0xE1 && b[1026] == 0xF5 && b[1027] == 0xE0) snprintf(fs, len, "erofs");
     else if (b[510] == 0x55 && b[511] == 0xAA && (!memcmp(b + 54, "FAT", 3) || !memcmp(b + 82, "FAT32", 5)))
         snprintf(fs, len, "vfat");
+}
+
+bool rb_dev_mount(const char *dev, char *mnt, size_t len) {
+    char p[300], l[640], m[256];
+    struct stat st;
+    snprintf(p, sizeof p, "%s%s", dev[0] == '/' ? "" : "/dev/block/", dev);
+    if (stat(p, &st) || !S_ISBLK(st.st_mode)) return false;
+    FILE *f = fopen("/proc/self/mountinfo", "r");
+    bool on = false;
+    unsigned a, b;
+    while (f && !on && fgets(l, sizeof l, f))   /* 36 35 179:97 / /sdcard1 rw,... */
+        if (sscanf(l, "%*d %*d %u:%u %*s %255s", &a, &b, m) == 3 && a == major(st.st_rdev) && b == minor(st.st_rdev)) {
+            snprintf(mnt, len, "%s", m);
+            on = true;
+        }
+    if (f) fclose(f);
+    return on;
 }
 
 int rb_part_probe(const char *byname, const char *part, rb_part_info *o) {

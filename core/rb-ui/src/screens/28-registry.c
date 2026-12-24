@@ -27,7 +27,7 @@ static void op_poll_cb(lv_timer_t *t) {
              op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0, op_disk[0] ? sec : 0);
     if (strcmp(now, op_seen)) { snprintf(op_seen, sizeof op_seen, "%s", now); lv_async_call(go_now, (void *)(intptr_t)SCR_OP); }
 }
-static bool op_show_log = true;
+static bool op_show_log = true, op_log_folded;
 static void op_log_cb(lv_event_t *e) {
     (void)e;
     op_show_log = !op_show_log;
@@ -49,7 +49,6 @@ static void op_cancel_cb(lv_event_t *e) {
     lv_async_call(go_now, (void *)(intptr_t)SCR_OP);
 }
 static lv_obj_t *build_op(void) {
-    lv_obj_t *s = scroll_screen("Working", -1);
     char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
     static char oks[24][200];
     int nok = 0, pct = -1;
@@ -77,7 +76,15 @@ static lv_obj_t *build_op(void) {
     /* a job this screen did not start (another one is shown instead) leaves no exit code here: over when its lock is gone */
     bool ended = !live || (op_refused ? !op_busy() : access("/tmp/rb-op.exit", F_OK) == 0);
     if (!live) snprintf(done, sizeof done, "Preview: nothing was done");
-    if (ended && !op_reloaded) { op_reloaded = true; model_reload(); }
+    lv_obj_t *s = scroll_screen(!ended ? "Working" : why[0] ? "Not done" : "Done", -1);
+    if (!ended && op_log_folded) { op_log_folded = false; op_show_log = true; }   /* the next one shows its log again */
+    if (ended && !op_reloaded) {
+        op_reloaded = true;
+        model_reload();
+        if (live && !why[0]) { op_log_folded = op_show_log; op_show_log = false; }   /* it went well: what to do next comes first */
+        /* felt with the phone face down or in a pocket; a quick one (rename, delete a file) only when it failed */
+        if (live && !op_refused && (why[0] || !op_quick)) rb_buzz(why[0] ? RB_BUZZ_FAIL : RB_BUZZ_DONE);
+    }
 
     if (ended && live && op_quick && !op_refused && !why[0] && done[0]) {
         op_quick = false;
@@ -91,7 +98,7 @@ static lv_obj_t *build_op(void) {
                   &lv_font_montserrat_24, C_AMBER);
     }
     lv_obj_t *c = card(s);
-    text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
+    wrap_text(c, title[0] ? title : "Starting", &lv_font_montserrat_28, C_TEXT);
     int first = nok > 10 ? nok - 10 : 0;   /* the newest ten */
     for (int i = first; i < nok; i++) {
         lv_obj_t *r = row(c, 12);
@@ -192,6 +199,11 @@ static lv_obj_t *build_op(void) {
     }
     if (ended) {
         lv_obj_t *r = row(s, 12);
+        if (!strncmp(why, "wrong ", 6)) {   /* a mistyped PIN, password or pattern (rb-unlock-env.sh) */
+            lv_obj_t *ag = button(r, LV_SYMBOL_REFRESH "  Try again", C_ACCENT, 0xffffff, 76);
+            lv_obj_set_flex_grow(ag, 1);
+            on_tap(ag, SCR_UNLOCK_FILES);
+        }
         lv_obj_t *d = button(r, "Done", why[0] ? C_CARD : C_ACCENT, why[0] ? C_TEXT : 0xffffff, 76);
         lv_obj_set_flex_grow(d, 1);
         on_tap(d, op_back);
@@ -310,6 +322,8 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"unlock-files", build_unlock_files},
     {"credits", build_credits},
     {"advanced-wipe", build_wipe_adv},
+    {"card-partition", build_card_part},
+    {"fastboot", build_fastboot},
     {"splash", build_splash},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */
@@ -362,6 +376,7 @@ void rb_ui_init(rb_model *m, bool on_phone) {
 }
 int rb_ui_count(void) { return (int)(sizeof SCREENS / sizeof SCREENS[0]); }
 const char *rb_ui_name(int i) { return SCREENS[i].name; }
+int rb_ui_first(void) { return current = unlink("/tmp/rb-want-fastboot") ? SCR_HOME : SCR_FASTBOOT; }   /* (rb-ui-start.sh) */
 /* At power-up (from the boot partition): Volume Down = RobustBoot's home; the menu when it is set to show, when
  * there is more than one system or Volume Up is held; otherwise the default system starts at once */
 int rb_ui_power_up(bool vol_down, bool vol_up) {

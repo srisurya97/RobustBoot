@@ -43,10 +43,12 @@ static lv_obj_t *part_row(lv_obj_t *list, const rb_part *p, int check, const cha
 }
 
 /* Which partitions are ticked, kept while RobustBoot runs:
- *   part_off   ordinary partitions left out (Backup, and Restore of a snapshot); all ticked at first
+ *   part_off   ordinary partitions left out of a backup; all ticked at first
+ *   rs_off     ordinary partitions left out of a restore; ticked at first: what the snapshot holds, but not where
+ *              RobustBoot itself is (recovery; boot when it is there too): only an update writes those
  *   adv_off    critical and do-not-touch partitions left out of an Advanced backup; all ticked at first
  *   adv_on     critical partitions chosen for an Advanced restore; none at first */
-static bool part_off[RB_MAX_PARTS], adv_off[RB_MAX_PARTS], adv_on[RB_MAX_PARTS];
+static bool part_off[RB_MAX_PARTS], rs_off[RB_MAX_PARTS], rs_in[RB_MAX_PARTS], adv_off[RB_MAX_PARTS], adv_on[RB_MAX_PARTS];
 static void tick_on_cb(lv_event_t *e) { *(bool *)lv_event_get_user_data(e) = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); }
 static void tick_off_cb(lv_event_t *e) { *(bool *)lv_event_get_user_data(e) = !lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED); }
 static void tick_bind(lv_obj_t *cb, bool *v, bool off) {
@@ -123,6 +125,47 @@ static const char *new_backup_dir(const char *what) {
              what ? what : "");
     return dir;
 }
+/* The screen lock of the installed Android ("PIN", "pattern", "password"), NULL: none, or /data is not open. The security
+ * chip keeps its half of a lock, and every Android has the chip forget all of them at its very first start: a lock in a
+ * backup, or the one of another Android, is then refused for ever, with the right PIN too (seen 2026-12-24). */
+static const char *android_lock(void) {
+    if (!live) return rb_get("demo_android_lock", NULL);
+    DIR *d = opendir("/data/system_de/0/spblob");
+    const char *k = NULL;
+    for (struct dirent *e; d && (e = readdir(d));) {
+        const char *x = strrchr(e->d_name, '.');
+        if (!x || strcmp(x, ".pwd")) continue;
+        char p[320];
+        unsigned char t[4] = {0};
+        snprintf(p, sizeof p, "/data/system_de/0/spblob/%s", e->d_name);
+        FILE *f = fopen(p, "r");
+        if (!f) continue;
+        if (fread(t, 1, 4, f) == 4 && t[0] != 0xff) k = t[3] == 1 ? "pattern" : t[3] == 3 ? "PIN" : "password";
+        fclose(f);
+    }
+    if (d) closedir(d);
+    return k;
+}
+/* "18 partitions, 4.1 GiB": what Start backup will really read, the critical ones that always come along included */
+static lv_obj_t *bk_sum, *bk_lock;
+static void bk_sum_now(void) {
+    int n = 0, ni = 0;
+    uint64_t t = class_total(RB_PART_IDENTITY, &ni);
+    bool data = false;
+    for (int i = 0; i < M->nparts; i++) {
+        if (M->parts[i].cls != RB_PART_NORMAL || part_off[i]) continue;
+        t += M->parts[i].bytes;
+        n++;
+        if (!strcmp(M->parts[i].name, "userdata")) data = true;
+    }
+    char sz[32], b[200];
+    rb_human_size(t, sz, sizeof sz);
+    snprintf(b, sizeof b, "%d + %d critical  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", n, ni, sz,
+             data ? "with your files and apps" : "without your files and apps");
+    lv_label_set_text(bk_sum, b);
+    if (bk_lock) lv_obj_set_hidden(bk_lock, !data);
+}
+static void bk_sum_cb(lv_event_t *e) { (void)e; bk_sum_now(); }
 /* Back up: the ticked ordinary partitions, and always this phone's identity ones (small, irreplaceable) */
 static void backup_cb(lv_event_t *e) {
     (void)e;
@@ -175,22 +218,33 @@ static lv_obj_t *build_backup(void) {
     char di[160], fr[32];
     if (dk >= 0) {
         rb_human_size(STOR[dk].avail, fr, sizeof fr);
-        snprintf(di, sizeof di, "%s: %s free. Into RobustBoot-backup there.", STOR[dk].name, fr);
+        snprintf(di, sizeof di, "%s: %s free. Compressed: empty space takes no room.", STOR[dk].name, fr);
     } else snprintf(di, sizeof di, "No storage mounted.");
     wrap_text(dest, di, dk >= 0 ? &lv_font_montserrat_20 : &lv_font_montserrat_24, dk >= 0 ? C_MUTED : C_AMBER);
 
-    int n;
-    uint64_t total = class_total(RB_PART_NORMAL, &n);
-    char tot[32], t[160];
-    rb_human_size(total, tot, sizeof tot);
+    char t[160];
     lv_obj_t *lc = grow_card(s);
-    snprintf(t, sizeof t, "New snapshot  %s", rb_get("today", ""));
+    char day[16];
+    time_t now = time(NULL);
+    strftime(day, sizeof day, "%Y-%m-%d", localtime(&now));
+    snprintf(t, sizeof t, "New snapshot  %s", live ? day : rb_get("today", ""));
     text(lc, t, &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "%d partitions  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  userdata not included", n, tot);
-    text(lc, t, &lv_font_montserrat_20, C_MUTED);
+    bk_sum = text(lc, "", &lv_font_montserrat_20, C_MUTED);
+    const char *lock = android_lock();
+    bk_lock = NULL;
+    if (lock) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Better take Android's %s off first: after a reset the security chip refuses "
+                 "it, and a restore stays locked.", lock);
+        bk_lock = wrap_text(lc, t, &lv_font_montserrat_20, C_AMBER);
+    }
     lv_obj_t *list = scroll_list(lc);
-    for (int i = 0; i < M->nparts; i++)
-        if (M->parts[i].cls == RB_PART_NORMAL) tick_bind(part_row(list, &M->parts[i], !part_off[i], NULL, 0), &part_off[i], true);
+    for (int i = 0; i < M->nparts; i++) {
+        if (M->parts[i].cls != RB_PART_NORMAL) continue;
+        lv_obj_t *cb = part_row(list, &M->parts[i], !part_off[i], NULL, 0);
+        tick_bind(cb, &part_off[i], true);
+        if (cb) lv_obj_add_event_cb(cb, bk_sum_cb, LV_EVENT_VALUE_CHANGED, NULL);   /* after tick_bind's */
+    }
+    bk_sum_now();
 
     advanced_link(s, SCR_ADV_BACKUP);
     if (dk >= 0)
@@ -258,12 +312,36 @@ static void snap_delete_cb(lv_event_t *e) {
     op_run(SCR_RESTORE, "delete-snapshot", SNAPS[sel_snap].dir, NULL);
 }
 
+static void rs_load(const snapshot *p) {   /* another snapshot was opened: its partitions, ticked as above */
+    static char now[sizeof p->dir + 32];
+    char key[sizeof now], f[sizeof p->dir + 16], l[400];
+    snprintf(key, sizeof key, "%s|%s", p->dir, p->id);
+    if (!strcmp(now, key)) return;
+    snprintf(now, sizeof now, "%s", key);
+    memset(rs_in, 0, sizeof rs_in);
+    snprintf(f, sizeof f, "%s/SHA256SUMS", p->dir);
+    FILE *h = fopen(f, "r");
+    bool known = h != NULL;
+    while (h && fgets(l, sizeof l, h)) {
+        char *n = strstr(l, "  "), *e = n ? strstr(n, ".img") : NULL;
+        if (!e) continue;
+        *e = 0;
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, n + 2)) rs_in[i] = true;
+    }
+    if (h) fclose(h);
+    bool own = !strncmp(rb_get("boot_holds", ""), "robustboot", 10);
+    for (int i = 0; i < M->nparts; i++) {
+        if (!known) rs_in[i] = true;   /* a preview */
+        rs_off[i] = !rs_in[i] || !strcmp(M->parts[i].name, "recovery") || (own && !strcmp(M->parts[i].name, "boot"));
+    }
+}
 static lv_obj_t *build_snapshot(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "Snapshot", SCR_RESTORE);
     if (!nsnaps) return s;
     const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
 
+    rs_load(p);
     lv_obj_t *h = card(s);
     snapshot_header(h, p);
     lv_obj_t *chips = row(h, 10);
@@ -283,7 +361,8 @@ static lv_obj_t *build_snapshot(void) {
     text(lc, "Partitions in this snapshot", &lv_font_montserrat_28, C_TEXT);
     lv_obj_t *list = scroll_list(lc);
     for (int i = 0; i < M->nparts; i++)
-        if (M->parts[i].cls == RB_PART_NORMAL) tick_bind(part_row(list, &M->parts[i], !part_off[i], NULL, 0), &part_off[i], true);
+        if (M->parts[i].cls == RB_PART_NORMAL && rs_in[i])
+            tick_bind(part_row(list, &M->parts[i], !rs_off[i], NULL, 0), &rs_off[i], true);
 
     lv_obj_t *dl = button(s, del_armed == sel_snap ? LV_SYMBOL_TRASH "  Tap again to delete it" : LV_SYMBOL_TRASH "  Delete",
                           del_armed == sel_snap ? C_RED : C_CARD, del_armed == sel_snap ? 0xffffff : C_RED, 72);
