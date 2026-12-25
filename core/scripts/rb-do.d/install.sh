@@ -349,6 +349,13 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         # and /data (the phone's userdata: a zip that finds /data mounted would use it instead of its own).
         trim="/dev/blkio /dev/cg2_bpf /dev/cpuctl /acct /dev/cpuset /dev/memcg /dev/stune /apex /linkerconfig"
         trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /data"
+        # A zip on the internal storage lies in /data: the installer gets that one file, read-only, at another place
+        case "$(readlink -f "$1")" in
+        /data/*)
+            export RB_ZIP_SRC="$1" RB_ZIP_AT="$w/zip/$(basename "$1")"
+            mkdir -p $w/zip; : > "$RB_ZIP_AT"; set -- "$RB_ZIP_AT" "$2"
+            binds="$binds && $BB mount --bind \"\$RB_ZIP_SRC\" \"\$RB_ZIP_AT\" && $BB mount -o remount,bind,ro \"\$RB_ZIP_AT\"" ;;
+        esac
         untrim=""; for m in $trim; do untrim="$untrim $BB umount -l $m 2>/dev/null;"; done
         PATH=$w/bin:/system/bin:/rb/bin unshare -m sh -c "$BB mount --make-rprivate / && $binds && {$untrim true; } && cd $w && echo \"mounts in the installer's namespace: \$(grep -c '' /proc/mounts)\" && rb-writeback ./update-binary 3 3 '$1'" \
             3>$w/pipe >> $LOG 2>&1; _r=$?

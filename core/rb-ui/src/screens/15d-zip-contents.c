@@ -69,6 +69,24 @@ static void zip_writes_load(void) {
         if (!dup) ZW[nzw++] = w;
     }
     if (f) pclose(f);
+    char zh[200];
+    uint64_t zs = 0;
+    zip_need(zh, sizeof zh, &zs);
+    if (!nzw && zip_kind(zs) == ZK_LINUX) {   /* its installer is a shell script: the by-name partitions it names (as rb-do.sh zip_names) */
+        snprintf(cmd, sizeof cmd, "unzip -p '%s' META-INF/com/google/android/update-binary 2>/dev/null | head -c 200000 | "
+                 "tr -c 'A-Za-z0-9_/.-' '\\n' | grep -a 'by-name/' | sed 's#.*by-name/##' | grep -E '^[A-Za-z0-9_]+$' | sort -u",
+                 path);
+        f = popen(cmd, "r");
+        while (f && fgets(line, sizeof line, f) && nzw < 16) {
+            zip_write w;
+            memset(&w, 0, sizeof w);
+            if (sscanf(line, "%31s", w.name) != 1) continue;
+            snprintf(w.part, sizeof w.part, "%s", w.name);
+            snprintf(w.file, sizeof w.file, "%s", strcmp(w.name, "boot") ? "rootfs.img" : "boot.img");
+            ZW[nzw++] = w;
+        }
+        if (f) pclose(f);
+    }
     /* sizes: the op list for partitions inside super, the zip's listing for image files */
     snprintf(cmd, sizeof cmd, "unzip -p '%s' dynamic_partitions_op_list 2>/dev/null; unzip -l '%s' 2>/dev/null", path,
              path);

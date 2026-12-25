@@ -76,6 +76,9 @@ c "  the boot item" 'grep -qx "kind=linux" $IT/small-linux/item && grep -qx "use
 lin touch /tmp/lr/mine; sed -i '/^new=\|^disk=/d; s/^name=.*/name=Again/' /tmp/planl
 WANT=no t "the same item without being asked to replace it: refused" $D install-zip /tmp/planl
 RB_REPLACE=1 t "install it over the old one" $D install-zip /tmp/planl; c "  the old files are gone, the new name is there" 'lin [ ! -e /tmp/lr/mine ] && grep -qx "name=Again" $IT/small-linux/item'
+mkdir -p /data; grep -q " /data " /proc/mounts || { mount -t tmpfs none /data; dm=1; }; mkdir -p /data/media/0; cp /tmp/lx.zip "/data/media/0/my linux.zip"
+sed 's#^zip=.*#zip=/data/media/0/my linux.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "install it from the internal storage (/data is hidden from the installer)" $D install-zip /tmp/pland
+c "  the zip is still there" 'cmp -s /tmp/lx.zip "/data/media/0/my linux.zip"'; rm -f "/data/media/0/my linux.zip"; [ -n "$dm" ] && umount /data
 sed -i '/^map=distro/d' /tmp/planl; RB_REPLACE=1 WANT=no t "a plan without its partition: refused" $D install-zip /tmp/planl
 rm -rf $IT/small-linux; $D part-delete root9 >/dev/null 2>&1; c "  its partition is gone again" '[ ! -e $BY/root9 ]'
 export RB_TEST=1; G() { sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ {print $1, $7}' | tail -3 | tr '\n' ' '; }
