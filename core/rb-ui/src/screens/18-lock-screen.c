@@ -252,9 +252,8 @@ static lv_obj_t *build_bootmenu(void) {
     if (d < 0) {   /* nothing installed: nothing counts down */
         menu_count_label = NULL;
         menu_bar = NULL;
-        text(cd, nboots ? "Choose a system" : "No OS to boot", &lv_font_montserrat_28, C_TEXT);
-        wrap_text(cd, nboots ? "None starts by itself." : "Install one from RobustBoot " LV_SYMBOL_RIGHT " Install.",
-                  &lv_font_montserrat_20, C_MUTED);
+        text(cd, "No OS to boot", &lv_font_montserrat_28, C_TEXT);
+        wrap_text(cd, "Install one from RobustBoot " LV_SYMBOL_RIGHT " Install.", &lv_font_montserrat_20, C_MUTED);
     } else if (launch_failed(t, sizeof t)) {   /* the last one started never got going: nothing starts by itself */
         menu_count_label = NULL;
         menu_bar = NULL;

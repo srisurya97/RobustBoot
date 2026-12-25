@@ -346,7 +346,7 @@ static lv_obj_t *build_home(void) {
     load_boots();
     if (!rb_in_boot()) snprintf(boots, sizeof boots, "%s starts directly", data_os());
     else if (nboots) snprintf(boots, sizeof boots, "%d system%s  " LV_SYMBOL_BULLET "  %s", nboots, nboots == 1 ? "" : "s",
-                         BOOTS[default_boot() < 0 ? 0 : default_boot()].name);
+                         BOOTS[default_boot()].name);
     else snprintf(boots, sizeof boots, "Boot menu");
     tile(grid, LV_SYMBOL_LIST, "Operating systems", boots, C_ACCENT, SCR_BOOT);
     tile(grid, LV_SYMBOL_USB, "ADB", adb, C_GREEN, SCR_ADB);

@@ -3,8 +3,8 @@
  * RobustBoot lives in the boot partition, so the bootloader always starts it first. At power-up it shows the
  * boot menu (when more than one system is set up), then starts the chosen system's kernel directly (kexec).
  * Each system is a boot entry: a stored boot image and its name. The model lists them:
- *   bootentry=<id>|<name>|<kind: android|linux>|<kernel version>|<where it is stored>|<flags: default, manual>
- *     (any field but the first two may be empty; manual: starts only when chosen, never by the countdown)
+ *   bootentry=<id>|<name>|<kind: android|linux>|<kernel version>|<where it is stored>|<flags: default>
+ *     (any field but the first two may be empty)
  *   bootmenu_show=multi|always|key   bootmenu_wait=<s>   bootmenu_remember=0|1   booted_from=<where RobustBoot came from> */
 
 static int sel_boot = -1, menu_left;
@@ -55,8 +55,7 @@ static int default_boot(void) {
     const char *d = rb_setting_str("boot_default", NULL);   /* changed since the model was read */
     for (int i = 0; d && i < nboots; i++) if (!strcmp(BOOTS[i].id, d)) return i;
     for (int i = 0; i < nboots; i++) if (strstr(BOOTS[i].flags, "default")) return i;
-    for (int i = 0; i < nboots; i++) if (!strstr(BOOTS[i].flags, "manual")) return i;
-    return -1;
+    return nboots ? 0 : -1;
 }
 
 /* At power-up: when the menu shows, and how long it waits */
