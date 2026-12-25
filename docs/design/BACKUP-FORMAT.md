@@ -2,12 +2,12 @@
 
 **Principle:** a backup is a copy of the *eMMC partitions*, not of any operating system.
 It doesn't depend on, and never interprets, what is stored inside a partition: Android, Sailfish,
-TWRP, encrypted or plain, f2fs, ext4, erofs, logical super partitions, or garbage. The same
+a recovery, encrypted or plain, f2fs, ext4, erofs, logical super partitions, or garbage. The same
 backup restores the device to the same state, whatever was installed before or after.
 
 ## Rules
 1. **Raw block images only.** One file per GPT partition, `dd`-exact, full partition size.
-   - No filesystem-level (file-by-file) archives and no TWRP `.win` format.
+   - No filesystem-level (file-by-file) archives and no `.win` archives.
    - No mounting, no decryption, no knowledge of Android's dynamic partitions (`system` and
      `cust` are saved as the physical partitions they are).
 2. **Identified by GPT name, checked by geometry.** Every image is tied to the GPT entry it came from

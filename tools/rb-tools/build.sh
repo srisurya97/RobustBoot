@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build rb-tools: static userspace tools for one CPU target (RB_TOOLS_ARCH/RB_TOOLS_MARCH, from the device profile) from upstream sources (see docs/RB-TOOLS.md).
+# Build rb-tools: static userspace tools for one CPU target (RB_TOOLS_ARCH/RB_TOOLS_MARCH, from the device profile) from upstream sources (see docs/workflow/RB-TOOLS.md).
 # Runs inside the rb-tools Alpine container.
 #   ONLY="zstd xz"   build only these recipes (dependencies must already be in $DEPS)
 # Output: $OUT/bin/*, $OUT/etc/*, $OUT/licenses/*, $OUT/MANIFEST.txt, and $DIST/rb-tools-$RB_TOOLS_ARCH-$RB_TOOLS_MARCH.tar.zst
@@ -210,7 +210,7 @@ r_busybox(){ fetch busybox
   make -j"$JOBS" EXTRA_CFLAGS="$CFLAGS" >/dev/null
   put busybox; licenses busybox; }
 
-# Our 4.19-safe mke2fs profile (docs/RB-TOOLS.md, C4)
+# Our 4.19-safe mke2fs profile (docs/workflow/RB-TOOLS.md, C4)
 write_mke2fs_conf(){ cat > "$OUT/etc/mke2fs.conf" <<'EOF'
 # rb-tools mke2fs.conf: on-disk features limited to what Linux 4.19 supports.
 # Excluded: orphan_file (5.15+), casefold (5.2+), stable_inodes (5.5+).

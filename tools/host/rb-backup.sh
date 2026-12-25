@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# rb-backup.sh: read-only full partition backup (RBF v1, docs/BACKUP-FORMAT.md) of any supported phone over adb.
+# rb-backup.sh: read-only full partition backup (RBF v1, docs/design/BACKUP-FORMAT.md) of any supported phone over adb.
 #
 # Usage: rb-backup.sh <vendor/codename> <adb-serial> <output-dir> [--include-<partition>]...
 #   e.g. rb-backup.sh xiaomi/santoni 1a2b3c4d ~/backups/today

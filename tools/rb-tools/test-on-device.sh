@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# test-on-device.sh: prove rb-tools work on the phone's real kernel (docs/RB-TOOLS.md, "Verification").
+# test-on-device.sh: prove rb-tools work on the phone's real kernel (docs/workflow/RB-TOOLS.md, "Verification").
 #
 # Usage: test-on-device.sh <vendor/codename> <adb-serial> <rb-tools-<arch>-<march>.tar.zst>
 # Needs root adb (rooted Android or TWRP). It writes ONLY to image files under /data/local/tmp/rbt, attached as

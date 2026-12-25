@@ -8,7 +8,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 | Phone | RobustBoot with Linux 7.4 | with Android's 4.19 kernel |
 |---|---|---|
 | Xiaomi Redmi 4X (`xiaomi/santoni`) | tested on one phone | tested on one phone |
-| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | works on a tester's phone (release 3, flashed) | tried by testers |
+| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | touch fix in 0.6.2, not tried on the phone yet | tried by testers; 0.6.2 not yet |
 
 **It is a test version, for unlocked phones, at your own risk.** Back up first.
 Web page: https://srisurya97.github.io/RobustBoot
@@ -18,12 +18,12 @@ Web page: https://srisurya97.github.io/RobustBoot
 - **Install** ROMs into the phone's partitions or into partitions of their own, choose what a zip may write
 - **Backup and restore** of whole partitions, compressed, checked after writing
 - **Unlock** Android's encrypted storage with its PIN, pattern or password
-- **Files**: copy, move, rename, delete; SD card, USB drives, NTFS. In the source, for the next release: view text, look into
-  archives, extract, zip
+- **Files**: copy, move, rename, delete; SD card, USB drives, NTFS; view text, look into archives,
+  extract, zip
 - **adb** over USB and Wi-Fi with a root shell: push and pull, sideload, a list of connected computers with blocking
 - **From a computer**: fastbootd (partitions inside super too), the phone's screen in a browser, the SD card as a USB drive
 - **A write guard**: bootloader, TrustZone and the phone's identity (IMEI, calibration) are read-only in the kernel, for
-  every program; see docs/ARCHITECTURE.md
+  every program; see docs/design/ARCHITECTURE.md
 
 Every feature by topic: https://srisurya97.github.io/RobustBoot/#features
 
@@ -47,13 +47,12 @@ phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from it
 | Wi-Fi | a driver that comes up without Android (firmware from the modem partition, calibration from persist, a firmware loader for its requests), wpa_supplicant | `WIFI_DRIVER`, `WIFI_IFACE`, `WIFI_FW_*`, wifi/ | ✅ WCNSS pronto | ✅ scan (tester) |
 | Battery | power_supply `battery` (capacity, status) | — | ✅ | 📄 |
 | Kernel | devtmpfs, configfs, device-mapper (linear), loop, ext4, f2fs, vfat, exfat, erofs, ntfs; kexec for "Start it now" (optional); pstore/ramoops for logs across a restart | core/kernel/robustboot-common.config | ✅ | 📄 same kernel |
-| /data unlock | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/UNLOCK.md | ✅ | — |
+| /data unlock | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/design/UNLOCK.md | ✅ | — |
 | Not used | camera, audio, modem, sensors, GPU, notification LED | — | | |
 
-## How it's developed
-Each image is first tested from RAM (`fastboot boot`) when it is risky, then written to the recovery partition
-with a read-back check.
-See [docs/PLAN.md](docs/PLAN.md); to add a phone, see [docs/PORTING.md](docs/PORTING.md).
+## Documents
+[docs/README.md](docs/README.md) lists them all: how we work, how it is built up, the kernel, and the history. To add a phone,
+start with [docs/workflow/PORTING.md](docs/workflow/PORTING.md); to change something, with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Building
 On a computer with Docker. The results go to `../build`, beside this folder.
@@ -62,41 +61,23 @@ On a computer with Docker. The results go to `../build`, beside this folder.
 |---|---|
 | the tools in the image | `tools/rb-tools/build.sh` |
 | the kernel | 4.19: `tools/kernel/run.sh xiaomi/santoni sync`, then `build robustboot`. Mainline: `families/xiaomi/mi8937/kernel-mainline/build.sh` |
-| the /data unlock programs | `core/unlock/build.sh`, with the Android NDK ([docs/UNLOCK.md](docs/UNLOCK.md)) |
+| the /data unlock programs | `core/unlock/build.sh`, with the Android NDK ([docs/design/UNLOCK.md](docs/design/UNLOCK.md)) |
 | the phones' models | `tools/ui/preview.sh <vendor/codename> <backup folder>`, once for each phone of the family |
 | UBports' public key ring | the build names the file and the command |
 
 Then `tools/host/build.sh mainline` or `tools/host/build.sh 4.19`.
 
 ## Branches and releases
-Work for one Linux version has a branch of the same name here and in the kernel repository
-([srisurya97/RobustBoot-linux](https://github.com/srisurya97/RobustBoot-linux)); each repository has one main branch it goes into:
-
-| | Main branch: tested, released | Work, now | Also there |
-|---|---|---|---|
-| RobustBoot | `main` | `robustboot-mainline-7.4` | |
-| Kernel | `robustboot-mainline` | `robustboot-mainline-7.4` | `msm89x7/7.1.3`: the original project's, stays as it is |
-| Kernel for Android | `robustboot-mainline-android` | `robustboot-mainline-7.4-android` | |
+Work happens on a branch for one Linux version, `robustboot-mainline-7.4` today, in this repository and in the kernel's
+([RobustBoot-linux](https://github.com/srisurya97/RobustBoot-linux)). What is tested is merged forward, never back:
 
 ```
-robustboot-mainline-7.4 ──► main (kernel: robustboot-mainline) ──► tag v<RobustBoot>-mainline-<Linux>
-        │ (branch out for the next Linux)
-        └─► robustboot-mainline-<next> ──► main (kernel: robustboot-mainline) ──► tag
+RobustBoot   robustboot-mainline-<ver> ──► main ──► tag
+its kernel   robustboot-mainline-<ver> ──► robustboot-mainline ──► tag
 ```
 
-1. Work on `robustboot-mainline-<version>`: the kernel, and RobustBoot itself (its code is one for all kernels).
-2. Done: build both kernels from there and try them on a phone (`tools/device/smoke.sh`, then what was changed).
-3. Works well: merge it into the main branch, and tag both repositories, for example `v0.5.9-mainline-7.4`. The tag names
-   the exact source of a released image and is never moved.
-4. A new Linux version: branch `robustboot-mainline-<next>` from the last version's branch, bring the new Linux in, and
-   go through 1 to 3 again.
-
-Android on this kernel has branches of its own: `robustboot-mainline-<version>` is merged into
-`robustboot-mainline-<version>-android`, where the changes for Android only are made, and that one into
-`robustboot-mainline-android`. Nothing goes back from there, and RobustBoot never builds from it.
-
-Merges go only in this direction. Any other branch is for a short trial and is deleted once merged. Android's 4.19 kernel is
-not in the kernel repository: its source and our patches are named in `families/xiaomi/mi8937/kernel/`.
+Which branch a change goes on, the commands and a new Linux version: [docs/workflow/GIT-FLOW.md](docs/workflow/GIT-FLOW.md).
+From finished work to a published image: [docs/workflow/RELEASING.md](docs/workflow/RELEASING.md).
 
 ## Layout
 | Path | What |
@@ -108,7 +89,7 @@ not in the kernel repository: its source and our patches are named in `families/
 | `tools/lib/device.sh` | the profile API every tool uses (load, validate, partition classes, phone verification) |
 | `tools/host/rb-backup.sh` | RBF backup over adb: `rb-backup.sh <vendor/codename> <serial> <dir>` |
 | `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device (one kernel per family) |
-| `tools/host/build.sh` | screens and family image in one go, with the kernel you name: `4.19` (releases) or `mainline` (experimental) |
+| `tools/host/build.sh` | screens and family image in one go, with the kernel you name: `mainline` (Linux 7.4) or `4.19` (Android's) |
 | `tools/host/make-image.sh` | builds a device's RobustBoot image, or one image for a whole family |
 | `tools/sim/run.sh` | every operation on a simulated phone, with a finished image: before it goes to a real one |
 | `tools/device/smoke.sh`, `start-count.sh` | on the phone: does everything the kernel gives work; how many attempts a system's start needs |
@@ -117,7 +98,7 @@ not in the kernel repository: its source and our patches are named in `families/
 | `tools/check-devices.sh` | framework checks (also run by CI on every push) |
 | `site/` | the web page, https://srisurya97.github.io/RobustBoot |
 | `.github/workflows/` | `check`, `pages` |
-| `docs/` | plan, porting guide, backup format, rb-tools rules |
+| `docs/` | [the documents](docs/README.md): workflow, design, kernel, history |
 
 ## License
 RobustBoot is free software under the [GNU General Public License, version 2](LICENSE): use it, change it, share it, and pass

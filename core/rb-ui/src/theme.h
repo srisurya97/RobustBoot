@@ -1,4 +1,4 @@
-/* theme.h: the one source of RobustBoot's look (docs/DESIGN.md, the RobustUI design language). Screens name a role,
+/* theme.h: the one source of RobustBoot's look (docs/design/DESIGN.md, the RobustUI design language). Screens name a role,
  * never a colour or a radius. Mono surface: flat neutrals and a thin edge, the style a recovery without a GPU can
  * draw at full speed (frost and clear glass blur what is behind them on every frame). */
 #ifndef RB_THEME_H

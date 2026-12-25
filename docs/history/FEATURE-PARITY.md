@@ -1,4 +1,4 @@
-# TWRP feature parity (history)
+# Feature parity with other recoveries (history)
 
 > Written while RobustBoot ran on a TWRP base (up to 0.2.1). Since 0.3.0 there is no TWRP in RobustBoot; this list
 > stays as the checklist of what users of TWRP expect.
@@ -9,7 +9,7 @@ RobustBoot and its state. Re-check against the next TWRP build: extract `twres/p
 page/action lists (`<page name=`, `{@...=Label}`, `tw_action=`).
 
 State: **live** = works with real data on the phone today · **screen** = the screen exists, the action waits for
-rbd · **planned** = in docs/PLAN.md · **n/a** = does not apply, with the reason.
+rbd · **planned** = in docs/history/PLAN.md · **n/a** = does not apply, with the reason.
 
 ## Install
 | TWRP | RobustBoot | State |
@@ -107,7 +107,7 @@ rbd · **planned** = in docs/PLAN.md · **n/a** = does not apply, with the reaso
 
 ## Modules
 TWRP has no module screen (OrangeFox adds a Magisk manager). RobustBoot: Home → Modules, shown once Magisk is
-installed: Magisk modules on/off, remove, install, disable all for bootloops. See docs/MODULES.md.
+installed: Magisk modules on/off, remove, install, disable all for bootloops. See docs/design/MODULES.md.
 
 ## RobustBoot only (TWRP has no equivalent)
 Write guard and partition classes, snapshot manifests with sha256, critical partitions only through Advanced,
@@ -124,3 +124,17 @@ Android has more than one user. Advanced wipe's "internal storage" removes every
 ## Not planned: A/B and Virtual A/B
 Every phone RobustBoot supports is A-only with dynamic partitions (owner's decision, 2026-12-22). A ROM zip with only a
 payload.bin is refused with that reason.
+
+## TWRP's command lines (twrp-12.1, `partition.cpp` / `partitionmanager.cpp`; history: the TWRP base up to 0.2.1)
+These exact invocations are tested against rb-tools (test section 5) before TWRP's names are linked to them.
+
+| TWRP action | Command | Note |
+|---|---|---|
+| Format ext4 | `mke2fs -t ext4 -b 4096 -I 512 [-O metadata_csum,64bit,extent] DEV BLOCKS` (+ `e2fsdroid` for SELinux labels) | uses mke2fs defaults, so the 4.19 profile (`MKE2FS_CONFIG`) is required |
+| Repair ext4 | `/system/bin/e2fsck -fp DEV` | |
+| Resize ext4 | `/system/bin/resize2fs DEV [SIZE]` | |
+| Format f2fs | `/system/bin/make_f2fs -g android -O project_quota,extra_attr [-O casefold -C utf8] DEV BLOCKS` (+ `sload_f2fs`) | Android's name for mkfs.f2fs; casefold only if `external_storage.casefold.enabled`. The ROM kernel has `CONFIG_UNICODE=y` |
+| Repair f2fs | `/system/bin/fsck.f2fs -a DEV` | |
+| FAT | `mkfs.fat DEV`, `/system/bin/fsck.fat -y DEV` | |
+| exFAT | `mkexfatfs DEV`, `/system/bin/fsck.exfat DEV` | `mkexfatfs` is the old exfat-fuse name, so link it to `mkfs.exfat`. exfatprogs' fsck without options may prompt; TWRP has no tty (hang risk, tested with `</dev/null` and a timeout) |
+| SD partitioning | `sgdisk --zap-all`, `sgdisk --new=…`, `sgdisk --gpttombr` | tested on a loop image only |

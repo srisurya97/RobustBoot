@@ -24,7 +24,7 @@ partition writes. A family image needs the same boot header values and CPU in ev
 and fits the strictest `RAMDISK_END_MAX` of them; it is ~4 KiB bigger than a device image per extra device.
 
 ## How it starts
-docs/BOOT-FLOW.md, step by step.
+docs/design/BOOT-FLOW.md, step by step.
 
 ## Testing an image
 `fastboot boot <out.img>` first when it is risky (RAM only); then write it to recovery with a read-back check.

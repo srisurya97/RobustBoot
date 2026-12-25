@@ -1,8 +1,8 @@
 # Unlocking /data: what it needs, and which /data can be unlocked
 
-Status (2026-12-19): RobustBoot 0.2.1 unlocks with TWRP's decryption. The 0.3.0 base (no TWRP) does not unlock yet:
-`rb-do.sh unlock-data` says so. This file is the analysis for the new unlock module; parts marked **to verify** need
-a test on santoni first.
+It works: RobustBoot opens /data and its files with the installed Android's own Keymaster, on both kernels, and since 0.6.1
+they can be written. "Status" below has what was tried. The first sections are the analysis it began with (2026-12-19); what
+they mark **to verify** or call open was written then.
 
 ## How LineageOS 22.2 encrypts /data on the Mi8937 family
 From the ROM's fstab (`families/xiaomi/mi8937/rootfs/system/etc/recovery.fstab`):
