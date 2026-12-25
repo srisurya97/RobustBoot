@@ -8,6 +8,7 @@ C=/sys/devices/system/cpu
 [ "$1" = low ] && k_cpu_governor
 # started from boot: the menu starts a system from here (kexec), always with every core
 [ "$1" = low ] && grep -q "rb.slot=boot" /proc/cmdline && exit 0
+[ "$1" = low ] && k_cores_sleep && exit 0   # Linux: one core left on would be awake for all that the others sleep through
 for c in $C/cpu[1-9]*; do
     [ -e $c/online ] || continue
     case $1 in low) v=0 ;; all|work) v=1 ;; *) echo "usage: rb-cores.sh low|all|work" >&2; exit 2 ;; esac

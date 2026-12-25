@@ -34,6 +34,9 @@ k_cpu_governor() {
     done; return 0
 }
 
+# A core with nothing to do goes to deep sleep by itself: none has to be switched off for that
+k_cores_sleep() { [ -d /sys/devices/system/cpu/cpu0/cpuidle/state1 ]; }
+
 # --- screen
 # A kernel with a text console on the screen (Linux) writes its messages over the picture: they stay in dmesg only
 k_console_off() {
