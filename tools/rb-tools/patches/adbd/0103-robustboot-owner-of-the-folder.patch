@@ -1,0 +1,61 @@
+A pushed file or folder gets the owner of the folder it is put in
+
+--- a/core/adbd/file_sync_service.c
++++ b/core/adbd/file_sync_service.c
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include <stdlib.h>
++#include <limits.h>
+ #include <stdio.h>
+ #include <string.h>
+ 
+@@ -31,6 +32,22 @@
+ #include "adb.h"
+ #include "file_sync_service.h"
+ 
++/* a new file or folder belongs to whom its folder belongs: files pushed into a phone's
++ * storage would be root's otherwise, and its system could not change them */
++static void own_as_parent(const char *path)
++{
++    char dir[PATH_MAX], *x;
++    struct stat st;
++
++    if(snprintf(dir, sizeof dir, "%s", path) >= (int) sizeof dir) return;
++    x = strrchr(dir, '/');
++    if(!x) return;
++    if(x == dir) x++;
++    *x = 0;
++    if(!stat(dir, &st) && (st.st_uid || st.st_gid) && lchown(path, st.st_uid, st.st_gid))
++        D("lchown(%s) -> %s\n", path, strerror(errno));
++}
++
+ static int mkdirs(char *name)
+ {
+     int ret;
+@@ -48,6 +65,7 @@
+             *x = '/';
+             return ret;
+         }
++        if(ret == 0) own_as_parent(name);
+         *x++ = '/';
+     }
+     return 0;
+@@ -166,7 +184,8 @@
+         if(fail_errno(s))
+             return -1;
+         fd = -1;
+-    }
++    } else
++        own_as_parent(path);
+ 
+     for(;;) {
+         unsigned int len;
+@@ -255,6 +274,7 @@
+         fail_errno(s);
+         return -1;
+     }
++    own_as_parent(path);
+ 
+     if(readx(s, &msg.data, sizeof(msg.data)))
+         return -1;
