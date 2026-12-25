@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The unlock module's programs (docs/UNLOCK.md), with the Android NDK: they run beside an installed Android's own libraries.
+# The unlock module's programs (docs/design/UNLOCK.md), with the Android NDK: they run beside an installed Android's own libraries.
 #   core/unlock/build.sh [output folder]           default ../build/unlock, where make-image.sh takes them from
 #   NDK=<folder>                                   default: the newest under ~/Library/Android/sdk/ndk or $ANDROID_HOME/ndk
 #   KM_DEPS=<folder with cfg/ hidl/ devlib/>       rb-km only: Keymaster's HIDL headers, and the phone's own Android libraries to

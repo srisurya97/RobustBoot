@@ -1,5 +1,5 @@
 #!/bin/sh
-# rb-unlock-env.sh: the installed Android's own Keymaster, ready to use, in a read-only chroot (docs/UNLOCK.md).
+# rb-unlock-env.sh: the installed Android's own Keymaster, ready to use, in a read-only chroot (docs/design/UNLOCK.md).
 #   rb-unlock-env.sh up [utc-time]   chroot at /tmp/ku: system/vendor/odm/product/system_ext, the modem firmware,
 #                                    persist and /metadata, all read-only; binder; qseecomd started
 #   rb-unlock-env.sh down            qseecomd stopped, everything unmounted
@@ -253,7 +253,7 @@ os_sql() {   # database in the chroot, query: with the installed Android's own s
         $B chroot $K /system/bin/sqlite3 "$1" "$2" 2>/dev/null
 }
 app() { "$B" chroot $K /system/bin/runcon u:r:vold:s0 /data/local/tmp/rb-sp "$@"; }
-ce_key() {   # user [credential file]: 0 its CE key is installed; else the reason is printed (docs/UNLOCK.md, "File keys")
+ce_key() {   # user [credential file]: 0 its CE key is installed; else the reason is printed (docs/design/UNLOCK.md, "File keys")
     ce=$DM/misc/vold/user_keys/ce/$1/current; sb=$DM/system_de/$1/spblob
     [ -f $ce/encrypted_key ] || { echo "no CE key found"; return 1; }
     rm -rf $KD; mkdir -p $KD && chmod 700 $KD

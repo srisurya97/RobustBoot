@@ -8,7 +8,7 @@
 # kernel). Each device's profile goes in /rb/devices/<codename>/ and rb-init.sh picks the one whose
 # DEVICE_DT_COMPATIBLE the phone's device tree lists. <model dir>/<vendor>/<codename>/model-phone.txt is each one's
 # splash model (tools/ui/preview.sh). A device image is the same with one profile.
-# <kernel> may be a name: 4.19 (KERNEL_VERSION, the releases' kernel) or mainline (experimental, docs/MAINLINE.md: such an
+# <kernel> may be a name: 4.19 (KERNEL_VERSION, the releases' kernel) or mainline (experimental, docs/kernel/MAINLINE.md: such an
 # image is for `fastboot boot` only). The ramdisk is the same with both.
 # RBT=<rb-tools bundle> (default ../build/rb-tools-dist/rb-tools-<arch>-<march>.tar.zst)
 set -euo pipefail
@@ -124,7 +124,7 @@ cp core/scripts/keys/* "$R/rb/keys/"
 cp CREDITS "$R/rb/"
 
 # 3b. Decrypt module (/rb/unlock): a SELF-CONTAINED, version-pinned bundle that decrypts /data through the installed
-# OS's own keymaster (docs/UNLOCK.md). It carries its OWN frozen busybox + a busybox-applet symlink per command it
+# OS's own keymaster (docs/design/UNLOCK.md). It carries its OWN frozen busybox + a busybox-applet symlink per command it
 # runs, plus its NDK-built tools, and depends on NOTHING under /rb/bin, so rb-tools updates never change or break it.
 # The frozen busybox is the rb-tools one pinned by core/unlock/busybox.sha256 (a mismatch fails the build, forcing a
 # conscious re-validation + re-pin). rb-unlock-env.sh self-verifies manifest.sha256 at start and refuses to run on drift.

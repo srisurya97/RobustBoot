@@ -1,7 +1,7 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Installing RobustBoot into the boot partition, and taking it out again ----------
  * The system's boot image is never changed: it is copied, byte for byte, into the boot menu before boot is written,
- * and it is what goes back on uninstall. Every write is read back and compared. docs/BOOT-MENU.md has the details. */
+ * and it is what goes back on uninstall. Every write is read back and compared. docs/design/BOOT-MENU.md has the details. */
 static uint64_t part_bytes(const char *name) {
     for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, name)) return M->parts[i].bytes;
     return 0;

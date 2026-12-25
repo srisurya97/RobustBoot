@@ -23,7 +23,7 @@ u32() { $BB od -An -tu4 -j"$1" -N4 "$img" | tr -d ' \n'; }
 
 # Only a fresh start can hand the phone over as the bootloader would. Two things last until a restart:
 #   - /data was unlocked: TrustZone's Keymaster keeps the patch level the unlock gave it; the system could rewrite its
-#     keys to it and lock itself out at its next real start (docs/UNLOCK.md)
+#     keys to it and lock itself out at its next real start (docs/design/UNLOCK.md)
 #   - Wi-Fi was on: the chip runs on its own and goes on writing into memory that is the next kernel's
 # Then RobustBoot restarts itself and starts the system first thing (rb-ui-start.sh reads start-next, once).
 if [ -e /tmp/rb-keymaster-used ] || [ -e /tmp/rb-wifi-used ]; then

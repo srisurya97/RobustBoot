@@ -1,3 +1,5 @@
+> History: the plan since 2026-12-13, kept as written. What is true today is in docs/README.md's other folders.
+
 # RobustBoot: enhanced recovery for Redmi 4X (santoni), part of redmi4x-newlife
 
 The enhanced recovery is called **RobustBoot**.
@@ -75,7 +77,7 @@ Rules:
 
 ### M1b Newer components (user request 2026-12-13)
 - [ ] **TWRP core = latest official TeamWin twrp-12.1** (21 newer core commits than the installed 2024-05 build: metadata_csum wipe, f2fs repair fix, exFAT 1.3, symlink fix, full partition tools). In progress: `.github/workflows/build-twrp.yml`.
-- [ ] **Newest Mi-Thorium 4.19 kernel** for RobustBoot (`PIN_DATE=HEAD`, branch heads of Oct 2026) after the pinned baseline works. (2026-12-19: mainline now has display, Pronto Wi-Fi and the charger for santoni in msm89x7-mainline; QSEECOM, needed for /data decryption, still only in 4.19: docs/MAINLINE.md.)
+- [ ] **Newest Mi-Thorium 4.19 kernel** for RobustBoot (`PIN_DATE=HEAD`, branch heads of Oct 2026) after the pinned baseline works. (2026-12-19: mainline now has display, Pronto Wi-Fi and the charger for santoni in msm89x7-mainline; QSEECOM, needed for /data decryption, still only in 4.19: docs/kernel/MAINLINE.md.)
 - [ ] **rb-tools**: newer static userspace tools (e2fsprogs, f2fs-tools, util-linux/sgdisk, busybox, dropbear, wpa_supplicant), built separately.
   - ⚠ Format with **4.19-compatible features only**. New mkfs defaults (e.g. ext4 `orphan_file` in e2fsprogs ≥1.47, new f2fs features) make filesystems that the 4.19 kernel *can't mount*. Use new tools freely for fsck/repair and inspection; restrict their mkfs feature flags.
 
@@ -88,7 +90,7 @@ Rules:
 
 ### M3 Safety features
 - [ ] **Firmware write guard:** the partitions in rule 1 are made read-only at start-up (`blockdev --setro`), and TWRP's flash list refuses them. An override needs a typed confirmation.
-- [ ] **`robustboot backup` / `robustboot restore`:** **OS-agnostic** raw block images per GPT partition, in the **RBF v1** format ([BACKUP-FORMAT.md](BACKUP-FORMAT.md)). No filesystem or OS knowledge: works the same whether the phone runs LineageOS, Sailfish or nothing. Checks the geometry and sha256 before writing, reads back afterwards, guards the protected and identity groups. The same format is produced on the host (`rb-backup.sh`) and on the device (to the SD card).
+- [ ] **`robustboot backup` / `robustboot restore`:** **OS-agnostic** raw block images per GPT partition, in the **RBF v1** format (docs/design/BACKUP-FORMAT.md). No filesystem or OS knowledge: works the same whether the phone runs LineageOS, Sailfish or nothing. Checks the geometry and sha256 before writing, reads back afterwards, guards the protected and identity groups. The same format is produced on the host (`rb-backup.sh`) and on the device (to the SD card).
 - [ ] **pstore keeper:** at every start, copy `/sys/fs/pstore/*` into `/cache/robustboot/pstore/<timestamp>/`, and show the last one in the UI and over adb.
 - [ ] **Boot-image store:** `/cache/robustboot/images/` (or the SD card) holds named `boot.img`s (lineage, hybris-test, ...). "Install to BOOT and reboot", with a hash check.
 
@@ -111,13 +113,13 @@ Rules:
   filesystem choice (exFAT/FAT32/ext4/f2fs for SD, f2fs/ext4 for internal) and a slide. Partitions tab lists
   all partitions with their class. Browsing is real on the phone (SD card); install/flash/format/copy/move/
   delete are screens only until rbd does them.
-- [x] 2026-12-14 **TWRP parity** (docs/TWRP-PARITY.md, from our TWRP build's own portrait.xml): new screens Wipe
+- [x] 2026-12-14 **TWRP parity** (docs/history/FEATURE-PARITY.md, from our TWRP build's own portrait.xml): new screens Wipe
   (factory reset, caches, format data), Install (queue + options), Sideload, Unlock data (PIN, other users),
   partition sheet (live device/fs/mount probe; mount, repair, resize, change fs, back up, flash, wipe), Boot
   (stored images, replace kernel, install RobustBoot as recovery), Logs (live kernel log, save to SD), Terminal,
   Settings; MTP switch; SD layout; Fix contexts / Unmap super; fastbootd and A/B slot in Reboot; snapshot
   rename/delete; file rename/chmod/terminal here/new folder.
-- [x] 2026-12-14 **Home reorganised + Modules** (docs/MODULES.md): Home = Backup & Restore, then Install / Wipe /
+- [x] 2026-12-14 **Home reorganised + Modules** (docs/design/MODULES.md): Home = Backup & Restore, then Install / Wipe /
   Partitions & filesystem / Modules / Boot / ADB, then a tools strip (Logs, Terminal, Settings, Reboot). Install
   is a screen again (storages, sideload). Modules (only once Magisk is installed): Magisk
   status from boot's ramdisk, modules from /data/adb/modules (module.prop + disable/remove/update flags),
@@ -126,7 +128,7 @@ Rules:
 - [ ] rbd: Magisk flag files (on/off, remove, disable all); live Magisk check of the boot partition.
 - [ ] Terminal: run commands (pty) and show output; file text view/edit.
 - [ ] rbd: zip install (update-binary, signature shown first), flash with size check + read-back, format with
-  the 4.19 profiles (docs/RB-TOOLS.md), copy/move/delete. Flashing `system`/`cust` must go through super
+  the 4.19 profiles (docs/workflow/RB-TOOLS.md), copy/move/delete. Flashing `system`/`cust` must go through super
   (lp metadata), not raw. needs /data unlocked (rb-decrypt) on an encrypted LineageOS /data.
 - [ ] Snapshot model from rbd: scan SD card, /data/media and the computer for RBF manifests (preview uses demo rows).
 - [ ] A computer with IPv4 and IPv6 on the same Wi-Fi can come back on the other address: block by MAC
@@ -156,7 +158,7 @@ Rules:
 - [ ] Update the backup. Write the README and the release notes.
 
 ### Later / experimental
-- [x] 2026-12-14 **kexec works on santoni** (docs/BOOT-MENU.md): RobustBoot kernel → LineageOS kernel, Android
+- [x] 2026-12-14 **kexec works on santoni** (docs/design/BOOT-MENU.md): RobustBoot kernel → LineageOS kernel, Android
   fully up (boot_completed, modem, Wi-Fi, display). Needed a kernel patch (devices/xiaomi/santoni/kernel/patches)
   and `kexec` in rb-tools (2.0.32).
 - [x] 2026-12-14 Boot menu screens: power-up menu (countdown, touch to wait, remember choice), starting screen,
@@ -184,7 +186,7 @@ Rules:
   a scratch f2fs image / the SD card, never on userdata until proven
 - [x] 2026-12-14 Plan starts from the zip (its partitions, each with Edit). RobustBoot recovery image
   (make-recovery.sh: TWRP + rb-ui service, TWRP as fallback) tested with fastboot boot, then flashed to recovery on
-  santoni. See docs/RECOVERY-IMAGE.md.
+  santoni. See docs/design/RECOVERY-IMAGE.md.
 - [ ] rb-ui model built live by rbd (today the image carries a snapshot from the backup)
 - [ ] rbd: lock PIN hash storage; 30 s wait after 5 wrong PINs.
 - [ ] rbd: boot items (entry.prop + bootuses from the system's fstab), prepare the partition (sgdisk, mkfs) after a
@@ -218,9 +220,9 @@ Rules:
 ## Framework (multi-device)
 - [x] 2026-12-13: device profiles (`devices/<vendor>/<codename>/`), generic tools read them; `tools/check-devices.sh`
   + CI keep generic code free of device facts. Refactor verified: santoni's ROM and RobustBoot kernel `.config`s
-  are identical before and after. See docs/PORTING.md.
+  are identical before and after. See docs/workflow/PORTING.md.
 
-## Own UI and layered build (decided 2026-12-13, docs/ARCHITECTURE.md)
+## Own UI and layered build (decided 2026-12-13, docs/design/ARCHITECTURE.md)
 - [x] TWRP CI build 2 succeeded and RAM-boots on santoni (adb, display, touch OK) (recovery.img 34 MB, 1 h 40 min, 27,832 steps): the platform layer source
 - [ ] tools/image/: extract the platform layer from recovery.img (drop TWRP GUI/resources), mkbootimg assembly
 - [ ] rbd daemon + `robustboot` CLI (write guard lives here)
@@ -243,10 +245,10 @@ Done; tested on santoni from RAM (`fastboot boot build/robustboot-recovery/robus
 - [x] `DEVICE_DT_COMPATIBLE` + `DEVICE_STATUS=unverified`: partition writes refused on the wrong or an unconfirmed phone
 - [x] ugg: touch by a name list (FocalTech `fts_ts-mi8937`, Goodix `goodix-ts`) and a fallback to any direct-touch
   device; no WLED backlight; test image and tester note in build/ugg-test/
-- [x] `tools/device/collect-facts.sh` (read-only, masks serials/IMEIs/MACs); docs/PORTING.md rewritten
+- [x] `tools/device/collect-facts.sh` (read-only, masks serials/IMEIs/MACs); docs/workflow/PORTING.md rewritten
 - [x] ui.c split into `screens/NN-*.c` (one compile unit; previews unchanged); About in the common screen style;
   Edit (pencil) of a system: name and "Start by default" (one default, always exactly one)
-- [x] docs/BOOT-FLOW.md (what shows from power-up), docs/UNLOCK.md (which /data can be unlocked, and how)
+- [x] docs/design/BOOT-FLOW.md (what shows from power-up), docs/design/UNLOCK.md (which /data can be unlocked, and how)
 - [x] no kexec start after a /data unlock in the same boot (`/tmp/rb-keymaster-used`; start screen takes the restart path)
 
 - [x] tested on santoni: adb over USB 5 s after start (names from the profile, adbd patch 0100); init 0.4 s; 51
@@ -313,7 +315,7 @@ Next (development):
   set the time over the network (busybox ntpd) once Wi-Fi joins
 - [x] Taps without sendevent: write input_event structs straight to /dev/input/eventN (the kernel passes them to
   every reader). Send a far-away position first: the kernel drops an MT position equal or close to the last one
-- [ ] **unlock module** (docs/UNLOCK.md): vendor keymaster/gatekeeper stack from an installed LineageOS item at run
+- [ ] **unlock module** (docs/design/UNLOCK.md): vendor keymaster/gatekeeper stack from an installed LineageOS item at run
   time; far-future patch level, upgraded keys in RAM only; metadata key + dm-default-key; DE keys; then PIN (CE) for
   Android 15. Open: one Keymaster configure per power cycle? the patch level 0.2.1's TWRP reports? checkpoint=fs
 - [ ] Edit screen: preview with two systems (the not-default case); boot menu "set as default" by long press (maybe)
@@ -328,7 +330,7 @@ Next (development):
 - [x] CONTRIBUTING.md (2026-12-19). [ ] a device-profile key reference generated from `devices/_template/device.env`, before the
   repo goes public; check no identity data or blobs in git history
 - [ ] rb-do.sh (2065 lines): split by operation like ui.c, once the phone tests pass
-- [ ] mainline kernel for RobustBoot: analysis and 6-step plan in docs/MAINLINE.md (base msm89x7-mainline/linux
+- [ ] mainline kernel for RobustBoot: analysis and 6-step plan in docs/kernel/MAINLINE.md (base msm89x7-mainline/linux
   msm89x7/7.1.3; simplefb at the stock splash 0x83000000 first; no /data unlock on mainline). Needs a GitHub fork
   of msm89x7-mainline/linux by the user. Then a general santoni mainline port
 - [ ] lk2nd as a generic "second bootloader" system type

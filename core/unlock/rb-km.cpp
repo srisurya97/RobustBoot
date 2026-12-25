@@ -1,5 +1,5 @@
 // rb-km.cpp: unwrap a vold key blob through the installed Android's own stock
-// keymaster@3.0 HIDL service (see docs/UNLOCK.md). This is exactly the path TWRP's
+// keymaster@3.0 HIDL service (see docs/design/UNLOCK.md). This is exactly the path TWRP's
 // crypto/fscrypt/KeyStorage.cpp takes: getService -> begin(DECRYPT) -> update -> finish.
 // No proprietary code is shipped and no key is ever printed: the plaintext key is
 // written only to the output file, with umask 077.

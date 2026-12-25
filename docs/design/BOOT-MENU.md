@@ -109,7 +109,7 @@ back within two minutes shows the menu without a countdown.
 - Holding Volume Down at power-up always gives RobustBoot; holding Power+Volume Down still gives LK's fastboot.
 - Charger mode (plugged in while off): LK starts boot with `androidboot.mode=charger`; RobustBoot starts the
   default entry with that mode so its charging screen appears. (On `fastboot boot`, LK appends that word even
-  when it is not true: RobustBoot uses the power-on reason, see PLAN.md.)
+  when it is not true: RobustBoot uses the power-on reason, see docs/history/PLAN.md.)
 - Entries are checked against their sha256 before every start.
 
 ## Installing a system

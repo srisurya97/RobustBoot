@@ -1,5 +1,7 @@
 # Tests on the phone (santoni)
 
+> History: the first tests, in December 2026. How a release is tested today: docs/workflow/RELEASING.md.
+
 ## 2026-12-14: with the LineageOS 22.2 zip
 
 Zip: `lineage-22.2-20250329-UNOFFICIAL-0xCAFEBABE-Mi8937.zip`, 1,249,869,639 bytes, sha256 `5da9b225...` (same on the

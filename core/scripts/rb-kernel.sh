@@ -1,7 +1,7 @@
 # rb-kernel.sh: what differs between the kernels RobustBoot runs on, all of it, in one place. Sourced (busybox sh and
 # mksh), never run. The other scripts call these and know nothing of kernels.
 #   Android kernels (4.19 of the releases)      vendor drivers with their own device nodes and switches
-#   mainline Linux  (docs/MAINLINE.md)          Linux's own drivers and ways
+#   mainline Linux  (docs/kernel/MAINLINE.md)          Linux's own drivers and ways
 # Rules: a function is a task, named for what RobustBoot wants. It looks at what the kernel offers (a node, a file),
 # never at its version: a newer Linux needs no change here, and neither kernel's way breaks the other's.
 # Every function works on both, or says on stdout what is missing and returns 1.

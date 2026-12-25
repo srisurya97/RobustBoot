@@ -1,7 +1,7 @@
 # What the phone shows, from power-up
 
 Sources: `core/init/` (inittab, rb-init.sh), `core/scripts/rb-ui-start.sh`, `rb_ui_power_up()` in
-`core/rb-ui/src/screens/28-registry.c`. Steps 2 and 3 are RobustBoot's own base (0.3.0, no TWRP); the RAM test on
+`core/rb-ui/src/screens/28-registry.c`. Steps 2 and 3 are RobustBoot's own base; the RAM test on
 santoni is still to do.
 
 ## 1. Bootloader (the phone's own, same in every case)
@@ -21,7 +21,7 @@ yet: the bootloader's logo should stay on the panel for this short gap (to confi
 1. misc: a "boot-recovery" left by another recovery or an installer is cleared (else every restart would land here);
 2. /cache (boot items and settings) and the SD card are mounted;
 3. **a system chosen before this restart** (`start-next`) starts now; recovery is not touched, whatever it holds
-   (docs/BOOT-MENU.md). A system started less than two minutes ago did not get going: the menu shows, no countdown;
+   (docs/design/BOOT-MENU.md). A system started less than two minutes ago did not get going: the menu shows, no countdown;
 4. the phone model (`rb-model.sh`).
 
 ## 4. The first screen
@@ -33,11 +33,11 @@ yet: the bootloader's logo should stay on the panel for this short gap (to confi
 | recovery | **Home** (no boot menu) |
 
 The boot menu never asks for the PIN. Home and every other screen do when the lock is on (Settings > Lock screen).
-If /data is encrypted, Home shows it as locked with **Unlock now** (docs/UNLOCK.md).
+If /data is encrypted, Home shows it as locked with **Unlock now** (docs/design/UNLOCK.md).
 
 ## 5. Starting a system
 `rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree into memory, closes everything and jumps to
 it (kexec). No partition is written: RobustBoot in boot and recovery stays. When /data was unlocked or Wi-Fi was on in
-this start, RobustBoot restarts itself first and starts the system first thing (docs/BOOT-MENU.md, "A fresh start").
+this start, RobustBoot restarts itself first and starts the system first thing (docs/design/BOOT-MENU.md, "A fresh start").
 
 If rb-ui stops, `rb-ui-start.sh` starts it again (at once the first times, then every 10 s); adb stays up meanwhile.

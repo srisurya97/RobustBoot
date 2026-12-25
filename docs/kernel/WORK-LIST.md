@@ -8,7 +8,7 @@ run within the time on its command line (`watchdog.open_timeout=`) or stops; it 
 time; a panic restarts after 10 s. Before a restart is called a fault, the kept kernel log must show another cause than these.
 
 **Decided 2026-12-25:** RobustBoot's own kernel has what it needs and stays on the bootloader's framebuffer. The full support
-goes into a kernel of its own, tested with `fastboot boot`; RobustBoot holds nothing made for these tests. 4.19 is no longer developed.
+goes into a kernel of its own, tested with `fastboot boot`; RobustBoot holds nothing made for these tests. 4.19 is no longer developed, but releases are still made with it.
 
 Rules: kernel changes and santoni's configuration go to the fork's `robustboot-mainline-7.4`; here is only the configuration of
 RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainline lacks is ported from the phone's earlier kernels.

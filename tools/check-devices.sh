@@ -70,4 +70,14 @@ if [ -n "$words" ]; then
   [ -z "$hits" ] || { bad "device-specific names in generic code (move them to devices/<id>/):"; echo "$hits" | sed 's/^/    /'; }
 fi
 
+echo "== documents"
+# Every document is in docs/README.md, and every "docs/<...>.md" named anywhere exists
+while IFS= read -r f; do grep -qF "(${f#docs/})" docs/README.md || bad "$f is not listed in docs/README.md"; done \
+  < <(find docs -name '*.md' ! -path docs/README.md)
+while IFS=: read -r f d; do [ -f "$d" ] || bad "$f names $d, which does not exist"; done \
+  < <(grep -rIoE --exclude-dir=.git '(^|[^A-Za-z0-9_/.-])docs/[A-Za-z0-9_/-]+\.md' . | sed -E 's/:[^:]?docs/:docs/' | sort -u)
+while IFS=: read -r f l; do l=${l#](}; l=${l%)}; case $l in http*|/*) continue ;; esac
+  [ -e "$(dirname "$f")/${l%%#*}" ] || bad "$f links to $l, which does not exist"; done \
+  < <(grep -rIoE --include='*.md' --exclude-dir=.git '\]\([^)# ]+\.md[^) ]*\)' . | sort -u)
+
 [ $FAIL = 0 ] && echo "ALL OK" || { echo "CHECK FAILED"; exit 1; }

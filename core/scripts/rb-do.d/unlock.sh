@@ -1,5 +1,5 @@
 # Part of rb-do.sh, which reads it: unlock /data and its files.
-# unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/UNLOCK.md)
+# unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/design/UNLOCK.md)
 # and mounted at /data, then its files (internal storage, app data) for a user without a screen lock. With one they
 # stay encrypted: /tmp/rb-data-locked says so.
 other_androids() {   # boot items with an encrypted /data of their own: "<data> <super> <meta> <name>"
