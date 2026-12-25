@@ -53,7 +53,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C23 USB host speed: the controller's streaming mode was off; on: a stick reads at 15.4 instead of 10.4 MB/s, 21 with requests of 1 MiB (a system can set them: `max_sectors` of the disk)
 - [x] C24 the boot log's warnings and errors: 32 before, 5 to 7 now; left: the bootloader's (no random seed, kernel position), firmware files the test system does not have, one harmless device link (labibb)
 - [x] C26 the kernel's options against Android's and the kernel's documentation: energy aware scheduling with this phone's core costs (light work on the slow cores 51 -> 98 %), lazy RCU (at rest 230 -> 147 interrupts a second, cores in deep sleep 94.3 -> 99.6 %), fq_codel, large pages on request, fscrypt and dm default-key
-- [ ] C25 RobustBoot's own kernel has the slow start of C18 too: take the fix over
+- [x] C25 RobustBoot's own kernel (0.6): from the same source as the whole phone's; the bootloader's picture names what it needs, so nothing unused stays on; buses by need, deep sleep, every core left to the scheduler, the screens at full speed (a picture 7 ms instead of 10); the graphics unit's driver
 
 ## D. At the end
 - [x] D1 the final kernel to a small init, log on santoni's screen (captured 2026-12-25)

@@ -14,6 +14,7 @@
 #include "touch.h"
 #include "vibrate.h"
 #include "remote.h"
+#include <sys/syscall.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
@@ -388,7 +389,20 @@ static int bench(void) {
     return 0;
 }
 
+/* What a finger waits for runs at full speed: to the scheduler a tap is light work, which it starts on the slow, cheap
+ * cores (screens opened in 42 ms instead of 30). As Android does for the app in front; it costs only while we draw. The
+ * threads made afterwards have it too. A kernel without it (4.19) says no, and nothing changes. */
+static void run_fast(void) {
+    struct { uint32_t size, policy; uint64_t flags; int32_t nice; uint32_t prio; uint64_t runtime, deadline, period;
+             uint32_t util_min, util_max; } a = {0};
+    a.size = sizeof a;
+    a.flags = 0x08 | 0x10 | 0x20;   /* SCHED_FLAG_KEEP_POLICY, KEEP_PARAMS, UTIL_CLAMP_MIN */
+    a.util_min = 1024;
+    syscall(SYS_sched_setattr, 0, &a, 0);
+}
+
 int main(int argc, char **argv) {
+    run_fast();
     const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
     const char *settings = "/cache/robustboot/settings.conf";
     bool power_up = false, splash = false;   /* started from the boot partition at power-up: the boot menu (or the default system) */
