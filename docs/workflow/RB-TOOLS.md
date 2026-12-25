@@ -38,7 +38,7 @@ boot image, because they depend on no libraries on the device.
 1. Push the tarball to the phone (rooted Android or RobustBoot), and run every binary with `--version` or `--help`.
 2. For each format profile: create an image file → mkfs → `losetup` → mount with the **phone's kernel** → write a file and read it back → umount → fsck clean.
 3. Archive round trips: tar/zstd/xz/lz4/zip, create and extract, compare hashes.
-4. The command lines recoveries and zip installers use (format, repair, resize): run against our binaries (list: docs/history/FEATURE-PARITY.md).
+4. The command lines recoveries and zip installers use (format, repair, resize): run against our binaries.
 5. The results file goes in the release notes. A tool that fails is not shipped.
 
 ## Decisions from the first on-device run (2026-12-14, santoni, kernel 4.19.325)
@@ -48,6 +48,6 @@ boot image, because they depend on no libraries on the device.
 - e2fsprogs 1.47's built-in ext4 default (with `orphan_file`, a *compat* feature) does mount on 4.19, because old
   kernels ignore compat features. The 4.19 profile stays anyway: older e2fsck on the phone or in other recoveries
   may refuse `orphan_file`, and RobustBoot images must work with every tool that might touch them.
-- iptables (added 2026-12-14): rbd's adb block list needs a real firewall. adb clients redial a dropped network
+- iptables: the ADB screen's block list needs a real firewall. adb clients redial a dropped network
   device about twice a second, so cutting connections from a poll loop let 2 of 5 retries in; a REJECT rule let
   0 of 10 in. Legacy x_tables, because 4.19 kernels have it built in and nftables would add libmnl + libnftnl.

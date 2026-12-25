@@ -1,7 +1,7 @@
 # RobustBoot architecture
 
 RobustBoot is a small Linux system of its own: the phone's kernel (rebuilt from its source), busybox, and the
-RobustUI screens, without an Android userspace. How it came to this is in docs/history/.
+RobustUI screens, without an Android userspace. What was tried before is in git's history.
 
 ## Layers
 ```

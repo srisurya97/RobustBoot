@@ -1,56 +1,29 @@
-# RobustBoot backup format (RBF v1)
+# Backup format
 
-**Principle:** a backup is a copy of the *eMMC partitions*, not of any operating system.
-It doesn't depend on, and never interprets, what is stored inside a partition: Android, Sailfish,
-a recovery, encrypted or plain, f2fs, ext4, erofs, logical super partitions, or garbage. The same
-backup restores the device to the same state, whatever was installed before or after.
+A backup is a copy of partitions, not of an operating system: raw contents, whatever is in them. It is not mounted, not
+decrypted and not interpreted. There are two kinds.
 
-## Rules
-1. **Raw block images only.** One file per GPT partition, `dd`-exact, full partition size.
-   - No filesystem-level (file-by-file) archives and no `.win` archives.
-   - No mounting, no decryption, no knowledge of Android's dynamic partitions (`system` and
-     `cust` are saved as the physical partitions they are).
-2. **Identified by GPT name, checked by geometry.** Every image is tied to the GPT entry it came from
-   (name, number, start sector, length). Restore refuses to write if the target GPT entry differs.
-3. **Integrity first.**
-   - Every image has a sha256 computed **on the device** before and after it is read, and again
-     on the copy. A backup with any mismatch is marked incomplete.
-   - Restore checks the hash before writing and reads the partition back afterwards to confirm it.
-4. **Partition table included.** Raw primary GPT (LBA 0–33) and backup GPT (last 33 sectors) are
-   saved, so even the table itself can be restored or compared.
-5. **Same format everywhere.** Backups created on the host (`tools/host/rb-backup.sh` over adb) and
-   on the device (RobustBoot → SD card) are identical and interchangeable.
-6. **Compression is transport only.** An image may be stored as `.img.zst`, but the hash always refers
-   to the uncompressed raw bytes.
+| | On the phone (Backup & Restore) | From a computer (`tools/host/rb-backup.sh`, over adb) |
+|---|---|---|
+| For | the partitions chosen | every partition, before the first install; userdata only with `--include-userdata` |
+| Files | `<partition>.img.gz`, past 4 GB going on in `.img.gz.1`, `.2` ... | `<partition>.img`, not compressed |
+| Lists | `SHA256SUMS` (of the files), `IMAGES` (sha256, size, partition: of the raw contents) | `SHA256SUMS`, `MISMATCH.txt` (empty when all is right), `backup.log` |
+| Beside them | `LOCK` when the data's screen lock belongs to a security chip | `gpt-primary.bin`, `gpt-backup.bin`, `meta/` (table, properties, kernel command line) |
 
-## Layout
-```
-<backup-dir>/
-  <partname>.img        raw image, one per GPT partition (userdata only if requested)
-  gpt-primary.bin       LBA 0..33 of mmcblk0
-  gpt-backup.bin        last 33 sectors of mmcblk0
-  SHA256SUMS            sha256 of every verified image (raw bytes)
-  MISMATCH.txt          empty if every image was verified
-  backup.log            what happened, with timings
-  meta/
-    gpt-table.txt       mmcblkNpX name start=… sectors=…   (the geometry used by restore)
-    disk_sectors.txt
-    getprop.txt cmdline.txt kernel.config mounts.txt lpdump.txt   (informational only, never used by restore)
-```
+Backups made up to 0.5.8 on the phone hold `.img` and no `IMAGES`. Both kinds are restored by RobustBoot.
 
-## Restore rules (robustboot restore, to be implemented)
-- Choose partitions by name, or use the default group (see below).
-- Check: geometry matches `meta/gpt-table.txt`, image size equals the partition size, and the sha256 matches.
-- The **protected** group (`sbl1*`, `rpm*`, `tz*`, `devcfg*`, `aboot*`, `cmnlib*`, `keymaster*`,
-  `lksecapp*`, `DDR`, `sec`, `ssd`, `apdp`, `msadp`, `dpo`, `dip`, `mdtp`, `limits`, `syscfg`, `mota`)
-  needs an explicit `--allow-protected` flag and a typed confirmation.
-- The **identity** group (`modemst1`, `modemst2`, `fsg`, `fsc`, `persist`, `oem`, `devinfo`) also needs
-  confirmation, because it is device-unique data.
-- After writing: read back, compare the hash, and `sync`.
-- Partitions that belong together are restored together, with a warning if only part is chosen:
-  - `system` + `cust` (super)
-  - `oem` + `userdata` (the encryption key and the data it unlocks)
+## Making one
+- A mounted file system is held still while it is read, so that the copy is of one moment.
+- Every file is read back from the storage and compared. A backup that was stopped or failed is removed: a part must not pass for
+  a whole.
+- `userdata` brings `oem` along: the key it is encrypted with. One without the other can never be read again.
 
-## Note on privacy
-Backups contain device-unique secrets (IMEI/EFS, MACs, serial number, /data key material). They are
-never committed to git or uploaded to the build repository.
+## Restoring
+1. Every file is checked against its sha256, and every size against its partition, **before anything is written**.
+2. Written, read back, compared.
+3. `protected` partitions (bootloader, TrustZone) are never written.
+4. `identity` partitions (IMEI, calibration, keys) are restored only when chosen by name. Use this phone's own backup only:
+   RobustBoot does not check which phone a backup came from.
+
+## Privacy
+A backup holds what is unique to the phone and to its owner: IMEI, addresses, serial number, keys, files. Never commit or upload one.

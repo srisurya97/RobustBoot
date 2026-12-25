@@ -15,6 +15,6 @@ whether Magisk is installed by looking inside boot's ramdisk. Its modules live o
 
 RobustBoot reads exactly these files, the same ones Magisk reads. Switching a module off or removing it means
 creating the flag file, which works even when Android no longer starts. That's why **Disable all** is the standard fix
-for a module that causes a bootloop. /data must be unlocked first (Storage → Unlock); until then the screen says so.
+for a module that causes a bootloop. /data must be open first (recovery does that at its start); until then the screen says so.
 
 Installing Magisk or a module is an ordinary zip install (Install). The zip's contents tell what it is.

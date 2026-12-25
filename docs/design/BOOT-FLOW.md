@@ -1,8 +1,7 @@
 # What the phone shows, from power-up
 
 Sources: `core/init/` (inittab, rb-init.sh), `core/scripts/rb-ui-start.sh`, `rb_ui_power_up()` in
-`core/rb-ui/src/screens/28-registry.c`. Steps 2 and 3 are RobustBoot's own base; the RAM test on
-santoni is still to do.
+`core/rb-ui/src/screens/28-registry.c`.
 
 ## 1. Bootloader (the phone's own, same in every case)
 The vendor logo (splash partition; RobustBoot never changes it). The bootloader then starts:
@@ -14,7 +13,7 @@ On santoni LK appends `androidboot.mode=charger` when powered on by a charger (`
 ## 2. Kernel and RobustBoot's init (no picture of its own)
 busybox init runs `rb-init.sh`: /proc, /sys, devtmpfs, the phone's profile (picked by device tree from /rb/devices/), partition links, properties (`rb-props`), the super map
 (`rb-lp`), CPU cores. Then it starts adb (`rb-adbd.sh`, respawned) and `rb-ui-start.sh` once. Nothing is drawn
-yet: the bootloader's logo should stay on the panel for this short gap (to confirm on the phone).
+yet.
 
 ## 3. The splash
 `rb-ui --splash`: the name, a progress bar, the newest lines of `/tmp/rb-start.log`. Meanwhile:
@@ -27,13 +26,14 @@ yet: the bootloader's logo should stay on the panel for this short gap (to confi
 ## 4. The first screen
 | Started from | Shows |
 |---|---|
-| boot, power-up | the **boot menu** when it is set to always show, when there is more than one system, or the last launch failed; otherwise **Starting \<default>** (straight into it) |
+| boot, power-up | the **boot menu** (always, as set at first; or only with more than one system); also when the last start failed or no default is set. Otherwise **Starting \<default>** |
 | boot, Volume Up held | the boot menu |
 | boot, Volume Down held | RobustBoot **Home** |
 | recovery | **Home** (no boot menu) |
 
 The boot menu never asks for the PIN. Home and every other screen do when the lock is on (Settings > Lock screen).
-If /data is encrypted, Home shows it as locked with **Unlock now** (docs/design/UNLOCK.md).
+In recovery an encrypted /data is opened in the background; files behind a screen lock wait for its PIN in Storage
+(docs/design/UNLOCK.md). Started from boot it stays closed until asked for: a system can then start without a restart first.
 
 ## 5. Starting a system
 `rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree into memory, closes everything and jumps to

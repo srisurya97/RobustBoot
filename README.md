@@ -40,18 +40,18 @@ phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from it
 | SD card | the card slot (Qualcomm kernels add it after `/sys/kernel/sdhci_msm/add_host`) | `STORAGE_SD` | ✅ | 📄 |
 | Display | a framebuffer (`/dev/fb0`, double buffered), its pixel format; blank/unblank | `DISPLAY_BACKEND`, `DISPLAY_DEVICE`, `DISPLAY_PIXEL_FORMAT` | ✅ 720×1280 RGBX | ✅ (tester) |
 | Brightness | an LED class device for the backlight; optionally the LED that really drives the panel | `DISPLAY_BRIGHTNESS_PATH`, `DISPLAY_MAX_BRIGHTNESS`, `DISPLAY_BACKLIGHT_LED` | ✅ lcd-backlight + wled | 📄 lcd-backlight (DSI commands) |
-| Touchscreen | an evdev multitouch device (ABS_MT_POSITION_X/Y, INPUT_PROP_DIRECT); found by name, else any direct-touch device | `INPUT_TOUCH_NAME`, `INPUT_IGNORE` | ✅ fts_ts-mi8937 | ❌ before 0.3.0; 📄 goodix-ts or fts |
+| Touchscreen | an evdev multitouch device (ABS_MT_POSITION_X/Y, INPUT_PROP_DIRECT); found by name, else any direct-touch device | `INPUT_TOUCH_NAME`, `INPUT_IGNORE` | ✅ fts_ts-mi8937 | goodix-ts or fts: ✅ on 4.19 (tester); 7.4: fix in 0.6.2, to confirm |
 | Keys | Volume Up/Down and Power as input devices (menu without touch, power-up keys) | `INPUT_KEYS_NAMES` | ✅ qpnp_pon, gpio_keys | 📄 |
 | USB to a computer | a USB device controller (UDC) with configfs gadgets and FunctionFS: adb | kernel: `USB_CONFIGFS_F_FS` | ✅ msm_hsusb | 📄 |
-| USB host (OTG) | USB keyboard and mouse, USB drives | kernel: `USB_HID`, `HIDRAW`, `USB_STORAGE`; `STORAGE_USB` | 📄 not yet tried with a device | 📄 |
+| USB host (OTG) | USB keyboard and mouse, USB drives | kernel: `USB_HID`, `HIDRAW`, `USB_STORAGE`; `STORAGE_USB` | ✅ USB stick (7.4) | 📄 |
 | Wi-Fi | a driver that comes up without Android (firmware from the modem partition, calibration from persist, a firmware loader for its requests), wpa_supplicant | `WIFI_DRIVER`, `WIFI_IFACE`, `WIFI_FW_*`, wifi/ | ✅ WCNSS pronto | ✅ scan (tester) |
 | Battery | power_supply `battery` (capacity, status) | — | ✅ | 📄 |
-| Kernel | devtmpfs, configfs, device-mapper (linear), loop, ext4, f2fs, vfat, exfat, erofs, ntfs; kexec for "Start it now" (optional); pstore/ramoops for logs across a restart | core/kernel/robustboot-common.config | ✅ | 📄 same kernel |
-| /data unlock | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/design/UNLOCK.md | ✅ | — |
+| Kernel | devtmpfs, configfs, device-mapper (linear), loop, ext4, f2fs, vfat, exfat, erofs, ntfs; kexec, which starts the systems; pstore/ramoops for logs across a restart | core/kernel/robustboot-common.config | ✅ | 📄 same kernel |
+| /data unlock | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/design/UNLOCK.md | ✅ | 📄 |
 | Not used | camera, audio, modem, sensors, GPU, notification LED | — | | |
 
 ## Documents
-[docs/README.md](docs/README.md) lists them all: how we work, how it is built up, the kernel, and the history. To add a phone,
+[docs/README.md](docs/README.md) lists them all: how we work, how it is built up, and the kernel. To add a phone,
 start with [docs/workflow/PORTING.md](docs/workflow/PORTING.md); to change something, with [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Building
@@ -98,7 +98,7 @@ From finished work to a published image: [docs/workflow/RELEASING.md](docs/workf
 | `tools/check-devices.sh` | framework checks (also run by CI on every push) |
 | `site/` | the web page, https://srisurya97.github.io/RobustBoot |
 | `.github/workflows/` | `check`, `pages` |
-| `docs/` | [the documents](docs/README.md): workflow, design, kernel, history |
+| `docs/` | [the documents](docs/README.md): workflow, design, kernel |
 
 ## License
 RobustBoot is free software under the [GNU General Public License, version 2](LICENSE): use it, change it, share it, and pass
