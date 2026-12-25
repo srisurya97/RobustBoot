@@ -32,7 +32,7 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [~] C3 touch and keys: devices there
 - [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
 - [ ] C5 eMMC and SD card: speed against 4.19
-- [~] C6 Wi-Fi: joins in 2 s, 0 of 30 pings lost, 8/7 Mbit/s at -68 dBm (this phone's antenna is faulty). The radio had refused to start on 2 of 4 boots: its supplies and clock were dropped after its firmware was up; kept on now, 6 of 6; and it asks for its bus. Bluetooth: up with the factory's address. **Open:** the radio's firmware stopped and started again without a restart of the phone: 0 of 6 (WCNSS_CTRL: failed to create endpoint)
+- [x] C6 Wi-Fi: joins in 2 s, 0 of 30 pings lost, 8/7 Mbit/s at -68 dBm (this phone's antenna is faulty). The radio had refused to start on 2 of 4 boots: its supplies and clock were dropped after its firmware was up; kept on now, 6 of 6; and it asks for its bus. Bluetooth: up with the factory's address. Its firmware stopped and started again without a restart of the phone: 6 of 6 (the "ready" of the first start counted for the second: fixed)
 - [~] C7 modem: starts, all its services answer (LTE, voice, SIM, data, location), IMEI there, storage served read-only from copies. No SIM card in the phone: network not tried. A second start in one session fails (MBA status -28)
 - [~] C8 GPS: the engine takes a session but reports nothing, indoors; to be tried at a window
 - [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: no driver yet
