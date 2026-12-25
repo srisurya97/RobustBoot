@@ -41,16 +41,18 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
 - [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging a part-empty battery not yet watched
 - [x] C14 USB: device; host with an OTG adapter: a stick found twice of two, 5.06 V supplied, back to device mode
-- [~] C15 vibration, **parked**: the block runs, its settings equal the bootloader's, but no setting, voltage or mode moves anything (motion sensor). To be looked at with the back cover open: is the motor connected? LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
+- [x] C15 vibration: 20 of 20 with the driver, full and half strength. It had been silent for a day with the same software: the motor's contact, to be pressed when the back is opened. LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
 - [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
 - [x] C16b memory and system buses by need, power controller's clocks let go: suspend reaches the chip's deepest state (`vmin`, 43 of 45 s, Wi-Fi joined). The power controller falling silent: its answers were lost late in suspend (interrupt off), all later ones were then one off. Fixed; 33,000 speed changes without a timeout
 - [x] C17 unused clocks and power domains off (`*_ignore_unused` gone); the audio DSP sleeps when nothing plays
 - [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
 - [x] C20 SD card: writes 4.1 MB/s, reads 21: what this card is made for (8 GB, 2012, speed class 4)
-- [x] C18 the start: adb after 5 s, all drivers after 10 to 20
+- [x] C18 the start: 2.5 to 4.9 s to init. It had taken 2.6 to 21.8 s by chance: the bootloader leaves four cores at 19.2 MHz, and what ran there before the clock driver came crawled
 - [x] C21 eMMC: the processor that takes its interrupt slept between the requests; kept ready while it is in use: 128 KiB pieces 108 -> 163 MB/s, 1 MiB 153 -> 177. (206 with every processor awake at full speed: not worth the battery)
 - [ ] C22 the chip's deepest sleep is not reached after the modem was stopped: the power controller still counts it as awake. Tried, no help: releasing its reset afterwards, as Android does
 - [ ] C23 USB host speed: a USB 3 stick read at 11 to 15 MB/s; more should be possible
+- [x] C24 the boot log's warnings and errors: 32 before, 7 now; left: the bootloader's (no random seed, kernel position), firmware files the test system does not have, one harmless device link (labibb)
+- [ ] C25 RobustBoot's own kernel has the slow start of C18 too: take the fix over
 
 ## D. At the end
 - [x] D1 the final kernel to a small init, log on santoni's screen (captured 2026-12-25)
