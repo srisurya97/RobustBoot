@@ -6,7 +6,8 @@ from RobustBoot's boot menu like any other. Same source and branch: `../kernel-m
 - `santoni_defconfig`, `pmos.config`, `santoni.config`: the configuration, copies of the source's `arch/arm64/configs/`
   (`build.sh` refuses when they differ)
 - `build.sh`: kernel, modules, device tree; `image.sh`: the boot image; `rootfs/`: what the small system adds to busybox and adbd
-- `install.sh`: puts it into RobustBoot's boot menu as an ordinary entry, started like any other system
+- into the boot menu, as any system whose boot image is in `boot`: flash the image to `boot` in RobustBoot, then *Install RobustBoot
+  to boot*, which keeps what `boot` held as an entry
 - `start.sh`: a trial from the computer, without an entry
 
 The small system prints the kernel's log on the screen, loads the drivers and offers adb over USB. It has no user space for the
