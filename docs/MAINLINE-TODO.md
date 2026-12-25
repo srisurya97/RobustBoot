@@ -46,7 +46,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C16b memory and system buses by need, power controller's clocks let go: suspend reaches the chip's deepest state (`vmin`, 43 of 45 s, Wi-Fi joined). The power controller falling silent: its answers were lost late in suspend (interrupt off), all later ones were then one off. Fixed; 33,000 speed changes without a timeout
 - [x] C17 unused clocks and power domains off (`*_ignore_unused` gone); the audio DSP sleeps when nothing plays
 - [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
-- [ ] C20 SD card: 1.8 MB/s written through adb
+- [x] C20 SD card: writes 4.1 MB/s, reads 21: what this card is made for (8 GB, 2012, speed class 4)
 - [x] C18 the start: adb after 5 s, all drivers after 10 to 20
 - [x] C21 eMMC: the processor that takes its interrupt slept between the requests; kept ready while it is in use: 128 KiB pieces 108 -> 163 MB/s, 1 MiB 153 -> 177. (206 with every processor awake at full speed: not worth the battery)
 
