@@ -1,0 +1,57 @@
+# Linux 7.4: work list
+
+Every open and closed point of the display, graphics, battery and whole-phone work. `[ ]` open, `[~]` in work, `[x]` done
+and checked on the phone (with how), `[!]` cannot be done here (with why). New findings are added when found.
+
+**Not faults: the limits of the test system** (its small init). The hardware watchdog restarts the phone if that init does not
+run within the time on its command line (`watchdog.open_timeout=`) or stops; it restarts by itself when nobody reaches it in
+time; a panic restarts after 10 s. Before a restart is called a fault, the kept kernel log must show another cause than these.
+
+**Decided 2026-12-25:** RobustBoot's own kernel has what it needs and stays on the bootloader's framebuffer. The full support
+goes into a kernel of its own, tested with `fastboot boot`; RobustBoot holds nothing made for these tests. 4.19 is no longer developed.
+
+Rules: kernel changes and santoni's configuration go to the fork's `robustboot-mainline-7.4`; here is only the configuration of
+RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainline lacks is ported from the phone's earlier kernels.
+
+## A. Safety
+- [x] A hanging kernel ends by itself (an endless loop started by kexec: the watchdog, RobustBoot from boot back after 42 s)
+- [x] A hanging kernel, also in suspend: the power chip's watchdog restarts the phone after 60 s (tried)
+- [x] A restart from a kernel whose power controller (RPM) no longer answers hung before any kernel ran. Now nothing is restarted there: the power chip's watchdog ends it (tried in that state: back after 73 s)
+
+## B. Found on the way (RobustBoot's kernel, parked)
+- [x] The display through Linux's own driver starts at the first try: DPU, DSI, the ebbgDJN panel, backlight; 60 frames/s, no underrun
+- [~] A kernel with it hands a dark display to the next one (4.19 then has none). A hand-over was written, not yet working; RobustBoot
+  does not need it (it hands over the bootloader's), a system that starts others by kexec would
+- [ ] "a53mux: RCG did not update its configuration" in the kept log when a kexec leaves 7.4
+
+## C. The whole phone (the kernel fork; to try it: its `tools/testing/santoni`)
+- [x] C1 starts from the bootloader (`fastboot boot`, 15 s to adb) and from RobustBoot's boot menu, log on the screen, small init, adb over USB
+- [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
+- [~] C2b off and on 25 of 25, 0 underruns, brightness follows; the panel itself asked (its status over DSI): open
+- [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
+- [x] C3 touch (five fingers, whole screen) and the three keys, tried by hand
+- [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
+- [ ] C5 eMMC and SD card: speed against 4.19
+- [x] C6 Wi-Fi: joins in 2 s, 0 of 30 pings lost, 8/7 Mbit/s at -68 dBm (this phone's antenna is faulty). The radio had refused to start on 2 of 4 boots: its supplies and clock were dropped after its firmware was up; kept on now, 6 of 6; and it asks for its bus. Bluetooth: it had failed on 6 of 8 fresh starts (two resets directly after each other); with a pause 12 of 12. Its firmware stopped and started again without a restart of the phone: 6 of 6 (the "ready" of the first start counted for the second: fixed)
+- [~] C7 modem: starts, all its services answer (LTE, voice, SIM, data, location), IMEI there, storage served read-only from copies. No SIM card in the phone: network not tried. Stopped and started again: 90 of 90 (it was reset before it had finished, its shutdown-ack was missing in the device tree; quick restarts had frozen the phone)
+- [~] C8 GPS: the engine runs and reports every second (the session must stay with one program; the modem must be online, the engine unlocked), but hears no satellite at a window. To be tried under the open sky; the GPS antenna sits in the back of the phone, like the faulty Wi-Fi one
+- [x] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass; proximity 0 free, 1 covered; light (new driver) 36 lux in the room, 0 covered, 464 under a lamp
+- [x] C10 audio: loudspeaker (new driver for its AW87319 amplifier), earpiece, both microphones, heard with each other; headset not tried (none plugged in)
+- [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through either VFE, and both cameras at once in full size (15 of 15 starts): the driver had no buffer size for the second
+- [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
+- [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging a part-empty battery not yet watched
+- [~] C14 USB: device works; host (OTG): detection, interrupt and role switch as in Android; two settings of the 5 V supply added; to be tried with an adapter
+- [~] C15 vibration, **parked**: the block runs, its settings equal the bootloader's, but no setting, voltage or mode moves anything (motion sensor). To be looked at with the back cover open: is the motor connected? LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
+- [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
+- [x] C16b memory and system buses by need, power controller's clocks let go: suspend reaches the chip's deepest state (`vmin`, 43 of 45 s, Wi-Fi joined). The power controller falling silent: its answers were lost late in suspend (interrupt off), all later ones were then one off. Fixed; 33,000 speed changes without a timeout
+- [x] C17 unused clocks and power domains off (`*_ignore_unused` gone); the audio DSP sleeps when nothing plays
+- [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
+- [x] C20 SD card: writes 4.1 MB/s, reads 21: what this card is made for (8 GB, 2012, speed class 4)
+- [x] C18 the start: adb after 5 s, all drivers after 10 to 20
+- [x] C21 eMMC: the processor that takes its interrupt slept between the requests; kept ready while it is in use: 128 KiB pieces 108 -> 163 MB/s, 1 MiB 153 -> 177. (206 with every processor awake at full speed: not worth the battery)
+- [ ] C22 the chip's deepest sleep is not reached after the modem was stopped (its last request stays with the power controller); reached with it running or never started
+
+## D. At the end
+- [x] D1 the final kernel to a small init, log on santoni's screen (captured 2026-12-25)
+- [x] D2 fork and repository: commits, configs, merges into the main branches (2026-12-25)
+- [x] D3 cleanup (2026-12-25); kept: the original backup of all partitions, the rescue files, 0.5.8 and the published 0.5.9 r3
