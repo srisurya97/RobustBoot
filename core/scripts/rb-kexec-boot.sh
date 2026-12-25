@@ -3,7 +3,7 @@
 [ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
 # Start a system from its boot image (header v0): the boot menu's "start". The kernel goes from this one straight into
 # the system's (kexec), all in RAM: neither boot nor recovery is written, on any kernel RobustBoot itself runs.
-#   rb-kexec-boot.sh <boot image: a file or a partition>        (LOAD_ONLY=1: only load it, for tests)
+#   rb-kexec-boot.sh <boot image: a file or a partition>
 # Progress goes to /tmp/rb-boot.status, one line per step ("ok <step>" or "fail <reason>"); rb-ui shows it.
 # The system gets what the bootloader would give it: its own device tree for this phone (rb-fdt), and the command line
 # in the bootloader's order: the tree's own, the image's, then what the bootloader adds.
@@ -26,7 +26,7 @@ u32() { $BB od -An -tu4 -j"$1" -N4 "$img" | tr -d ' \n'; }
 #     keys to it and lock itself out at its next real start (docs/UNLOCK.md)
 #   - Wi-Fi was on: the chip runs on its own and goes on writing into memory that is the next kernel's
 # Then RobustBoot restarts itself and starts the system first thing (rb-ui-start.sh reads start-next, once).
-if [ -z "$LOAD_ONLY" ] && { [ -e /tmp/rb-keymaster-used ] || [ -e /tmp/rb-wifi-used ]; }; then
+if [ -e /tmp/rb-keymaster-used ] || [ -e /tmp/rb-wifi-used ]; then
     [ -d $KEEP ] || fail "/cache is not mounted: restart RobustBoot, then start it from the menu"
     echo "$img" > $KEEP/start-next && sync && [ "$(cat $KEEP/start-next)" = "$img" ] || fail "cannot write to /cache"
     say "ok fresh RobustBoot restarts first ($([ -e /tmp/rb-keymaster-used ] && echo "/data was unlocked" || echo "Wi-Fi was on"))"
@@ -121,7 +121,6 @@ fi
     fail "kexec load: $(tail -1 $w/kexec.log)"
 $BB umount /proc/iomem 2>/dev/null; trap - EXIT
 say "ok loaded"
-[ "$LOAD_ONLY" = 1 ] && exit 0
 # When and what: a phone that is back within two minutes did not get it going, and its menu then waits for a choice
 if [ -d $KEEP ]; then
     nm=$(sed -n 's/^name=//p' "$(dirname "$img")/item" 2>/dev/null)

@@ -7,7 +7,7 @@ OUT=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 python3 "$RB/tools/host/bootimg.py" unpack "$1" "$T/u" >/dev/null
 mkdir -p "$T/s" "$T/r"; ( cd "$T/s" && gunzip -c "$T/u/ramdisk" | cpio -idm 2>/dev/null )
 cd "$T/r"; mkdir -p rb/bin system/bin sbin etc dev proc sys config run tmp lib firmware mnt
-for b in busybox adbd kexec wpa_supplicant wpa_cli; do cp "$T/s/rb/bin/$b" rb/bin/; done
+for b in busybox adbd kexec wpa_supplicant wpa_cli rb-reboot; do cp "$T/s/rb/bin/$b" rb/bin/; done
 for l in "$T"/s/system/bin/*; do [ -L "$l" ] || continue; case $(readlink "$l") in *busybox) ln -s /rb/bin/busybox "system/bin/$(basename "$l")" ;; esac; done
 ln -sf /rb/bin/busybox system/bin/sh; ln -s /rb/bin/busybox init; ln -s /rb/bin/busybox sbin/modprobe; ln -s /rb/bin/busybox sbin/mdev; ln -s /system/bin bin
 for b in kexec wpa_supplicant wpa_cli; do ln -sf /rb/bin/$b system/bin/$b; done
