@@ -145,6 +145,6 @@ its /data any more. So "Delete a system" can keep them (**Keep your files**, `rb
 - Nothing is decrypted on the disk, but **whoever holds the phone can read these files**; the screen says it. An image
   backup of `cache` holds the keys too.
 - They go when the partition is formatted, or once a new system's /data opens the usual way.
-- 4.19 also removes the deleted system's apps and settings; 7.4 opens an encrypted /data read-only, so they stay.
+- the deleted system's apps and settings are removed.
 
 Seen on santoni with LineageOS 24: 7.4 without a lock, 4.19 with a PIN; restarts, a power cut, a new system installed over it.

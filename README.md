@@ -17,7 +17,7 @@ Web page: https://srisurya97.github.io/RobustBoot
 - **Boot menu** for several systems on one phone; a system starts without its image being written to `boot` or `recovery`
 - **Install** ROMs into the phone's partitions or into partitions of their own, choose what a zip may write
 - **Backup and restore** of whole partitions, compressed, checked after writing
-- **Unlock** Android's encrypted storage with its PIN, pattern or password (Linux 7.4: read-only)
+- **Unlock** Android's encrypted storage with its PIN, pattern or password
 - **Files**: copy, move, rename, delete; SD card, USB drives, NTFS. In the source, for the next release: view text, look into
   archives, extract, zip
 - **adb** over USB and Wi-Fi with a root shell: push and pull, sideload, a list of connected computers with blocking

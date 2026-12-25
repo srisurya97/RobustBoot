@@ -32,6 +32,15 @@ copy_tree() {   # from to: with the whole job's progress ($_done and $_need, KiB
     done
     wait $_tp
 }
+writable() {   # folder: said before anything is started, not in the middle of it
+    ( : > "$1/.rb-w.$$" ) 2>/dev/null && { rm -f "$1/.rb-w.$$"; return 0; }
+    case "$1/" in
+    /data/*) grep -q "unfinished checkpoint" /tmp/rb-unlock.log 2>/dev/null &&
+                 fail "internal storage can only be read now: Android has not finished an update. Start Android once, then try again"
+             fail "internal storage can only be read now" ;;
+    *) fail "nothing can be written there: it is open for reading only, or full" ;;
+    esac
+}
 op_copy_list() {   # move|"" both|replace|skip
     _mv=$1; _same=${2:-both}; _l=/tmp/rb-copy.now; _verb=Copying; [ -z "$_mv" ] || _verb=Moving
     mv /tmp/rb-copy.list $_l 2>/dev/null || fail "nothing was chosen"
@@ -43,6 +52,8 @@ op_copy_list() {   # move|"" both|replace|skip
     on_storage "$_dd" root || fail "refused: the destination is not on a storage"
     [ -d "$_dd" ] || fail "no folder $_dd"
     _sd=${_sd%/}; _dd=${_dd%/}
+    writable "$_dd" || exit 1
+    [ -z "$_mv" ] || writable "$_sd" || exit 1
     [ -n "$_mv" ] && [ "$_sd" = "$_dd" ] && fail "they are in this folder already"
     _onedev=""; [ -n "$_mv" ] && [ "$(stat -c %d "$_sd")" = "$(stat -c %d "$_dd")" ] && _onedev=1
     # everything is looked at before the first byte is written
