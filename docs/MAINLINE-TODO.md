@@ -29,19 +29,19 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
 - [~] C2b off and on 25 of 25, 0 underruns, brightness follows; the panel itself asked (its status over DSI): open
 - [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
-- [~] C3 touch and keys: devices there
+- [x] C3 touch (five fingers, whole screen) and the three keys, tried by hand
 - [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
 - [ ] C5 eMMC and SD card: speed against 4.19
 - [x] C6 Wi-Fi: joins in 2 s, 0 of 30 pings lost, 8/7 Mbit/s at -68 dBm (this phone's antenna is faulty). The radio had refused to start on 2 of 4 boots: its supplies and clock were dropped after its firmware was up; kept on now, 6 of 6; and it asks for its bus. Bluetooth: up with the factory's address. Its firmware stopped and started again without a restart of the phone: 6 of 6 (the "ready" of the first start counted for the second: fixed)
 - [~] C7 modem: starts, all its services answer (LTE, voice, SIM, data, location), IMEI there, storage served read-only from copies. No SIM card in the phone: network not tried. Stopped and started again: 90 of 90 (it was reset before it had finished, its shutdown-ack was missing in the device tree; quick restarts had frozen the phone)
 - [~] C8 GPS: the engine takes a session but reports nothing, indoors; to be tried at a window
-- [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: new driver, 20 to 28 lux indoors, also next to the proximity sensor; its reaction to a covered or lit sensor still to be seen
+- [x] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass; proximity 0 free, 1 covered; light (new driver) 36 lux in the room, 0 covered, 464 under a lamp
 - [x] C10 audio: loudspeaker (new driver for its AW87319 amplifier), earpiece, both microphones, heard with each other; headset not tried (none plugged in)
 - [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through either VFE, and both cameras at once in full size (15 of 15 starts): the driver had no buffer size for the second
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
 - [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging a part-empty battery not yet watched
 - [~] C14 USB: device works; host (OTG): detection, interrupt and role switch as in Android; two settings of the 5 V supply added; to be tried with an adapter
-- [~] C15 vibration (block runs as in Android, supply added, the motor does not move: does it in Android?); LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
+- [~] C15 vibration, **parked**: the block runs, its settings equal the bootloader's, but no setting, voltage or mode moves anything (motion sensor). To be looked at with the back cover open: is the motor connected? LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
 - [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
 - [x] C16b memory and system buses by need, power controller's clocks let go: suspend reaches the chip's deepest state (`vmin`, 43 of 45 s, Wi-Fi joined). The power controller falling silent: its answers were lost late in suspend (interrupt off), all later ones were then one off. Fixed; 33,000 speed changes without a timeout
 - [x] C17 unused clocks and power domains off (`*_ignore_unused` gone); the audio DSP sleeps when nothing plays
