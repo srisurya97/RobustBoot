@@ -9,6 +9,7 @@ truncate -s 1700M disk; set --; i=1; for n in $N; do set -- "$@" -n $i:0:+$(sz $
 truncate -s 400M card
 mount -t devtmpfs dev /dev
 L=$(losetup -fP --show disk); C=$(losetup -fP --show card)
+mount --bind $R $R   # a mount of its own, as / is on a phone: the installer's sandbox needs it
 for m in proc sys dev; do mount --rbind /$m $R/$m; done; mount -t tmpfs t $R/tmp; mkdir -p $R/dev/block/by-name 2>/dev/null
 b=$(basename $L); for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); true; done
 mkdir -p /dev/block/by-name; for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); ln -sf /dev/$p /dev/block/$p; n=$(sgdisk -i $(cat $d/partition) disk | sed -n "s/^Partition name: '\(.*\)'/\1/p"); ln -sf /dev/block/$p /dev/block/by-name/$n; done; ls /dev/block/by-name | wc -l; ln -sf $C /dev/block/$(basename $C)
@@ -60,6 +61,23 @@ mkdir -p /tmp/z/META-INF/com/google/android; printf '#!/system/bin/sh\necho "ui_
 [ -f /tmp/t.zip ] && t "install a zip" $D install /tmp/t.zip; grep -h "hello\|device " /tmp/rb-op.status
 printf '#!/system/bin/sh\nexit 1\n' > /tmp/z/META-INF/com/google/android/update-binary; ZIPIT2
 [ -f /tmp/t2.zip ] && WANT=no t "a failing zip is reported" $D install /tmp/t2.zip
+# a Linux in one partition (kind linux): its zip names "distro", it goes into a partition of another name
+export RB_TEST=1
+lin() { mkdir -p /tmp/lr; mount $BY/root9 /tmp/lr || return 1; "$@"; _x=$?; umount /tmp/lr; return $_x; }
+IT=/cache/robustboot/items; mkdir -p $IT
+printf 'zip=/tmp/lx.zip\nitem=small-linux\nname=Small Linux\ndisk=%s\nnew=root9 104857600 ext4 other\nmap=distro root9\nmap=system root9\n' $RBDISK > /tmp/planl
+t "install a Linux zip as a new system" $D install-zip /tmp/planl
+grep -q "^fail" /tmp/rb-op.status && tail -40 /tmp/rb-op.log | cut -c1-200 | sed "s/^/    log: /"
+c "  its boot image starts from its own partition" 'grep -aq "root=PARTLABEL=root9 rw" $IT/small-linux/boot.img && ! grep -aq "PARTLABEL=distro" $IT/small-linux/boot.img'
+c "  its fstab too" 'lin grep -q "^PARTLABEL=root9 / ext4" /tmp/lr/etc/fstab'
+c "  the item says which Linux it is" 'grep -q "^os=Small Linux" $IT/small-linux/item'
+c "  the file system fills the partition" '[ $(lin df -m /tmp/lr | awk "END {print \$(NF-4) + 0}") -gt 80 ]'
+c "  the boot item" 'grep -qx "kind=linux" $IT/small-linux/item && grep -qx "uses=root9:sys" $IT/small-linux/item'
+lin touch /tmp/lr/mine; sed -i '/^new=\|^disk=/d; s/^name=.*/name=Again/' /tmp/planl
+WANT=no t "the same item without being asked to replace it: refused" $D install-zip /tmp/planl
+RB_REPLACE=1 t "install it over the old one" $D install-zip /tmp/planl; c "  the old files are gone, the new name is there" 'lin [ ! -e /tmp/lr/mine ] && grep -qx "name=Again" $IT/small-linux/item'
+sed -i '/^map=distro/d' /tmp/planl; RB_REPLACE=1 WANT=no t "a plan without its partition: refused" $D install-zip /tmp/planl
+rm -rf $IT/small-linux; $D part-delete root9 >/dev/null 2>&1; c "  its partition is gone again" '[ ! -e $BY/root9 ]'
 export RB_TEST=1; G() { sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ {print $1, $7}' | tail -3 | tr '\n' ' '; }
 size() { echo $(( $(cat /sys/class/block/$(basename $(readlink -f $BY/$1))/size) / 2048 )); }
 before=$(sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ && $1 < 48' | sha256sum)
@@ -94,6 +112,19 @@ import zipfile,sys
 r,n=sys.argv[1:]; z=zipfile.ZipFile(f'{r}/tmp/{n}.zip','w'); z.write(f'{r}/tmp/z/META-INF/com/google/android/update-binary','META-INF/com/google/android/update-binary'); z.close()
 P
 rm $R/tmp/mk_$n; done ) &
+# a small Linux as an installer zip: ext4 of 40 MiB, a boot image that names its root partition
+mkdir -p lx/etc lx/usr lx/home; echo "PARTLABEL=distro / ext4 defaults 0 1" > lx/etc/fstab; echo 'PRETTY_NAME="Small Linux"' > lx/etc/os-release
+truncate -s 40M lx.img; mke2fs -q -t ext4 -d lx lx.img || echo "FAIL  no small Linux to test with"
+python3 - $R/tmp/lx.zip <<'P'
+import struct, sys, zipfile
+b = struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', 4096, 0, 2048, 0, 0, 0, 0, 2048, 0, 0, b'', b'console=tty0 root=PARTLABEL=distro rw', b'', b'')
+b = b.ljust(2048, b'\0') + bytes(4096) + b'\x1f\x8b'.ljust(2048, b'\0')
+u = """#!/system/bin/sh
+unzip -p "$3" rootfs.img | dd of=/dev/block/by-name/distro bs=1048576 conv=notrunc && unzip -p "$3" boot.img > /dev/block/by-name/boot
+"""
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('META-INF/com/google/android/update-binary', u); z.writestr('boot.img', b); z.write('lx.img', 'rootfs.img'); z.write('lx/etc/os-release', 'os-release')
+P
 # links for partitions made later, as rb-hotplug.sh makes them (the nodes are devtmpfs's, as on the phone)
 ( while [ -d /sys/class/block/$b ]; do for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); [ -e /dev/block/$p ] || ln -sf /dev/$p /dev/block/$p; done; sleep 0.1; done ) &
 ln -sf $L /dev/block/$b

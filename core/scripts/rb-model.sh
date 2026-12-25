@@ -282,6 +282,7 @@ for it in $ITEMS/*/item; do
     echo "bootimg=$id|$d/boot.img"
     [ -n "$(v rom)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
+    [ -n "$(v os)" ] && echo "bootos=$id|$(v os)"   # what a Linux calls itself (its os-release)
 done
 echo "bootmenu_show=$(get_set bootmenu_show always)"
 echo "bootmenu_wait=$(get_set bootmenu_wait 30)"

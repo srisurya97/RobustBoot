@@ -27,11 +27,31 @@ A system in the menu is a folder: no system and no partition is assumed.
 /cache/robustboot/items/<id>/boot.img   its boot image
                             /item       name=, kind=, kernel=, where=, sha256=
                                         uses=<partition>:<role>,...   roles: sys, data, meta, ...
+                                        os=                           what a Linux calls itself (its os-release)
 /cache/robustboot/made                  the partitions RobustBoot made
 /cache/robustboot/gpt/                  the partition table before each change
 ```
 
 /cache is used because it can be read at power-up without unlocking anything.
+
+## Which system a package holds
+`core/scripts/os-types.conf` lists the kinds RobustBoot can install, one line each: how a package is recognised, the partitions it needs, its installer.
+
+| Kind | Recognised by | Shown as | Partitions of its own |
+|---|---|---|---|
+| Android | `dynamic_partitions_op_list` in the zip | the ROM's name | system, data, metadata |
+| Sailfish OS | `hybris-boot.img` in the zip | after installing: the name and version in its `os-release` | system, data |
+| Ubuntu Touch | the file name, `device-*.tar.xz` | Ubuntu Touch | system, data |
+| Linux | `rootfs.img` in the zip | the name in the zip's own `os-release` | one |
+
+**A Linux zip** (since 0.6.3) needs no change in RobustBoot for a new distribution. It holds:
+- `META-INF/com/google/android/update-binary`: writes `by-name/<its partition>` and `by-name/boot`; RobustBoot points both at the item's own places
+- `rootfs.img`: shows that it is a Linux
+- `os-release`: the distribution's file of that name; `PRETTY_NAME` becomes the name on the install screen and in the menu
+- its boot image says `root=PARTLABEL=<its partition>`
+
+After the installer RobustBoot writes the item's partition into that `root=` and into `/etc/fstab`, and grows the file system to fill it. Installing over another
+system replaces it: everything in it is erased, and the screen says so.
 
 ## Starting a system
 `core/scripts/rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree for this phone into memory and jumps

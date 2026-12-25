@@ -52,6 +52,10 @@ static bool suggest_with(suggestion *g, int data_gib) {
         g->role[0] = R_SYSTEM; g->gib[0] = (int)((zip_legacy_sys + G - 1) / G);   /* a fixed size: exactly that */
         g->role[1] = R_DATA;   g->gib[1] = data_gib ? data_gib : 2;
         g->n = 2;
+    } else if (zip_kind(0) == ZK_LINUX) {   /* one partition: the image, and room for the user's files */
+        g->kind = 1;
+        g->role[0] = R_ROOT; g->gib[0] = (int)((need + G - 1) / G) + data_gib;
+        g->n = 1;
     } else {
         g->kind = 1;
         g->role[0] = R_ROOT; g->gib[0] = (int)((need + need / 2 + G - 1) / G);

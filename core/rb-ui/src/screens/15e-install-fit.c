@@ -55,6 +55,30 @@ static int zip_kind(uint64_t sys) {
     snprintf(last, sizeof last, "%s", path);
     return lastk;
 }
+/* What the chosen zip installs, by its own name: a Linux says it in os-release (the file every distribution has, put at
+ * the zip's top: PRETTY_NAME="..."); any other kind, and a Linux without one, by the catalogue's name. */
+static const char *zip_os(int zk) {
+    static char last[300], name[48];
+    const rb_entry *e = zk == ZK_LINUX && live ? chosen("zip") : NULL;
+    if (!e || strchr(cwd, '\'') || strchr(e->name, '\'')) return zk_name(zk);
+    char path[300], cmd[400], l[200];
+    snprintf(path, sizeof path, "%s/%s", cwd, e->name);
+    if (strcmp(path, last)) {
+        name[0] = 0;
+        snprintf(cmd, sizeof cmd, "unzip -p '%s' os-release 2>/dev/null", path);
+        FILE *f = popen(cmd, "r");
+        while (f && fgets(l, sizeof l, f)) {
+            if (strncmp(l, "PRETTY_NAME=", 12)) continue;
+            size_t n = 0;
+            for (const char *c = l + 12; *c && n < sizeof name - 1; c++)   /* what a menu name may hold */
+                if (isalnum((unsigned char)*c) || strchr(" ._-", *c)) name[n++] = *c;
+            name[n] = 0;
+        }
+        if (f) pclose(f);
+        snprintf(last, sizeof last, "%s", path);
+    }
+    return name[0] ? name : zk_name(zk);
+}
 /* the partition only this item uses for a role (the largest, for a system in two partitions); its size */
 static uint64_t own_part(const char *id, const char *role, char *out, size_t len) {
     uint64_t best = 0;
@@ -161,19 +185,20 @@ static void inst_plan_make(inst_plan *P, int target) {
     /* a system in partitions of its own */
     if (P->zk == ZK_UT) goto repartition;
     P->cmd = P->zk == ZK_ANDROID ? "install-item" : "install-zip";
-    P->need_sys = P->zk == ZK_ANDROID ? sys : 0;
+    P->need_sys = P->zk == ZK_ANDROID ? sys : P->zk == ZK_LINUX ? need : 0;
     P->need_data = P->zk == ZK_ANDROID ? 2 * G : P->zk == ZK_HYBRIS ? need * 4 : 0;
     P->need_meta = P->zk == ZK_ANDROID ? 16 * MB : 0;
     P->room_sys = own_part(b->id, "sys", P->sys, sizeof P->sys);
     P->room_data = own_part(b->id, "data", P->data, sizeof P->data);
     P->room_meta = own_part(b->id, "meta", P->meta, sizeof P->meta);
-    bool same = P->sys[0] && P->data[0] && (!P->need_meta || P->meta[0]) && P->room_sys >= P->need_sys &&
+    bool same = P->sys[0] && (P->data[0] || P->zk == ZK_LINUX) && (!P->need_meta || P->meta[0]) && P->room_sys >= P->need_sys &&
                 P->room_data >= P->need_data && P->room_meta >= P->need_meta;
     if (P->zk != ZK_ANDROID) {   /* the overlay: each partition the zip names onto the target's */
         for (int i = 0; i < nzw && P->nmap < 16; i++) {
             if (ZW[i].logical || !strcmp(ZW[i].part, "boot")) continue;
             char to[40];
             if (zw_off[i]) snprintf(to, sizeof to, "@skip");
+            else if (P->zk == ZK_LINUX && P->sys[0]) snprintf(to, sizeof to, "%s", P->sys);   /* its one partition, whatever the names */
             else if (!overlay_to(b->id, ZW[i].part, to, sizeof to)) {   /* unmatched */
                 if (P->nunm < 8) snprintf(P->unm[P->nunm++], sizeof P->unm[0], "%s", ZW[i].part);
                 P->ok = false;
@@ -230,7 +255,7 @@ repartition:
                     "install it as a new system.", b->name); return; }
     snprintf(P->disk, sizeof P->disk, "%s", DK.disk[disk].dev);
     P->room_tot += disk_left(disk, -1);
-    P->new_sys = P->zk == ZK_ANDROID ? (sys + sys / 10 + G - 1) / G * G : P->zk == ZK_UT ? (P->need_sys + G - 1) / G * G :
+    P->new_sys = P->zk == ZK_ANDROID ? (sys + sys / 10 + G - 1) / G * G : P->zk == ZK_UT || P->zk == ZK_LINUX ? (P->need_sys + G - 1) / G * G :
                  (uint64_t)T[P->zk >= 0 ? P->zk : 0].sys_mib * MB;
     P->new_meta = P->need_meta ? 64 * MB : 0;
     P->need_tot = P->new_sys + P->new_meta + (P->need_data ? P->need_data : G);
@@ -246,7 +271,9 @@ repartition:
 static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char *zip) {
     FILE *f = fopen("/tmp/rb-plan.txt", "w");
     if (!f) return false;
-    fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, b->id, b->name);
+    char nm[48] = "";
+    if (P->zk == ZK_LINUX) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
+    fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, b->id, nm[0] ? nm : b->name);
     if (P->bootpart) fprintf(f, "bootpart=1\n");
     if (P->zk == ZK_UT) {   /* install-sysimg: system made fresh (ext4); data kept only when it is ext4 already */
         fprintf(f, "pkg=%s\n", zip);
@@ -272,6 +299,10 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
             fprintf(f, "new=super%d %llu none sys\n", n, (unsigned long long)P->new_sys);
             fprintf(f, "new=md%d %llu ext4 meta\n", n, (unsigned long long)P->new_meta);
             fprintf(f, "new=data%d rest f2fs-android data\n", n);
+        } else if (P->zk == ZK_LINUX) {   /* one partition for all of it */
+            fprintf(f, "new=root%d rest none sys\n", n);
+            for (int i = 0; i < nzw; i++)
+                if (!ZW[i].logical && strcmp(ZW[i].part, "boot")) fprintf(f, "map=%s root%d\n", ZW[i].part, n);
         } else {
             fprintf(f, "new=sys%d %llu none sys\n", n, (unsigned long long)P->new_sys);
             fprintf(f, "new=data%d rest %s data\nmap=userdata data%d\nmap=system sys%d\n", n, dfs, n, n);
@@ -492,7 +523,8 @@ static bool plan_write(const char *zip, char *err, size_t el) {
             case R_DATA: snprintf(nm, sizeof nm, "data%d", n); break;
             case R_META: snprintf(nm, sizeof nm, "md%d", n); break;
             case R_CACHE: snprintf(nm, sizeof nm, "cache%d", n); break;
-            case R_ROOT: if (ut) { snprintf(nm, sizeof nm, "sys%d", n); break; } /* fall through */
+            case R_ROOT: if (zip_kind(sys0) == ZK_LINUX) { snprintf(nm, sizeof nm, "root%d", n); break; }
+                         if (ut) { snprintf(nm, sizeof nm, "sys%d", n); break; } /* fall through */
             case R_HOME: if (ut && sl->role == R_HOME) { snprintf(nm, sizeof nm, "data%d", n); break; } /* fall through */
             default: snprintf(nm, sizeof nm, "part%d_%d", n, ++other); break;
             }

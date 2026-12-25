@@ -51,6 +51,16 @@ static int load_boots(void) {
     return nboots;
 }
 
+/* what an item is, as the system says it (its os-release, read at installation), else its kind's name */
+static const char *item_os(const boot_entry *b) {
+    const char *v;
+    size_t n = strlen(b->id);
+    for (int k = 0; (v = rb_get_n("bootos", k)); k++) if (!strncmp(v, b->id, n) && v[n] == '|') return v + n + 1;
+    const rb_ostype *T;
+    int nt = rb_ostypes(&T);
+    for (int i = 0; i < nt; i++) if (!strcmp(T[i].id, b->kind)) return T[i].name;
+    return "";
+}
 static int default_boot(void) {
     const char *d = rb_setting_str("boot_default", NULL);   /* changed since the model was read */
     for (int i = 0; d && i < nboots; i++) if (!strcmp(BOOTS[i].id, d)) return i;
@@ -83,6 +93,8 @@ static void boot_row(lv_obj_t *parent, int i, bool big, int target) {
     lv_obj_set_width(c, 1);
     text(c, b->name, big ? &lv_font_montserrat_28 : &lv_font_montserrat_24, C_TEXT);
     char t[200];
+    const char *os = item_os(b);
+    if (os[0] && strcmp(os, b->name)) wrap_text(c, os, &lv_font_montserrat_20, C_TEXT);   /* the name is the user's; this is what it is */
     snprintf(t, sizeof t, LV_SYMBOL_DRIVE "  %s", b->where);
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (b->kernel[0]) snprintf(t, sizeof t, "kernel %s", b->kernel);

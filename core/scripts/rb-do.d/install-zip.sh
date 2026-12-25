@@ -107,6 +107,25 @@ hybris_adapt() {   # boot-in boot-out data-dev: Sailfish-style rootfs in data's 
     rm -rf "${_hw:?}"
     say "ok its init finds /data by the name $_hdn"
 }
+# A Linux in one partition: its boot image says which by root=PARTLABEL=<name>, its /etc/fstab the same way. Both are
+# pointed at the item's own partition, and the file system grows to fill it.
+os_name_in() {   # root folder: what the system in it calls itself (PRETTY_NAME; os-release may be a link to the second place)
+    _on=""; for _of in $1/usr/lib/os-release $1/etc/os-release; do
+        _ox=$(sed -n 's/^PRETTY_NAME="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' $_of 2>/dev/null | head -1 | tr -cd 'A-Za-z0-9 ._()-'); [ -z "$_ox" ] || _on=$_ox
+    done; echo "$_on"
+}
+linux_root() { img_cmdline $1 | tr ' ' '\n' | sed -n 's/^root=PARTLABEL=\([A-Za-z0-9_-]*\)$/\1/p' | tail -1; }
+linux_adapt() {   # boot-in boot-out name-in-the-zip partition
+    cp $1 $2; img_set_opt $2 root PARTLABEL=$4
+    _ld=$(dev_of $4); _lm=/tmp/rb-lr
+    if [ "$(fs_of $_ld)" = ext4 ]; then run $B/resize2fs $_ld || fail "$4: cannot grow the file system"; fi
+    mkdir -p $_lm; mount_data -o rw $_ld $_lm || fail "cannot mount $4"
+    [ -d $_lm/etc ] && [ -d $_lm/usr ] || { umount $_lm; fail "no Linux system in $4"; }
+    [ ! -f $_lm/etc/fstab ] || sed -i "s#^PARTLABEL=$3\([[:space:]]\)#PARTLABEL=$4\1#" $_lm/etc/fstab
+    osn=$(os_name_in $_lm)
+    say "ok ${osn:-Linux}: $($BB df -m $_lm | awk 'END {print $(NF-2)}') MiB free"
+    sync; umount $_lm || fail "cannot unmount $4"
+}
 op_install_zip() {
     plan=$1
     [ -r "$plan" ] || fail "no plan $plan"
@@ -174,10 +193,10 @@ op_install_zip() {
     say "step Pointing it at its own partitions"
     dp=$(map_to userdata); [ -n "$dp" ] || dp=$(map_to data)
     ni=$w/new-item; mkdir -p $ni
-    kind=""
+    kind=""; osn=""
     if [ -n "$dp" ]; then
         mkdir -p /tmp/rb-hd
-        mount_data -o ro $(dev_of $dp) /tmp/rb-hd && { [ -d /tmp/rb-hd/.stowaways ] && kind=hybris; umount /tmp/rb-hd; }
+        mount_data -o ro $(dev_of $dp) /tmp/rb-hd && { [ -d /tmp/rb-hd/.stowaways ] && { kind=hybris; for _sw in /tmp/rb-hd/.stowaways/*; do osn=$(os_name_in $_sw); done; }; umount /tmp/rb-hd; }
     fi
     sp=$(map_to system)
     if [ -z "$kind" ] && [ -n "$sp" ] && [ -n "$dp" ]; then   # Android before dynamic partitions: build.prop at its top
@@ -186,11 +205,18 @@ op_install_zip() {
             { [ -f /tmp/rb-hs/build.prop ] || [ -f /tmp/rb-hs/system/build.prop ]; } && kind=android
         umount /tmp/rb-hs 2>/dev/null
     fi
+    lr=$(linux_root $w/boot.out)
+    if [ -z "$kind" ] && [ -n "$lr" ]; then
+        lp=$(map_to $lr); [ -n "$lp" ] && [ "$lp" != @skip ] || fail "its boot image starts from $lr, which the plan gives no partition"
+        kind=linux; dp=$lp
+    fi
     case $kind in
+    linux) linux_adapt $w/boot.out $ni/boot.img $lr $lp; uses="$lp:sys"
+           say "ok it starts from $lp" ;;
     hybris) hybris_adapt $w/boot.out $ni/boot.img $(dev_of $dp); uses="$dp:data$HUSES" ;;
     android) legacy_adapt $w/boot.out $ni/boot.img $sp $dp; uses="$sp:sys,$dp:data"
              say "ok its fstab mounts $sp as /system and $dp as /data" ;;
-    *) fail "the installed system is of a kind RobustBoot cannot point at other partitions yet (known: hybris, Android 9 and older)" ;;
+    *) fail "the installed system is of a kind RobustBoot cannot point at other partitions yet (known: hybris, Android 9 and older, a Linux with root=PARTLABEL=)" ;;
     esac
     # partitions the plan maps but the system does not mount by name (written by the installer) are its own too
     while read -r from to; do case ",$uses," in *",$to:"*) ;; *) uses="$uses,$to:sys" ;; esac; done < $w/maps
@@ -205,6 +231,7 @@ where=$where (its own partitions)
 uses=$uses
 sha256=$h
 EOI
+    [ -z "$osn" ] || echo "os=$osn" >> $ni/item
     store_item $id $ni $h
     boot_too $plan $id
     rm -rf "${w:?}"

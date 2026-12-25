@@ -98,7 +98,10 @@ static void plan_from_entry(void) {   /* the name and the plan, from the chosen 
     char how[200];
     uint64_t sys = 0;
     zip_need(how, sizeof how, &sys);
-    name_from_file(ENT[sel_entry].name, zip_kind(sys), bi_name, sizeof bi_name);
+    int zk = zip_kind(sys);
+    const char *os = zip_os(zk);
+    if (zk == ZK_LINUX && strcmp(os, zk_name(zk))) snprintf(bi_name, sizeof bi_name, "%s", os);   /* it says its name itself */
+    else name_from_file(ENT[sel_entry].name, zk, bi_name, sizeof bi_name);
     add_force = -2;
     add_data_gib = 0;
     add_replan();

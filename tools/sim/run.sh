@@ -18,7 +18,7 @@ for w in $WHAT; do
     # its volume keeps loop disks off the container's overlay; everything in it is made anew
     docker run --rm --privileged -v rb-sim:/v -v "$T:/s:ro" -v "$PWD/tools/sim:/sim:ro" -e SIM_DEVICE="${DEV##*/}" robustboot-kernel:1 bash -c '
         rm -rf /v/root.* /v/sim.*; d=$(mktemp -d /v/root.XXXX); (cd $d; cpio -idm --quiet < /s/ramdisk.cpio); echo $d > /v/current
-        apt-get update -qq && apt-get install -y -qq gdisk fastboot android-sdk-libsparse-utils >/dev/null 2>&1; bash /sim/'$w'.sh' > "$B/sim-$w.txt" 2>&1 || true
+        apt-get update -qq && apt-get install -y -qq gdisk e2fsprogs fastboot android-sdk-libsparse-utils >/dev/null 2>&1; bash /sim/'$w'.sh' > "$B/sim-$w.txt" 2>&1 || true
     ok=$(grep -c '^ok ' "$B/sim-$w.txt" || true); no=$(grep -c '^FAIL' "$B/sim-$w.txt" || true)
     echo "$w: $ok ok, $no failed"; grep -A4 '^FAIL' "$B/sim-$w.txt" | head -40 || true
     [ "$no" = 0 ] && [ "$ok" -gt 0 ] || bad=1
