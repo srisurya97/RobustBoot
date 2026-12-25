@@ -17,10 +17,9 @@ mount -t ext4 -o ro,noload /dev/block/by-name/persist /run/persist && {
     cp /run/persist/WCNSS_qcom_wlan_nv.bin /lib/firmware/wlan/prima/; cp /run/persist/sensors/sns.reg /lib/firmware/qcom/sensors/
     umount /run/persist; }
 # drivers: whatever the devices ask for (their uevent says it), again while drivers bring up new devices
-n=-1
-while [ "$n" != "$(lsmod | wc -l)" ]; do
-    n=$(lsmod | wc -l)
+i=0
+while [ $i -lt 12 ]; do   # some come late: Wi-Fi and Bluetooth when their chip has its calibration
     find /sys/devices -name uevent -type f | xargs sed -n 's/^MODALIAS=//p' 2>/dev/null | sort -u | xargs -n 1 -P 8 modprobe -q 2>/dev/null
-    sleep 1
+    sleep 2; i=$((i + 1))
 done
 say "$(lsmod | wc -l) modules, up $(cut -d' ' -f1 /proc/uptime) s"

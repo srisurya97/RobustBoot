@@ -12,6 +12,6 @@ for l in "$T"/s/system/bin/*; do [ -L "$l" ] || continue; case $(readlink "$l") 
 ln -sf /rb/bin/busybox system/bin/sh; ln -s /rb/bin/busybox init; ln -s /rb/bin/busybox sbin/modprobe; ln -s /rb/bin/busybox sbin/mdev; ln -s /system/bin bin
 for b in kexec wpa_supplicant wpa_cli; do ln -sf /rb/bin/$b system/bin/$b; done
 cp -R "$H/rootfs/." .; tar -xf "$D/modules.tar"
-BOOTIMG_NAME="santoni 7.4" BOOTIMG_CMDLINE="console=tty0 fbcon=font:TER16x32 loglevel=7 androidboot.hardware=qcom androidboot.bootdevice=7824900.sdhci printk.devkmsg=on audit=0 clk_ignore_unused pd_ignore_unused watchdog.open_timeout=60 ${SANTONI_CMDLINE:-}" \
+BOOTIMG_NAME="santoni 7.4" BOOTIMG_CMDLINE="console=tty0 fbcon=font:TER16x32 loglevel=7 androidboot.hardware=qcom androidboot.bootdevice=7824900.sdhci printk.devkmsg=on audit=0 watchdog.open_timeout=60 ${SANTONI_CMDLINE:-}" \
     python3 "$RB/tools/host/bootimg.py" create "$OUT" "$D/Image.gz-dtb" "$T/r" "$BOOT_PAGESIZE" "$BOOT_KERNEL_ADDR" "$BOOT_RAMDISK_ADDR" "$BOOT_TAGS_ADDR"
 ls -l "$OUT" | awk '{print $5}'

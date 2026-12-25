@@ -15,7 +15,8 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 
 ## A. Safety
 - [x] A hanging kernel ends by itself (an endless loop started by kexec: the watchdog, RobustBoot from boot back after 42 s)
-- [ ] The test system returns by itself when nobody reaches it (checked on the phone)
+- [x] A hanging kernel, also in suspend: the power chip's watchdog restarts the phone after 60 s (tried)
+- [!] **Not caught:** a restart from a kernel whose power controller (RPM) no longer answers. It hung before any kernel ran; the phone needs a long press on the power button. From now on the power chip's watchdog runs from the start of a risky trial, and such a kernel is ended by it, never by a restart
 
 ## B. Found on the way (RobustBoot's kernel, parked)
 - [x] The display through Linux's own driver starts at the first try: DPU, DSI, the ebbgDJN panel, backlight; 60 frames/s, no underrun
@@ -32,20 +33,22 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
 - [ ] C5 eMMC and SD card: speed against 4.19
 - [x] C6 Wi-Fi: scans, joins in 2 s, 6/5 Mbit/s at -70 dBm (this phone's antenna is faulty). Bluetooth: up with the factory's address, finds devices
-- [~] C7 modem: firmware there, not started; needs rmtfs (read-only)
-- [ ] C8 GPS
+- [~] C7 modem: starts, all its services answer (LTE, voice, SIM, data, location), IMEI there, storage served read-only from copies. No SIM card in the phone: network not tried. A second start in one session fails (MBA status -28)
+- [~] C8 GPS: the engine takes a session but reports nothing, indoors; to be tried at a window
 - [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: no driver yet
-- [~] C10 audio: card there; speaker, earpiece, headset, microphones
+- [x] C10 audio: loudspeaker (new driver for its AW87319 amplifier), earpiece, both microphones, heard with each other; headset not tried (none plugged in)
 - [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through the first VFE only: the second gives no frames (open, not needed for one camera at a time)
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
-- [~] C13 charging, battery gauge: there
+- [~] C13 charging, battery gauge: there; the current's unit looks wrong, and it is slow
 - [ ] C14 USB: device works; host (OTG)
-- [ ] C15 vibration; LEDs [x]; infrared; fingerprint
-- [ ] C16 CPU: idle states missing in sysfs?; all speeds; memory bus votes; thermal limits; suspend
-- [ ] C17 unused clocks, regulators and power domains off (`*_ignore_unused` gone)
+- [~] C15 vibration (block runs as in Android, supply added, the motor does not move: does it in Android?); LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
+- [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
+- [~] C16b memory and system buses by need, power controller's clocks let go: suspend then reaches the chip's deepest state (`vmin`, 29 of 30 s), same speed, no display errors. **But the power controller stopped answering after ten minutes of changes: not in the source yet**
+- [x] C17 unused clocks and power domains off (`*_ignore_unused` gone); the audio DSP sleeps when nothing plays
 - [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
 - [ ] C20 SD card: 1.8 MB/s written through adb
-- [ ] C18 the start: drivers load in 35 s, one after the other: faster
+- [x] C18 the start: adb after 5 s, all drivers after 10 to 20
+- [ ] C21 eMMC: 126 MB/s with 1 MB blocks, 203 with 4 MB (RobustBoot: 208): 3 ms lost per request
 
 ## D. At the end
 - [ ] D1 the final kernel to a small init, log on santoni's screen, proof kept
