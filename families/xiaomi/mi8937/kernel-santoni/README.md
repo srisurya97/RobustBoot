@@ -8,7 +8,7 @@ from RobustBoot's boot menu like any other. Same source and branch: `../kernel-m
 - `build.sh`: kernel, modules, device tree; `image.sh`: the boot image; `rootfs/`: what the small system adds to busybox and adbd
 - into the boot menu, as any system whose boot image is in `boot`: flash the image to `boot` in RobustBoot, then *Install RobustBoot
   to boot*, which keeps what `boot` held as an entry
-- `start.sh`: a trial from the computer, without an entry
+- `start.sh`: a trial from the computer through a running RobustBoot, without an entry; quicker: `fastboot boot <image>`
 
 The small system prints the kernel's log on the screen, loads the drivers and offers adb over USB. It has no user space for the
 modem, sound or graphics. It writes to no partition. Firmware is read from the phone's own `modem` partition; none is in the image.

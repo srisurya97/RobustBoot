@@ -8,7 +8,7 @@ run within the time on its command line (`watchdog.open_timeout=`) or stops; it 
 time; a panic restarts after 10 s. Before a restart is called a fault, the kept kernel log must show another cause than these.
 
 **Decided 2026-12-25:** RobustBoot's own kernel has what it needs and stays on the bootloader's framebuffer. The full support
-goes into a kernel of its own, started after RobustBoot from its boot menu like any system. 4.19 is no longer developed.
+goes into a kernel of its own, tested with `fastboot boot`; RobustBoot holds nothing made for these tests. 4.19 is no longer developed.
 
 Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config files also here
 (`families/xiaomi/mi8937/kernel-mainline/`). What mainline lacks is ported from the phone's earlier kernels.
@@ -16,7 +16,7 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 ## A. Safety
 - [x] A hanging kernel ends by itself (an endless loop started by kexec: the watchdog, RobustBoot from boot back after 42 s)
 - [x] A hanging kernel, also in suspend: the power chip's watchdog restarts the phone after 60 s (tried)
-- [!] **Not caught:** a restart from a kernel whose power controller (RPM) no longer answers. It hung before any kernel ran; the phone needs a long press on the power button. From now on the power chip's watchdog runs from the start of a risky trial, and such a kernel is ended by it, never by a restart
+- [x] A restart from a kernel whose power controller (RPM) no longer answers hung before any kernel ran. Now nothing is restarted there: the power chip's watchdog ends it (tried in that state: back after 73 s)
 
 ## B. Found on the way (RobustBoot's kernel, parked)
 - [x] The display through Linux's own driver starts at the first try: DPU, DSI, the ebbgDJN panel, backlight; 60 frames/s, no underrun
@@ -25,14 +25,14 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [ ] "a53mux: RCG did not update its configuration" in the kept log when a kexec leaves 7.4
 
 ## C. The whole phone (`families/xiaomi/mi8937/kernel-santoni`)
-- [x] C1 starts from RobustBoot's boot menu, log on the screen, small init, adb over USB (first start 2026-12-25)
+- [x] C1 starts from the bootloader (`fastboot boot`, 15 s to adb) and from RobustBoot's boot menu, log on the screen, small init, adb over USB
 - [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
 - [ ] C2b the panel itself asked (its status over DSI); brightness; off and on again
 - [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
 - [~] C3 touch and keys: devices there
 - [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
 - [ ] C5 eMMC and SD card: speed against 4.19
-- [x] C6 Wi-Fi: scans, joins in 2 s, 6/5 Mbit/s at -70 dBm (this phone's antenna is faulty). Bluetooth: up with the factory's address, finds devices
+- [~] C6 Wi-Fi: joins in 2 s, 0 of 30 pings lost, 8/7 Mbit/s at -68 dBm (this phone's antenna is faulty). The radio had refused to start on 2 of 4 boots: its supplies and clock were dropped after its firmware was up; kept on now, 6 of 6; and it asks for its bus. Bluetooth: up with the factory's address. **Open:** the radio's firmware stopped and started again without a restart of the phone: 0 of 6 (WCNSS_CTRL: failed to create endpoint)
 - [~] C7 modem: starts, all its services answer (LTE, voice, SIM, data, location), IMEI there, storage served read-only from copies. No SIM card in the phone: network not tried. A second start in one session fails (MBA status -28)
 - [~] C8 GPS: the engine takes a session but reports nothing, indoors; to be tried at a window
 - [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: no driver yet
@@ -43,7 +43,7 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [ ] C14 USB: device works; host (OTG)
 - [~] C15 vibration (block runs as in Android, supply added, the motor does not move: does it in Android?); LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
 - [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
-- [~] C16b memory and system buses by need, power controller's clocks let go: suspend then reaches the chip's deepest state (`vmin`, 29 of 30 s), same speed, no display errors. **But the power controller stopped answering after ten minutes of changes: not in the source yet**
+- [x] C16b memory and system buses by need, power controller's clocks let go: suspend reaches the chip's deepest state (`vmin`, 43 of 45 s, Wi-Fi joined). The power controller falling silent: its answers were lost late in suspend (interrupt off), all later ones were then one off. Fixed; 33,000 speed changes without a timeout
 - [x] C17 unused clocks and power domains off (`*_ignore_unused` gone); the audio DSP sleeps when nothing plays
 - [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
 - [ ] C20 SD card: 1.8 MB/s written through adb
@@ -51,6 +51,6 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [ ] C21 eMMC: 126 MB/s with 1 MB blocks, 203 with 4 MB (RobustBoot: 208): 3 ms lost per request
 
 ## D. At the end
-- [ ] D1 the final kernel to a small init, log on santoni's screen, proof kept
+- [x] D1 the final kernel to a small init, log on santoni's screen (captured 2026-12-25)
 - [ ] D2 fork and repository: commits, configs, merges; notes
 - [ ] D3 cleanup: unwanted files, code, duplicates, backups; kept: the original backup of all partitions (and the rescue files)
