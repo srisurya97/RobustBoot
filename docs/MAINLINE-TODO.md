@@ -10,8 +10,8 @@ time; a panic restarts after 10 s. Before a restart is called a fault, the kept 
 **Decided 2026-12-25:** RobustBoot's own kernel has what it needs and stays on the bootloader's framebuffer. The full support
 goes into a kernel of its own, tested with `fastboot boot`; RobustBoot holds nothing made for these tests. 4.19 is no longer developed.
 
-Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config files also here
-(`families/xiaomi/mi8937/kernel-mainline/`). What mainline lacks is ported from the phone's earlier kernels.
+Rules: kernel changes and santoni's configuration go to the fork's `robustboot-mainline-7.4`; here is only the configuration of
+RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainline lacks is ported from the phone's earlier kernels.
 
 ## A. Safety
 - [x] A hanging kernel ends by itself (an endless loop started by kexec: the watchdog, RobustBoot from boot back after 42 s)
@@ -37,10 +37,10 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [~] C8 GPS: the engine takes a session but reports nothing, indoors; to be tried at a window
 - [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: new driver, 20 to 28 lux indoors, also next to the proximity sensor; its reaction to a covered or lit sensor still to be seen
 - [x] C10 audio: loudspeaker (new driver for its AW87319 amplifier), earpiece, both microphones, heard with each other; headset not tried (none plugged in)
-- [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through the first VFE only: the second gives no frames (open, not needed for one camera at a time)
+- [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through either VFE, and both cameras at once in full size (15 of 15 starts): the driver had no buffer size for the second
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
 - [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging a part-empty battery not yet watched
-- [ ] C14 USB: device works; host (OTG)
+- [~] C14 USB: device works; host (OTG): detection, interrupt and role switch as in Android; two settings of the 5 V supply added; to be tried with an adapter
 - [~] C15 vibration (block runs as in Android, supply added, the motor does not move: does it in Android?); LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
 - [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
 - [x] C16b memory and system buses by need, power controller's clocks let go: suspend reaches the chip's deepest state (`vmin`, 43 of 45 s, Wi-Fi joined). The power controller falling silent: its answers were lost late in suspend (interrupt off), all later ones were then one off. Fixed; 33,000 speed changes without a timeout

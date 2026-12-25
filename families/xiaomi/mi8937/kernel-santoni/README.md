@@ -3,8 +3,7 @@
 A kernel with every part of santoni, apart from RobustBoot's own (`../kernel-mainline`), and a small system to start it with
 from RobustBoot's boot menu like any other. Same source and branch: `../kernel-mainline/source.env`.
 
-- `santoni_defconfig`, `pmos.config`, `santoni.config`: the configuration, copies of the source's `arch/arm64/configs/`
-  (`build.sh` refuses when they differ)
+- its configuration is in the kernel source only: `arch/arm64/configs/` `santoni_defconfig`, `pmos.config`, `santoni.config`
 - `build.sh`: kernel, modules, device tree; `image.sh`: the boot image; `rootfs/`: what the small system adds to busybox and adbd
 - into the boot menu, as any system whose boot image is in `boot`: flash the image to `boot` in RobustBoot, then *Install RobustBoot
   to boot*, which keeps what `boot` held as an entry

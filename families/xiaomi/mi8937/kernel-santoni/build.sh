@@ -9,8 +9,7 @@ fi
 git config --global --add safe.directory '*'
 S=/k/linux-$MAINLINE_VERSION; O=/k/out-$MAINLINE_VERSION-santoni; mkdir -p $O; cd $S
 echo "source: $(git rev-parse --short=12 HEAD)$(git diff --quiet HEAD || echo ' + changes')"
-C="santoni_defconfig pmos.config santoni.config"
-for c in $C; do cmp $S/arch/arm64/configs/$c /fam/kernel-santoni/$c || { echo "$c differs from the source's: copy the newer one over"; exit 1; }; done
+C="santoni_defconfig pmos.config santoni.config"   # in the source, arch/arm64/configs/
 M=(make -j"$(nproc)" O=$O ARCH=arm64 LLVM=1 KBUILD_BUILD_USER=robustboot KBUILD_BUILD_HOST=robustboot)
 "${M[@]}" $C >/dev/null 2>&1
 lost=0; while read -r l; do case $l in
