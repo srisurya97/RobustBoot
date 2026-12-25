@@ -24,7 +24,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
   does not need it (it hands over the bootloader's), a system that starts others by kexec would
 - [ ] "a53mux: RCG did not update its configuration" in the kept log when a kexec leaves 7.4
 
-## C. The whole phone (`families/xiaomi/mi8937/kernel-santoni`)
+## C. The whole phone (the kernel fork; to try it: its `tools/testing/santoni`)
 - [x] C1 starts from the bootloader (`fastboot boot`, 15 s to adb) and from RobustBoot's boot menu, log on the screen, small init, adb over USB
 - [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
 - [ ] C2b the panel itself asked (its status over DSI); brightness; off and on again
