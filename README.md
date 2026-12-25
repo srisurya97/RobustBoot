@@ -75,7 +75,7 @@ Work for one Linux version has a branch of the same name here and in the kernel 
 | | Main branch: tested, released | Work, now | Also there |
 |---|---|---|---|
 | RobustBoot | `main` | `robustboot-mainline-7.4` | |
-| Kernel | `robustboot-mainline` | `robustboot-mainline-7.4` | `msm89x7/7.1.3`: the original project's, stays as it is |
+| Kernel | `robustboot-mainline` | `robustboot-mainline-7.4` | `robustboot-mainline-android`: the same kernel and what Android needs on top; `msm89x7/7.1.3`: the original project's, stays as it is |
 
 ```
 robustboot-mainline-7.4 ──► main (kernel: robustboot-mainline) ──► tag v<RobustBoot>-mainline-<Linux>
@@ -89,6 +89,9 @@ robustboot-mainline-7.4 ──► main (kernel: robustboot-mainline) ──► t
    the exact source of a released image and is never moved.
 4. A new Linux version: branch `robustboot-mainline-<next>` from the last version's branch, bring the new Linux in, and
    go through 1 to 3 again.
+
+In the kernel repository a version's branch goes into both `robustboot-mainline` and `robustboot-mainline-android`. Changes for
+Android only are made on the latter and stay there; RobustBoot never builds from it.
 
 Merges go only in this direction. Any other branch is for a short trial and is deleted once merged. Android's 4.19 kernel is
 not in the kernel repository: its source and our patches are named in `families/xiaomi/mi8937/kernel/`.
