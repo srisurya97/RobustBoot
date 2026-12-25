@@ -97,6 +97,32 @@ vendor_fstab_patch() {   # vendor device (mapped rw), fstab file name, data, met
     $B/dump.erofs --cat --nid=$_vnid $_v 2>/dev/null | cmp -s - $_vw/new || fail "vendor $_f did not read back patched"
     rm -rf $_vw
 }
+labels_add() {   # maps file, data, meta: the item's partitions in the system's SELinux name list (file_contexts)
+    # Android labels a partition by its name, and knows only the phone's own names: vold may not open a data partition
+    # without the label, so /data is never encrypted and the first start ends in recovery ("init_user0_failed").
+    # Every partition's list is read, so one line in any of them does it: the first that is writable (ext4) takes it.
+    for _lp in system_ext:/etc/selinux/system_ext_file_contexts product:/etc/selinux/product_file_contexts \
+               vendor:/etc/selinux/vendor_file_contexts system:/system/etc/selinux/plat_file_contexts; do
+        _ld=$(awk -v n="i-${_lp%%:*}" '$2==n {print $3}' "$1"); _lf=${_lp#*:}
+        [ -n "$_ld" ] && [ "$(fs_of $_ld)" = ext4 ] || continue
+        # blocks shared between files: such an ext4 can only be read
+        $B/tune2fs -l $_ld 2>/dev/null | grep -q '^Filesystem features:.*shared_blocks' && continue
+        _lm=/tmp/rb-lmnt; mkdir -p $_lm
+        mount -t ext4 $_ld $_lm 2>>$LOG || continue
+        _lr=1
+        if [ -s $_lm$_lf ]; then
+            { echo; echo "/dev/block/by-name/$2 u:object_r:userdata_block_device:s0"
+              [ -n "$3" ] && echo "/dev/block/by-name/$3 u:object_r:metadata_block_device:s0"; } >> $_lm$_lf 2>>$LOG &&
+                sync && grep -q "^/dev/block/by-name/$2 " $_lm$_lf && _lr=0
+        fi
+        run umount $_lm || fail "cannot unmount ${_lp%%:*}"
+        [ $_lr = 0 ] || continue
+        ext4_check $_ld || fail "${_lp%%:*}: ext4 check failed after the edit"
+        say "ok Android's security rules know $2${3:+ and $3} (${_lp%%:*})"
+        return 0
+    done
+    say "ok (Android's security rules do not know $2, and this zip's cannot be changed: a newer Android may not start)"
+}
 item_boot_build() {   # in out super data meta: the zip's boot image, for the item: its command line names the super
     # partition; its ramdisk gets the patched fstab as a second cpio archive (the kernel unpacks both, the later
     # file wins), so the original ramdisk stays byte for byte
@@ -231,6 +257,7 @@ op_install_item() {
     vd=$(awk '$2=="i-vendor" {print $3}' $w/maps)
     [ -n "$vd" ] || fail "no vendor partition"
     vendor_fstab_patch $vd $fsn $dp $mp
+    labels_add $w/maps $dp "${om_:+$mp}"
     for n in $(awk '{print $2}' $w/maps); do run $RBLP dm-remove $n; done
     # the item is made aside and moved into place last: a failed run leaves no half item in the boot menu
     ni=$w/new-item; mkdir -p $ni
