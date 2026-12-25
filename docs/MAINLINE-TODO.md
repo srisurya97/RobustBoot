@@ -49,7 +49,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C20 SD card: writes 4.1 MB/s, reads 21: what this card is made for (8 GB, 2012, speed class 4)
 - [x] C18 the start: adb after 5 s, all drivers after 10 to 20
 - [x] C21 eMMC: the processor that takes its interrupt slept between the requests; kept ready while it is in use: 128 KiB pieces 108 -> 163 MB/s, 1 MiB 153 -> 177. (206 with every processor awake at full speed: not worth the battery)
-- [ ] C22 the chip's deepest sleep is not reached after the modem was stopped: the power controller still counts it as awake. Tried and wrong: releasing its reset afterwards, as Android does (the modem then did not start again)
+- [ ] C22 the chip's deepest sleep is not reached after the modem was stopped: the power controller still counts it as awake. Tried, no help: releasing its reset afterwards, as Android does
 - [ ] C23 USB host speed: a USB 3 stick read at 11 to 15 MB/s; more should be possible
 
 ## D. At the end
