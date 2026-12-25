@@ -8,7 +8,7 @@ Our patches: branch `robustboot-mainline-7.4` of github.com/srisurya97/RobustBoo
 
 | Seen working on santoni | Not working, or not tried |
 |---|---|
-| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard | writing to an encrypted /data: off (read-only), proven on a scratch image only ("/data unlock" below) |
+| adb over USB, eMMC (HS400), SD card, /cache, super and its partitions, write guard |  |
 | RobustBoot's screens on the bootloader's framebuffer, right colours, touch, keys, brightness | Wi-Fi speed: 0.3 MB/s (4.19: 0.7), measured once, weak signal |
 | all 8 cores with speed control, cores off and on | charging, USB host: not tried |
 | Wi-Fi: joins the saved network at start, address, wireless adb, 10 ms answers | charging speed; the watchdog |
@@ -213,9 +213,10 @@ direct, mapped and atomic writes, truncates, holes, deletes, renames, links).
 | discards on 7.1, image in RAM | all right, no error, blocks given back |
 
 Seen in 7.1's log: "checkpoint was blocked for ... ms" with a call trace is f2fs reporting a slow card, not a fault.
-`image.sh` still starts with `rb.unlock=ro` (mapping and mount read-only; the lock on the partition itself only lasts
-until rb-do.sh ends). Not tried: the real /data read-write, a PIN on mainline, the data of a second Android, ugg, a
-full file system, hours of use.
+Since 0.6.1 an encrypted /data is opened read-write, as Android does. Proven on santoni, 2026-12-25, with LineageOS 24.0 (4.19) and
+Linux 7.4 in turn (`tools/device/fs-crypt-test`): 7,900 operations with 0 bad files, Android's own 392 files unchanged, each reads what
+the other wrote, moving blocks without the file keys, and a power cut simulated by the file system in the middle of writing, which
+Android repaired at its start. `rb.unlock=ro` on the command line opens it for reading only.
 
 ## Size and the bootloader's limits
 A RobustBoot-only mainline config (no audio, camera, GPU, modem, Venus) should be no larger than today's 4.19

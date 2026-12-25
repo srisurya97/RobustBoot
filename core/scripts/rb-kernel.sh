@@ -98,7 +98,7 @@ k_unlock_ready() {
 }
 # How /data may be opened, from the command line of the image: rb.unlock=
 #   rw (or nothing)   as Android does
-#   ro                look only: a kernel whose writing to the real /data is not proven yet
+#   ro                look only: for a kernel whose writing to the real /data is not proven
 #   manual            not by itself at start, and then look only (tests)
 k_unlock_mode() {
     _m=$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^rb\.unlock=//p' | tail -1); echo ${_m:-rw}

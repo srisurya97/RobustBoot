@@ -5,6 +5,4 @@ kernel {
 	msm.separate_gpu_kms = 1
 	# SELinux only warns here, and its messages (several a second) push the useful ones out of the log
 	audit = 0
-	# /data: look only, until writing to the real one is proven (core/scripts/rb-kernel.sh, k_unlock_mode)
-	rb.unlock = ro
 }
