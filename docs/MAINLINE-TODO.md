@@ -35,11 +35,11 @@ Rules: kernel changes go to the fork's `robustboot-mainline-7.4`; its config fil
 - [x] C6 Wi-Fi: joins in 2 s, 0 of 30 pings lost, 8/7 Mbit/s at -68 dBm (this phone's antenna is faulty). The radio had refused to start on 2 of 4 boots: its supplies and clock were dropped after its firmware was up; kept on now, 6 of 6; and it asks for its bus. Bluetooth: up with the factory's address. Its firmware stopped and started again without a restart of the phone: 6 of 6 (the "ready" of the first start counted for the second: fixed)
 - [~] C7 modem: starts, all its services answer (LTE, voice, SIM, data, location), IMEI there, storage served read-only from copies. No SIM card in the phone: network not tried. A second start in one session fails (MBA status -28)
 - [~] C8 GPS: the engine takes a session but reports nothing, indoors; to be tried at a window
-- [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: no driver yet
+- [~] C9 sensors: accelerometer (9.1 m/s2), gyroscope, compass, proximity give values; light sensor: new driver, 20 to 28 lux indoors, also next to the proximity sensor; its reaction to a covered or lit sensor still to be seen
 - [x] C10 audio: loudspeaker (new driver for its AW87319 amplifier), earpiece, both microphones, heard with each other; headset not tried (none plugged in)
 - [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through the first VFE only: the second gives no frames (open, not needed for one camera at a time)
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
-- [~] C13 charging, battery gauge: there; the current's unit looks wrong, and it is slow
+- [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging a part-empty battery not yet watched
 - [ ] C14 USB: device works; host (OTG)
 - [~] C15 vibration (block runs as in Android, supply added, the motor does not move: does it in Android?); LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
 - [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
