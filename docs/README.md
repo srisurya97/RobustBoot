@@ -39,15 +39,7 @@ New here? Read [the README](../README.md), then the row that fits.
 | [WORK-LIST.md](kernel/WORK-LIST.md) | every open and closed point, with how it was checked |
 | [BENCH-IO.md](kernel/BENCH-IO.md) | storage and memory speed against 4.19 |
 
-## history/: kept as written, not kept up to date
-| Document | What it holds |
-|---|---|
-| [PLAN.md](history/PLAN.md) | the plan and milestones since the first day |
-| [TESTS.md](history/TESTS.md) | the first tests on a phone |
-| [MAINLINE-ANALYSIS.md](history/MAINLINE-ANALYSIS.md) | what a mainline kernel would need, before the first build, and its first results |
-| [FEATURE-PARITY.md](history/FEATURE-PARITY.md) | the features other recoveries have, and where they are here |
-
 ## Rules for documents
 - A new document goes into one of these folders and into this list (`tools/check-devices.sh` checks both, and every link).
-- Something that is no longer true is corrected or moved to `history/`, in the same change that made it untrue.
+- Something that is no longer true is corrected or removed, in the same change that made it untrue. Git keeps the old text.
 - Say what was tried, on which phone and when. What was not tried is called that.

@@ -13,5 +13,5 @@ What it protects: someone holding the phone cannot use RobustBoot's tools (wipe,
 cannot protect: with the bootloader unlocked, a computer can `fastboot boot` other software. The phone's data keeps
 its own encryption either way.
 
-Storage (rbd, not done): a salted, slow hash (scrypt) of the PIN in RobustBoot's own settings on /cache, with the
-SD-card copy as backup. The demo model uses `lock_pin_demo`.
+The PIN itself is not stored: a salt and a hash of it are in `/cache/robustboot/settings.conf`. The hash is a simple one, made
+slow by repeating (`18-lock-screen.c`): it keeps people at the phone out, not somebody who copied that file.

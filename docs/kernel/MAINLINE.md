@@ -2,7 +2,7 @@
 
 RobustBoot is released with official Linux **7.4** and our changes on top, since 0.6; Android's 4.19 is the second choice.
 The kernel is in [RobustBoot-linux](https://github.com/srisurya97/RobustBoot-linux); which branch is for what:
-docs/workflow/GIT-FLOW.md. How it began is in docs/history/MAINLINE-ANALYSIS.md.
+docs/workflow/GIT-FLOW.md.
 
 | | |
 |---|---|
@@ -86,8 +86,6 @@ The Credits screen names the projects; the people behind the parts we carry, eac
 - `fs/crypto/inline_crypt.c` is gone (`block.c`), `blk_crypto_init_key()` has flags.
 - Binder in C is gone: `ANDROID_BINDER_IPC_RUST`. Android's Keymaster stack runs on it unchanged.
 - Every Qualcomm chip's pins, clocks and buses are on by default: build.sh turns off all but ours (23.5 -> 18.8 MiB).
-- Taken from the msm89x7 fork: charger and fuel gauge drivers, the phones' trees, the CPU clocks. Not taken: display,
-  sound, modem, camera.
 
 ## /data unlock
 Works since 2026-12-23, written since 0.6.1. The isolated unlock module (`/rb/unlock`: a chroot with the installed Android's own
