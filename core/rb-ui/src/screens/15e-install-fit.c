@@ -159,6 +159,11 @@ static void inst_plan_make(inst_plan *P, int target) {
         /* the phone's own partitions (the system the phone starts): the zip runs as TWRP runs it, on the real ones */
         P->cmd = "install";
         P->room_sys = item_role_bytes(b->id, "sys");
+        if (P->zk == ZK_LINUX) {   /* an image for one partition: super and userdata cannot hold it */
+            P->ok = false;
+            snprintf(P->why, sizeof P->why, "It needs a partition of its own: install it as a new system.");
+            return;
+        }
         snprintf(P->sys, sizeof P->sys, "super");
         role_part(b->id, "data", P->data, sizeof P->data);
         P->room_data = part_bytes_of(P->data);

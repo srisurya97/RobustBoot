@@ -324,6 +324,8 @@ static int room_data_max_manual(int data_slot) {   /* the largest userdata the c
  * slider for the whole system's size (available / total); where the space comes from. What goes into it (system,
  * userdata...) is shown on the Install screen, from the size chosen here. */
 static int room_sys_gib;   /* the fixed part (system, metadata): the slider moves the rest (userdata) */
+/* a Linux on one partition: its image is the fixed part, the slider moves what is left for files in the same partition */
+static bool room_one(void) { return nsl == 1 && SL[0].role == R_ROOT && SL[0].src < 0 && zip_kind(0) == ZK_LINUX; }
 static void room_total_cb(lv_event_t *e) {
     int v = lv_slider_get_value(lv_event_get_target(e));
     char t[64];
@@ -333,7 +335,8 @@ static void room_total_cb(lv_event_t *e) {
     add_data_gib = v - room_sys_gib;
     if (don_manual) {   /* the chosen partitions stay: only the size changes */
         for (int i = 0; i < nsl; i++)
-            if (SL[i].src < 0 && (SL[i].role == R_DATA || SL[i].role == R_HOME)) { SL[i].gib = add_data_gib; break; }
+            if (room_one()) SL[i].gib = v;
+            else if (SL[i].src < 0 && (SL[i].role == R_DATA || SL[i].role == R_HOME)) { SL[i].gib = add_data_gib; break; }
     } else add_replan();
     lv_async_call(go_now, (void *)(intptr_t)SCR_ADD_ROOM);
 }
@@ -412,10 +415,12 @@ static lv_obj_t *build_add_room(void) {
     /* the size: available / total, one slider (its fixed part: the system; the slider moves userdata) */
     uint64_t total = 0, have = 0, fixed = 0;
     int data_slot = -1;
+    bool one = room_one();
     for (int i = 0; i < nsl; i++) {
         if (SL[i].src >= 0 || SL[i].disk != bi_disk) continue;
         total += slot_bytes(&SL[i]);
-        if ((SL[i].role == R_DATA || SL[i].role == R_HOME) && data_slot < 0) data_slot = i;
+        if (one) { char w[200]; uint64_t s0 = 0; data_slot = i; fixed = zip_need(w, sizeof w, &s0); }
+        else if ((SL[i].role == R_DATA || SL[i].role == R_HOME) && data_slot < 0) data_slot = i;
         else fixed += slot_bytes(&SL[i]);
     }
     for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk) have += room_fill(i);
@@ -431,11 +436,11 @@ static lv_obj_t *build_add_room(void) {
         int keep_force = add_force, keep_nsl = nsl, keep_shrink = shrink_part, keep_gib = shrink_gib;
         bi_slot keep_sl[sizeof SL / sizeof SL[0]];
         memcpy(keep_sl, SL, sizeof keep_sl);
-        int dmax = don_manual ? room_data_max_manual(data_slot) : room_data_max();
+        int dmax = don_manual ? room_data_max_manual(data_slot) - (one ? room_sys_gib : 0) : room_data_max();
         add_force = keep_force; nsl = keep_nsl; shrink_part = keep_shrink; shrink_gib = keep_gib;
         memcpy(SL, keep_sl, sizeof keep_sl);
         if (don_manual) don_layout(bi_disk);
-        int lo = room_sys_gib + 2, hi = room_sys_gib + (dmax > 2 ? dmax : 2), now = room_sys_gib + SL[data_slot].gib;
+        int lo = room_sys_gib + 2, hi = room_sys_gib + (dmax > 2 ? dmax : 2), now = (one ? 0 : room_sys_gib) + SL[data_slot].gib;
         if (hi > lo) {
             lv_obj_t *sl_ = lv_slider_create(zc);
             lv_obj_set_width(sl_, LV_PCT(94));

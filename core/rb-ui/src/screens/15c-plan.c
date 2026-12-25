@@ -99,7 +99,13 @@ static int suggest_need_gib;
 static int add_data_gib;   /* the userdata (home) size the user chose in Install's Room step; 0: the planner's */
 static bool suggest(suggestion *g) {
     if (add_data_gib > 0) return suggest_with(g, add_data_gib);
-    if (suggest_with(g, 4)) return true;
+    if (suggest_with(g, 4)) {   /* one partition for all of it: free space too small for another system goes to it as well */
+        uint64_t gaps = 0;
+        for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
+        int rest = (int)(gaps >> 30) - g->gib[0];
+        if (g->n == 1 && g->shrink < 0 && rest > 0 && rest < 4) g->gib[0] += rest;
+        return true;
+    }
     if (suggest_with(g, 2)) return true;
     char how[200];
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
