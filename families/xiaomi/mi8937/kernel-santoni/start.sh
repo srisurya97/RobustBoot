@@ -14,7 +14,7 @@ for q in $(seq 1 30); do [ -z "$(a '[ -L /tmp/rb-op.lock ] && echo b')" ] && bre
 I=/cache/robustboot/items/santoni-linux
 a "mkdir -p $I"; for q in 1 2 3; do adb push "$IMG" $I/boot.img >/dev/null && break; [ $q = 3 ] && exit 1; nap 3; done
 h=$(shasum -a 256 "$IMG" | cut -d' ' -f1); [ "$(a "sha256sum $I/boot.img | cut -d' ' -f1")" = "$h" ] || { echo "the copy differs"; exit 1; }
-a "{ echo 'name=Linux 7.4 (test)'; echo kind=linux; echo 'where=RAM'; echo sha256=$h; } > $I/item; sync"
+a "{ echo 'name=Linux 7.4'; echo kind=linux; echo kernel=$(cat "$(dirname "$0")/../../../../../build/kernel-dist/xiaomi/mi8937/santoni-7.4/version.txt" 2>/dev/null); echo 'where=runs in RAM, returns after 5 minutes'; echo auto=no; echo sha256=$h; } > $I/item; sync"
 b=$(a cat /proc/sys/kernel/random/boot_id); a "sh /system/bin/rb-kexec-boot.sh $I/boot.img; tail -1 /tmp/rb-boot.status"
 t=$(date +%s)
 while [ $(($(date +%s) - t)) -lt 420 ]; do

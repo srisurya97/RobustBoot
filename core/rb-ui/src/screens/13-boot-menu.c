@@ -3,7 +3,8 @@
  * RobustBoot lives in the boot partition, so the bootloader always starts it first. At power-up it shows the
  * boot menu (when more than one system is set up), then starts the chosen system's kernel directly (kexec).
  * Each system is a boot entry: a stored boot image and its name. The model lists them:
- *   bootentry=<id>|<name>|<kind: android|linux>|<kernel version>|<where it is stored>|<flags: default>
+ *   bootentry=<id>|<name>|<kind: android|linux>|<kernel version>|<where it is stored>|<flags: default, manual>
+ *     (any field but the first two may be empty; manual: starts only when chosen, never by the countdown)
  *   bootmenu_show=multi|always|key   bootmenu_wait=<s>   bootmenu_remember=0|1   booted_from=<where RobustBoot came from> */
 
 static int sel_boot = -1, menu_left;
@@ -11,14 +12,26 @@ static lv_obj_t *menu_count_label, *menu_bar;
 static int menu_wait;
 static lv_timer_t *menu_timer;
 
+/* one field of a line cut by '|', which may be empty (sscanf's %[^|] stops there, and the entry was gone); past it */
+static const char *boot_field(const char *v, char *to, size_t n) {
+    size_t l = strcspn(v, "|");
+    snprintf(to, n, "%.*s", (int)l, v);
+    return v[l] ? v + l + 1 : v + l;
+}
+
 static int load_boots(void) {
     nboots = 0;
     const char *v;
     for (int k = 0; (v = rb_get_n("bootentry", k)) && nboots < 8; k++) {
         boot_entry *b = &BOOTS[nboots];
         memset(b, 0, sizeof *b);
-        if (sscanf(v, "%23[^|]|%47[^|]|%23[^|]|%63[^|]|%95[^|]|%31[^|]", b->id, b->name, b->kind, b->kernel, b->where,
-                   b->flags) >= 5) nboots++;
+        v = boot_field(v, b->id, sizeof b->id);
+        v = boot_field(v, b->name, sizeof b->name);
+        v = boot_field(v, b->kind, sizeof b->kind);
+        v = boot_field(v, b->kernel, sizeof b->kernel);
+        v = boot_field(v, b->where, sizeof b->where);
+        boot_field(v, b->flags, sizeof b->flags);
+        if (b->id[0] && b->name[0]) nboots++;
     }
     /* Not installed yet: the system in boot is still a boot item (it starts directly, without the menu) */
     char held[48], kern[64], uid[24] = "";
@@ -42,7 +55,8 @@ static int default_boot(void) {
     const char *d = rb_setting_str("boot_default", NULL);   /* changed since the model was read */
     for (int i = 0; d && i < nboots; i++) if (!strcmp(BOOTS[i].id, d)) return i;
     for (int i = 0; i < nboots; i++) if (strstr(BOOTS[i].flags, "default")) return i;
-    return nboots ? 0 : -1;
+    for (int i = 0; i < nboots; i++) if (!strstr(BOOTS[i].flags, "manual")) return i;
+    return -1;
 }
 
 /* At power-up: when the menu shows, and how long it waits */

@@ -277,7 +277,8 @@ for it in $ITEMS/*/item; do
     [ -f "$it" ] || continue
     d=$(dirname $it); id=$(basename $d)
     v() { sed -n "s/^$1=//p" $it | head -1; }
-    def=""; [ "$(get_set boot_default "")" = "$id" ] && def=default
+    def=""; [ "$(v auto)" = no ] && def=manual   # starts only when chosen (a test system)
+    [ "$(get_set boot_default "")" = "$id" ] && def=default
     echo "bootentry=$id|$(v name)|$(v kind)|$(v kernel)|$(v where)|$def"
     echo "bootimg=$id|$d/boot.img"
     [ -n "$(v rom)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
