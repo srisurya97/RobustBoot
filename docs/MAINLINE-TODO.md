@@ -27,7 +27,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 ## C. The whole phone (the kernel fork; to try it: its `tools/testing/santoni`)
 - [x] C1 starts from the bootloader (`fastboot boot`, 15 s to adb) and from RobustBoot's boot menu, log on the screen, small init, adb over USB
 - [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
-- [ ] C2b the panel itself asked (its status over DSI); brightness; off and on again
+- [~] C2b off and on 25 of 25, 0 underruns, brightness follows; the panel itself asked (its status over DSI): open
 - [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
 - [~] C3 touch and keys: devices there
 - [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
@@ -48,7 +48,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C19 voltage of the main supply (VDD_CX): nothing asked for it but the display; now GPU, codec and cameras do
 - [ ] C20 SD card: 1.8 MB/s written through adb
 - [x] C18 the start: adb after 5 s, all drivers after 10 to 20
-- [ ] C21 eMMC: 126 MB/s with 1 MB blocks, 203 with 4 MB (RobustBoot: 208): 3 ms lost per request
+- [x] C21 eMMC: the processor that takes its interrupt slept between the requests; kept ready while it is in use: 128 KiB pieces 108 -> 163 MB/s, 1 MiB 153 -> 177. (206 with every processor awake at full speed: not worth the battery)
 
 ## D. At the end
 - [x] D1 the final kernel to a small init, log on santoni's screen (captured 2026-12-25)
