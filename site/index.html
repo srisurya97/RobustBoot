@@ -48,7 +48,8 @@ footer{display:flex;flex-wrap:wrap;gap:14px 36px;justify-content:space-between;p
 .pick i{display:grid;place-items:center;width:min(36px,4.7vh);aspect-ratio:1;border-radius:50%;background:var(--c);border:3px solid var(--c);transition:transform .12s}.pick button:active i{transform:scale(.9)}
 .pick i:after{content:"";width:12px;height:6px;margin-top:-5px;border:solid var(--on);border-width:0 0 2px 2px;transform:rotate(-45deg);opacity:0}
 .pick [aria-pressed=true]{color:var(--ink)}.pick [aria-pressed=true] i{border-color:#fff}.pick [aria-pressed=true] i:after{opacity:1}
-.now{display:flex;align-items:center;gap:16px;font-size:27px;color:var(--ink);margin:0}.now i{width:64px;height:64px;border-radius:50%;background:var(--accent);border:4px solid #fff}.pickit{display:none}@media(max-width:1199px){.wide,.now.wide{display:none}.pickit{display:inline-flex}}
+.mh{margin-top:64px}.more{list-style:none;margin:20px 0 0;padding:0;display:grid;grid-template-columns:1fr 1fr;column-gap:40px}.more li{border-top:1px solid var(--edge);padding:16px 0;color:var(--t2)}.more b{display:block;font-weight:400;color:var(--ink)}.all{margin-top:20px}@media(max-width:600px){.more{grid-template-columns:1fr}}
+.col{display:block}.col .pick{margin-top:28px;grid-template-columns:repeat(9,minmax(0,1fr));border:0;padding:0;background:none}.col .pick button{height:76px}.col .pick i{width:40px}@media(max-width:700px){.col .pick{grid-template-columns:repeat(auto-fill,minmax(66px,1fr))}}
 .bk,.tog{display:none;border:0;background:var(--raised);color:var(--ink);font:17px Roboto,system-ui,sans-serif;cursor:pointer}
 @media(min-width:1200px){body{padding-left:254px}}@media(min-width:1200px) and (max-width:1439px){h1{font-size:56px}}
 @media(max-width:1199px){.side .scr{left:16px;visibility:hidden;transform:translate(calc(-100% - 20px),-50%);transition:transform .2s,visibility .2s}.side.on .scr{visibility:visible;transform:translateY(-50%);box-shadow:0 0 0 100vmax #000b}
@@ -93,16 +94,44 @@ footer{display:flex;flex-wrap:wrap;gap:14px 36px;justify-content:space-between;p
 <p class="note">The download page has the steps to install it.</p></div>
 <div class="phones"><div class="ph"><img src="img/boot-menu.webp" width="720" height="1280" alt="Boot menu with LineageOS and Ubuntu Touch"></div><div class="ph"><img src="img/home.webp" width="720" height="1280" alt="RobustBoot's home screen: systems, install, backup, storage, ADB, wipe, add-ons"></div></div></div>
 
-<section class="w"><h2>what you can do</h2><div class="three">
+<section class="w"><h2>highlights</h2><p style="margin-top:18px">Six of the things you can do. There is much more in RobustBoot.</p><div class="three">
 <div><div class="crop"><img src="img/systems.webp" width="720" height="1280" loading="lazy" alt="List of installed systems"></div><h3>add a system</h3><p>From a zip, into its own space. The one you have stays.</p></div>
 <div><div class="crop"><img src="img/partitions.webp" width="720" height="1280" loading="lazy" alt="Map of the phone's partitions"></div><h3>share out the space</h3><p>Resize partitions and keep the files in them.</p></div>
 <div><div class="crop"><img src="img/backup.webp" width="720" height="1280" loading="lazy" alt="Choosing what to back up"></div><h3>back it up</h3><p>Whole partitions to the SD card, each one read back and compared.</p></div>
-<div><div class="crop mid"><img src="img/browser.webp" width="706" height="672" loading="lazy" alt="RobustBrowserLite with a system's page; its zip is 41 % downloaded"></div><h3>rescue without a computer</h3><p>No system starts any more? Download a ROM over Wi-Fi in RobustBoot's own browser and flash it right there. The browser is an <a href="#addons">add-on</a>.</p></div>
-<div><div class="crop full"><img src="img/remote.webp" width="1040" height="1260" loading="lazy" alt="RobustBoot's screen in a browser window on a computer"></div><h3>remote screen</h3><p>The phone's screen in your computer's browser, with mouse and keyboard. It goes over adb, by cable or wireless.</p></div>
+<div><div class="crop mid"><img src="img/browser-download.webp" width="706" height="672" loading="lazy" alt="RobustBrowserLite with a system's page; its zip is 41 % downloaded"></div><h3>rescue without a computer</h3><p>No system starts any more? Download a ROM over Wi-Fi in RobustBoot's own browser and flash it right there. The browser is an <a href="#addons">add-on</a>.</p></div>
+<div><div class="crop full"><img src="img/remote-screen.webp" width="1040" height="1260" loading="lazy" alt="RobustBoot's screen in a browser window on a computer"></div><h3>remote screen</h3><p>The phone's screen in your computer's browser, with mouse and keyboard. It goes over adb, by cable or wireless.</p></div>
 <div><div class="crop mid"><img src="img/wireless.webp" width="720" height="546" loading="lazy" alt="The wireless switch with the address for adb connect"></div><h3>wireless adb</h3><p>One switch, and the phone shows the address to connect to. For your own network only: it asks for no key.</p></div>
-</div></section>
+</div>
+<h3 class="mh">and also</h3><ul class="more"><li><b>boot menu</b>choose a system at every start, or remember one</li><li><b>files</b>copy, move, rename, zip, extract</li><li><b>unlock</b>open Android's encrypted files with your PIN, pattern or password</li><li><b>sideload</b>install a zip straight from the computer</li><li><b>fastboot</b>flash partitions from the computer</li><li><b>SD card as a USB drive</b>the computer sees the card like a USB stick</li><li><b>wipe</b>apps and settings, or also your files: you choose</li><li><b>terminal</b>a root shell on the phone</li><li><b>logs</b>read them, or save them to the SD card</li><li><b>lock screen</b>a PIN for RobustBoot itself</li></ul><p class="all"><a href="https://github.com/srisurya97/RobustBoot#what-it-does">everything RobustBoot does</a></p></section>
 
-<section class="w" id="colors"><div class="ut"><div><h2>personalize your RobustBoot</h2><p>Choose from 26 accent colors. Try them out here<span class="wide">, on the left</span>: this page and its pictures change with your choice, just like RobustBoot on your phone.</p></div><p class="now wide"><i></i><span id="cname">lime</span></p><button type="button" class="btn pickit" aria-controls="colours">choose a color</button></div></section>
+<section class="w" id="colors"><div class="ut col"><div><h2>personalize your RobustBoot</h2><p>Choose from 26 accent colors. Try them out: this page and its pictures change with your choice, just like RobustBoot on your phone.</p></div><div class="pick" role="group" aria-label="Accent color, the same choice as in personalization">
+<button type="button" style="--c:#a6b85c" data-c="a6b85c" aria-pressed="true"><i></i>lime</button>
+<button type="button" style="--c:#6da85a" data-c="6da85a" aria-pressed="false"><i></i>green</button>
+<button type="button" style="--c:#3ca47c" data-c="3ca47c" aria-pressed="false"><i></i>emerald</button>
+<button type="button" style="--c:#4ba9a2" data-c="4ba9a2" aria-pressed="false"><i></i>teal</button>
+<button type="button" style="--c:#57a6cc" data-c="57a6cc" aria-pressed="false"><i></i>cyan</button>
+<button type="button" style="--c:#5a7fc0" data-c="5a7fc0" aria-pressed="false"><i></i>cobalt</button>
+<button type="button" style="--c:#7a79c8" data-c="7a79c8" aria-pressed="false"><i></i>indigo</button>
+<button type="button" style="--c:#9e77c4" data-c="9e77c4" aria-pressed="false"><i></i>violet</button>
+<button type="button" style="--c:#db93be" data-c="db93be" aria-pressed="false"><i></i>pink</button>
+<button type="button" style="--c:#de8496" data-c="de8496" aria-pressed="false"><i></i>rose</button>
+<button type="button" style="--c:#c26398" data-c="c26398" aria-pressed="false"><i></i>magenta</button>
+<button type="button" style="--c:#b0596a" data-c="b0596a" aria-pressed="false"><i></i>crimson</button>
+<button type="button" style="--c:#d06457" data-c="d06457" aria-pressed="false"><i></i>red</button>
+<button type="button" style="--c:#e08a57" data-c="e08a57" aria-pressed="false"><i></i>orange</button>
+<button type="button" style="--c:#d9a657" data-c="d9a657" aria-pressed="false"><i></i>amber</button>
+<button type="button" style="--c:#cbbf63" data-c="cbbf63" aria-pressed="false"><i></i>yellow</button>
+<button type="button" style="--c:#57c4a0" data-c="57c4a0" aria-pressed="false"><i></i>mint</button>
+<button type="button" style="--c:#e28873" data-c="e28873" aria-pressed="false"><i></i>coral</button>
+<button type="button" style="--c:#e4a783" data-c="e4a783" aria-pressed="false"><i></i>peach</button>
+<button type="button" style="--c:#6fb4db" data-c="6fb4db" aria-pressed="false"><i></i>sky</button>
+<button type="button" style="--c:#825a2c" data-c="825a2c" aria-pressed="false"><i></i>brown</button>
+<button type="button" style="--c:#c0604a" data-c="c0604a" aria-pressed="false"><i></i>terracotta</button>
+<button type="button" style="--c:#b5965a" data-c="b5965a" aria-pressed="false"><i></i>sand</button>
+<button type="button" style="--c:#7b8f5e" data-c="7b8f5e" aria-pressed="false"><i></i>sage</button>
+<button type="button" style="--c:#607d8b" data-c="607d8b" aria-pressed="false"><i></i>slate</button>
+<button type="button" style="--c:#9f8cb3" data-c="9f8cb3" aria-pressed="false"><i></i>lavender</button>
+</div></div></section>
 
 <section class="w lock"><div><h2>the parts that start your phone are locked</h2><p>Here, 36 of 49 partitions are read-only while RobustBoot runs, for installers too. They hold the bootloader, the IMEI and the calibration.</p></div>
 <div><div class="cells" id="cells" role="img" aria-label="49 partitions: 36 locked, 13 can be changed"></div><div class="key"><span style="--b:var(--raised)">locked</span><span style="--b:var(--accent)">yours to change</span></div></div></section>
@@ -128,15 +157,14 @@ footer{display:flex;flex-wrap:wrap;gap:14px 36px;justify-content:space-between;p
 <p style="margin-top:18px">Small extras for RobustBoot, each in one zip. Add only what you want.</p>
 <div class="tb ao"><table>
 <thead><tr><th>add-on</th><th>what it does</th><th>requirements</th><th>download</th></tr></thead>
-<tbody><tr><td><a href="https://github.com/srisurya97/RobustBrowserLite">RobustBrowserLite</a></td><td>A light web browser. Read a page, find a file and download it to the phone, before any system is started. It runs in a sandbox.</td><td class="rq">RobustBoot 0.7.1 or newer, and Wi-Fi. To save files with Linux 4.19: an SD card in FAT32 or exFAT.</td><td><a href="https://github.com/srisurya97/RobustBrowserLite/releases/download/v0.1.1/RobustBrowserLite-0.1.1.zip">0.1.1, 2.8 MB</a></td></tr></tbody></table></div>
+<tbody><tr><td><a href="https://github.com/srisurya97/RobustBrowserLite">RobustBrowserLite</a></td><td>A light web browser. Read a page, find a file and download it to the phone, before any system is started. It runs in a sandbox.</td><td class="rq">RobustBoot 0.7.1 or newer</td><td><a href="https://github.com/srisurya97/RobustBrowserLite/releases/download/v0.1.1/RobustBrowserLite-0.1.1.zip">0.1.1, 2.8 MB</a></td></tr></tbody></table></div>
 <p style="margin-top:20px">Copy the zip to the SD card and choose it in install. It is then in add-ons on the home screen.</p></section>
 
 <section class="w"><div class="ut"><div><h2>add Ubuntu Touch</h2><p>Ubuntu 26.04 in a zip that RobustBoot installs beside Android.</p></div><a class="btn" href="/RobustOS-UbuntuTouch/">see Ubuntu Touch</a></div></section>
 
 <section class="w" id="know"><h2 style="margin-bottom:30px">good to know</h2>
 <details><summary>Which image should I take?</summary><p>The one with Linux 7.4: it is faster. If something does not work, try <a href="https://github.com/srisurya97/RobustBoot/releases/tag/v0.7.1-linux-4.19">the one with Linux 4.19</a>.</p></details>
-<details><summary>The screen stays black</summary><p>Wait a minute, then hold power until the phone restarts. Started from memory, RobustBoot is gone after that.</p></details>
-<details><summary>It says "do not restart"</summary><p>Leave the phone on and ask us first. The partition table could not be repaired, and the phone may not start again.</p></details>
+<details><summary>It says "do not restart"</summary><p>You should never see this. RobustBoot checks every change to the partition table, and puts the old one back by itself if something is wrong. The message is only there in case that fails too: then leave the phone on and ask us first, because it may not start again. A rescue for this case will come in a later version.</p></details>
 <details><summary>Android refuses my PIN after a restore</summary><p>That can happen with a backup of a phone that has a screen lock. RobustBoot warns before it restores one.</p></details>
 <details><summary>Is it safe to leave wireless adb on?</summary><p>No. It asks for no key, so anyone on the same network can control the phone while it is on.</p></details>
 <details><summary>How do I report a problem?</summary><p><a href="https://github.com/srisurya97/RobustBoot/issues">Open an issue</a> with your phone and what happened. Send logs privately: they hold your serial number and Wi-Fi addresses.</p></details>
@@ -159,10 +187,10 @@ const a=Math.min(1,n/92),q=(g-184*a);p[i]=R*a+Math.max(0,q);p[i+1]=G*a+Math.max(
 x.putImageData(d,0,0);const f=await new Promise(z=>k.toBlob(z,'image/png'));if(t!=turn)return;o.u&&URL.revokeObjectURL(o.u);o.e.src=o.u=URL.createObjectURL(f)}
 function accent(c){const[r,g,b]=rgb(c),y=r*.2126+g*.7152+b*.0722,s=document.documentElement.style;
 s.setProperty('--accent','#'+c);s.setProperty('--on',y>127.5?'#000':'#fff');s.setProperty('--at',y>112?'#'+c:`rgb(${mix(rgb(c),.35)})`);
-for(const b of $('.pick button')){const y=b.dataset.c==c;b.setAttribute('aria-pressed',y);if(y)document.getElementById('cname').textContent=b.textContent}turn++;for(const o of shots)tint(o,c,turn).catch(()=>{});
+for(const b of $('.pick button'))b.setAttribute('aria-pressed',b.dataset.c==c);turn++;for(const o of shots)tint(o,c,turn).catch(()=>{});
 try{localStorage.setItem('rb-accent',c)}catch{}}
 for(const b of $('.pick button'))b.onclick=()=>accent(b.dataset.c);
 {const a=document.getElementById('accent'),t=a.querySelector('.tog'),o=v=>{a.classList.toggle('on',v);t.setAttribute('aria-expanded',a.classList.contains('on'))};
-t.onclick=()=>o();document.querySelector('.pickit').onclick=e=>{e.stopPropagation();o(true);a.querySelector('[aria-pressed=true]').focus()};a.querySelector('.bk').onclick=()=>{o(false);t.focus()};document.addEventListener('click',e=>{if(!a.contains(e.target))o(false)});document.addEventListener('keydown',e=>{if(e.key=='Escape')o(false)})}
+t.onclick=()=>o();a.querySelector('.bk').onclick=()=>{o(false);t.focus()};document.addEventListener('click',e=>{if(!a.contains(e.target))o(false)});document.addEventListener('keydown',e=>{if(e.key=='Escape')o(false)})}
 {let c;try{c=localStorage.getItem('rb-accent')}catch{}if(c&&c!='a6b85c'&&document.querySelector(`.pick [data-c="${CSS.escape(c)}"]`))accent(c)}
 }</script></body></html>
