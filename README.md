@@ -27,7 +27,7 @@ Web page: https://srisurya97.github.io/RobustBoot
 - **A write guard**: bootloader, TrustZone and the phone's identity (IMEI, calibration) are read-only in the kernel, for
   every program; see docs/design/ARCHITECTURE.md
 
-Every feature by topic: https://srisurya97.github.io/RobustBoot/#features
+Web page: https://srisurya97.github.io/RobustBoot/
 
 ## Hardware RobustBoot uses
 What a phone must offer for each RobustBoot feature, with the profile keys that describe it. When adding a phone,
