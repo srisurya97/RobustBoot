@@ -309,6 +309,9 @@ EOF
     case $disk in *[0-9]) pfx=${disk}p ;; *) pfx=$disk ;; esac
     for x in $news; do
         num=${x%%:*}; r=${x#*:}; pnm=${r%%:*}; pd=/dev/block/$pfx$num; pb=$pfx$num
+        # made by RobustBoot: removed again when its system is deleted. Noted before the kernel hears of it, or the write
+        # guard (rb-hotplug.sh) takes it for an unknown one and the format is refused
+        grep -qsx "$pnm" $MADE || echo $pnm >> $MADE
         [ -e /sys/class/block/$pb ] || run $B/partx -a --nr $num $dk
         for i in 1 2 3 4 5 6 7 8 9 10; do [ -b $pd ] && break; sleep 0.5; done
         [ -b $pd ] || fail "no device $pd"
@@ -319,7 +322,6 @@ EOF
         # was checked against the table above; a different name would be another partition
         pn=$(name_of $pd); [ -z "$pn" ] || [ "$pn" = "$pnm" ] || fail "$pd is named $pn, not $pnm"
         [ -e $BYNAME/$pnm ] || ln -s $pd $BYNAME/$pnm
-        echo $pnm >> $MADE   # made by RobustBoot: removed again when its system is deleted
     done
     say "ok without a restart"
 
