@@ -29,7 +29,7 @@ op_modules_off() {
 # a path on a storage (SD card, USB, internal): inside it, or (with a second argument) the storage itself
 on_storage() {
     case "$1" in */../*|*/..|*/./*|*/.) return 1 ;; esac
-    for _r in $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"') $(awk '$2 ~ "^/mnt/rb/[^/]+$" {print $2} $2 ~ "^/mnt/rbos/[^/]+$" {print $2 "/media/0"}' /proc/mounts); do
+    for _r in $(sed -n 's/^STORAGE_[A-Z]*=//p' /rb/device.env | tr -d '"') $(awk '$2 ~ "^/mnt/rb/[^/]+$" {print $2} $2 ~ "^/mnt/rbos/[^/]+$" {print $2 "/media/0"} $2 == "/data" {print $2}' /proc/mounts); do
         case "$1" in "$_r"/?*) return 0 ;; "$_r"|"$_r"/) [ -n "$2" ] && return 0 ;; esac
     done
     return 1

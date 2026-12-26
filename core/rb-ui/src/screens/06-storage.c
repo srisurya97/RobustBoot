@@ -94,8 +94,10 @@ static lv_obj_t *build_storage(void) {
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
         text(col, th_lower(st->name), &lv_font_montserrat_28, C_TEXT);
-        snprintf(t, sizeof t, "%s", st->path);
-        text(col, t, &lv_font_montserrat_20, C_MUTED);
+        /* the names a computer uses too (adb push): internal storage is mounted at /sdcard, the SD card at /sdcard1 */
+        bool all = !strcmp(st->kind, "data"), user = !strcmp(st->kind, "internal") && st->mounted;
+        text(col, all ? "/data  " LV_SYMBOL_BULLET "  everything in userdata" : user ? "/sdcard  " LV_SYMBOL_BULLET "  your files" : st->path,
+             &lv_font_montserrat_20, C_MUTED);
         bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
         const char *op = os_part(st), *lk = op ? files_locked_in(op) : !strcmp(st->kind, "internal") ? lockkind : NULL;
         bool files = st->mounted && lk;   /* mounted, the files still locked */
@@ -141,7 +143,7 @@ static lv_obj_t *build_storage(void) {
                 lv_obj_set_flex_grow(u, 1);
                 on_tap(u, SCR_UNLOCK);
             }
-            if (!op && strcmp(st->kind, "internal")) {   /* internal storage: Wipe; another system's data: with its system */
+            if (!op && !all && strcmp(st->kind, "internal")) {   /* internal storage: Wipe; another system's data: with its system */
                 lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
                 lv_obj_set_flex_grow(f, 1);
                 on_pick(f, SCR_FORMAT, &sel_stor, k);

@@ -52,6 +52,10 @@ static bool suggest_with(suggestion *g, int data_gib) {
         g->role[0] = R_SYSTEM; g->gib[0] = (int)((zip_legacy_sys + G - 1) / G);   /* a fixed size: exactly that */
         g->role[1] = R_DATA;   g->gib[1] = data_gib ? data_gib : 2;
         g->n = 2;
+    } else if (zip_kind(0) == ZK_LINUX) {   /* one partition: the image, and room for the user's files */
+        g->kind = 1;
+        g->role[0] = R_ROOT; g->gib[0] = (int)((need + G - 1) / G) + data_gib;
+        g->n = 1;
     } else {
         g->kind = 1;
         g->role[0] = R_ROOT; g->gib[0] = (int)((need + need / 2 + G - 1) / G);
@@ -95,7 +99,13 @@ static int suggest_need_gib;
 static int add_data_gib;   /* the userdata (home) size the user chose in Install's Room step; 0: the planner's */
 static bool suggest(suggestion *g) {
     if (add_data_gib > 0) return suggest_with(g, add_data_gib);
-    if (suggest_with(g, 4)) return true;
+    if (suggest_with(g, 4)) {   /* one partition for all of it: free space too small for another system goes to it as well */
+        uint64_t gaps = 0;
+        for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
+        int rest = (int)(gaps >> 30) - g->gib[0];
+        if (g->n == 1 && g->shrink < 0 && rest > 0 && rest < 4) g->gib[0] += rest;
+        return true;
+    }
     if (suggest_with(g, 2)) return true;
     char how[200];
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);

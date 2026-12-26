@@ -101,7 +101,7 @@ static lv_obj_t *build_about(void) {
 
     on_tap(button(s, "Credits", C_CARD2, C_TEXT, 76), SCR_CREDITS);
 
-    lv_obj_t *cp = wrap_text(s, "Copyright 2026 srisurya. All rights reserved.", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *cp = wrap_text(s, "Copyright 2026 srisurya. Free software: GNU GPL version 2.", &lv_font_montserrat_20, C_MUTED);
     lv_obj_set_width(cp, LV_PCT(100));
     lv_obj_set_style_text_align(cp, LV_TEXT_ALIGN_CENTER, 0);
     return s;

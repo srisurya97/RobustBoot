@@ -9,6 +9,7 @@ truncate -s 1700M disk; set --; i=1; for n in $N; do set -- "$@" -n $i:0:+$(sz $
 truncate -s 400M card
 mount -t devtmpfs dev /dev
 L=$(losetup -fP --show disk); C=$(losetup -fP --show card)
+mount --bind $R $R   # a mount of its own, as / is on a phone: the installer's sandbox needs it
 for m in proc sys dev; do mount --rbind /$m $R/$m; done; mount -t tmpfs t $R/tmp; mkdir -p $R/dev/block/by-name 2>/dev/null
 b=$(basename $L); for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); true; done
 mkdir -p /dev/block/by-name; for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); ln -sf /dev/$p /dev/block/$p; n=$(sgdisk -i $(cat $d/partition) disk | sed -n "s/^Partition name: '\(.*\)'/\1/p"); ln -sf /dev/block/$p /dev/block/by-name/$n; done; ls /dev/block/by-name | wc -l; ln -sf $C /dev/block/$(basename $C)
@@ -60,6 +61,46 @@ mkdir -p /tmp/z/META-INF/com/google/android; printf '#!/system/bin/sh\necho "ui_
 [ -f /tmp/t.zip ] && t "install a zip" $D install /tmp/t.zip; grep -h "hello\|device " /tmp/rb-op.status
 printf '#!/system/bin/sh\nexit 1\n' > /tmp/z/META-INF/com/google/android/update-binary; ZIPIT2
 [ -f /tmp/t2.zip ] && WANT=no t "a failing zip is reported" $D install /tmp/t2.zip
+# a Linux in one partition (kind linux): its zip names "distro", it goes into a partition of another name
+export RB_TEST=1
+lin() { mkdir -p /tmp/lr; mount $BY/root9 /tmp/lr || return 1; "$@"; _x=$?; umount /tmp/lr; return $_x; }
+IT=/cache/robustboot/items; mkdir -p $IT
+printf 'zip=/tmp/lx.zip\nitem=small-linux\nname=Small Linux\ndisk=%s\nnew=root9 104857600 ext4 other\nmap=distro root9\nmap=system root9\n' $RBDISK > /tmp/planl
+t "install a Linux zip as a new system" $D install-zip /tmp/planl
+grep -q "^fail" /tmp/rb-op.status && tail -40 /tmp/rb-op.log | cut -c1-200 | sed "s/^/    log: /"
+c "  its boot image starts from its own partition" 'grep -aq "root=PARTLABEL=root9 rw" $IT/small-linux/boot.img && ! grep -aq "PARTLABEL=distro" $IT/small-linux/boot.img'
+c "  its fstab too" 'lin grep -q "^PARTLABEL=root9 / ext4" /tmp/lr/etc/fstab'
+c "  the item says which Linux it is" 'grep -q "^os=Small Linux" $IT/small-linux/item'
+c "  the file system fills the partition" '[ $(lin df -m /tmp/lr | awk "END {print \$(NF-4) + 0}") -gt 80 ]'
+c "  the boot item" 'grep -qx "kind=linux" $IT/small-linux/item && grep -qx "uses=root9:sys" $IT/small-linux/item'
+lin touch /tmp/lr/mine; sed -i '/^new=\|^disk=/d; s/^name=.*/name=Again/' /tmp/planl
+WANT=no t "the same item without being asked to replace it: refused" $D install-zip /tmp/planl
+RB_REPLACE=1 t "install it over the old one" $D install-zip /tmp/planl; c "  the old files are gone, the new name is there" 'lin [ ! -e /tmp/lr/mine ] && grep -qx "name=Again" $IT/small-linux/item'
+# /sdcard: the internal storage, mounted there as long as /data is
+UD=$(readlink -f $BY/userdata); umount /data 2>/dev/null; mount -t tmpfs -o ro tmpfs /sdcard; mkdir -p /data
+c "/sdcard: closed, nothing can be written there" '! touch /sdcard/x'
+mkfs.ext4 -qF $UD 2>/dev/null || mke2fs -qF -t ext4 $UD; mount -t ext4 $UD /data
+t "  an operation with /data open, no Android has made its folder yet" $D can-write cust; c "  /sdcard is /data's top" 'touch /sdcard/top && [ -e /data/top ]'
+mkdir -p /data/media/0; t "  now with Android's folder" $D can-write cust
+c "  /sdcard is the internal storage, mounted once" 'echo hi > /sdcard/a.txt && [ "$(cat /data/media/0/a.txt)" = hi ] && [ ! -e /sdcard/top ] && [ $(grep -c " /sdcard " /proc/mounts) = 2 ]'
+t "  checksum of /sdcard/a.txt" $D checksum /sdcard/a.txt
+WANT=no t "  backup of userdata onto itself by /sdcard: refused" $D backup /sdcard/bk userdata
+t "  backup of cust to /sdcard" $D backup /sdcard/bk cust; c "  it is there" '[ -s /data/media/0/bk/SHA256SUMS ]'; WANT=no t "  restore of userdata from itself: refused" $D restore /sdcard/bk userdata
+rm -rf /data/media/0/bk; t "  backup of userdata, with both mounts" $D backup $SD/bkud userdata; rm -rf $SD/bkud; c "  still writable" 'timeout 5 touch /sdcard/b'
+cp /tmp/lx.zip /sdcard/lx.zip; sed 's#^zip=.*#zip=/sdcard/lx.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "  install a system from /sdcard" $D install-zip /tmp/pland
+mkdir /data/app; touch /data/app/x; t "  a file elsewhere in /data can be deleted too" $D delete-file /data/app/x; c "  gone" '[ ! -e /data/app/x ]'; WANT=no t "  one outside of any storage: refused" $D delete-file /rb/device.env
+c "  the model lists all of /data" 'sh /system/bin/rb-model.sh 2>/dev/null | grep -qx "storage=Data|/data|data"'
+[ -f /tmp/t.zip ] && cp /tmp/t.zip /sdcard/t.zip && t "  install a zip from /sdcard" $D install /sdcard/t.zip
+mkdir -p /data/app/one /data/system; echo mine > /sdcard/photo; t "  factory reset" $D wipe data
+c "  apps gone, the user's files there, by both names" '[ ! -e /data/app ] && [ "$(cat /sdcard/photo)" = mine ] && [ "$(cat /data/media/0/photo)" = mine ]'
+t "  advanced wipe: internal storage" $D wipe-list internal; c "  all gone; /sdcard is the new, empty /data, writable" '[ ! -e /sdcard/photo ] && touch /sdcard/new && [ -e /data/new ] && [ $(grep -c " /sdcard " /proc/mounts) = 2 ]'
+t "  format userdata" $D format userdata ext4; c "  /sdcard follows" '[ ! -e /sdcard/new ]'; mount | grep -q " /data " || mount $UD /data; mkdir -p /data/media/0; t "  (an operation)" $D can-write cust
+t "  unmount userdata" $D unmount userdata; c "  both are gone" '! grep -q " /data " /proc/mounts && ! touch /sdcard/x && [ $(grep -c " /sdcard " /proc/mounts) = 1 ]'
+mkdir -p /data; grep -q " /data " /proc/mounts || { mount -t tmpfs none /data; dm=1; }; mkdir -p /data/media/0; cp /tmp/lx.zip "/data/media/0/my linux.zip"
+sed 's#^zip=.*#zip=/data/media/0/my linux.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "install it from the internal storage (/data is hidden from the installer)" $D install-zip /tmp/pland
+c "  the zip is still there" 'cmp -s /tmp/lx.zip "/data/media/0/my linux.zip"'; rm -f "/data/media/0/my linux.zip"; [ -n "$dm" ] && umount /data
+sed -i '/^map=distro/d' /tmp/planl; RB_REPLACE=1 WANT=no t "a plan without its partition: refused" $D install-zip /tmp/planl
+rm -rf $IT/small-linux; $D part-delete root9 >/dev/null 2>&1; c "  its partition is gone again" '[ ! -e $BY/root9 ]'
 export RB_TEST=1; G() { sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ {print $1, $7}' | tail -3 | tr '\n' ' '; }
 size() { echo $(( $(cat /sys/class/block/$(basename $(readlink -f $BY/$1))/size) / 2048 )); }
 before=$(sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ && $1 < 48' | sha256sum)
@@ -94,6 +135,19 @@ import zipfile,sys
 r,n=sys.argv[1:]; z=zipfile.ZipFile(f'{r}/tmp/{n}.zip','w'); z.write(f'{r}/tmp/z/META-INF/com/google/android/update-binary','META-INF/com/google/android/update-binary'); z.close()
 P
 rm $R/tmp/mk_$n; done ) &
+# a small Linux as an installer zip: ext4 of 40 MiB, a boot image that names its root partition
+mkdir -p lx/etc lx/usr lx/home; echo "PARTLABEL=distro / ext4 defaults 0 1" > lx/etc/fstab; echo 'PRETTY_NAME="Small Linux"' > lx/etc/os-release
+truncate -s 40M lx.img; mke2fs -q -t ext4 -d lx lx.img || echo "FAIL  no small Linux to test with"
+python3 - $R/tmp/lx.zip <<'P'
+import struct, sys, zipfile
+b = struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', 4096, 0, 2048, 0, 0, 0, 0, 2048, 0, 0, b'', b'console=tty0 root=PARTLABEL=distro rw', b'', b'')
+b = b.ljust(2048, b'\0') + bytes(4096) + b'\x1f\x8b'.ljust(2048, b'\0')
+u = """#!/system/bin/sh
+unzip -p "$3" rootfs.img | dd of=/dev/block/by-name/distro bs=1048576 conv=notrunc && unzip -p "$3" boot.img > /dev/block/by-name/boot
+"""
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('META-INF/com/google/android/update-binary', u); z.writestr('boot.img', b); z.write('lx.img', 'rootfs.img'); z.write('lx/etc/os-release', 'os-release')
+P
 # links for partitions made later, as rb-hotplug.sh makes them (the nodes are devtmpfs's, as on the phone)
 ( while [ -d /sys/class/block/$b ]; do for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); [ -e /dev/block/$p ] || ln -sf /dev/$p /dev/block/$p; done; sleep 0.1; done ) &
 ln -sf $L /dev/block/$b

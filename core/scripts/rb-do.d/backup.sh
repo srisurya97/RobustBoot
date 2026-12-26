@@ -19,8 +19,8 @@ bk_forget() {   # partition: its lines go from both lists
 bk_size() { [ "$1" -ge 1048576 ] && echo "$(($1 / 1048576)) MiB" || echo "$((($1 + 1023) / 1024)) KiB"; }
 bk_still() {   # device: its mounted file system stops being written while it is read (bk_go undoes it)
     STILL=""
-    _bh=""; for _bd in /sys/class/block/$(basename "$1")/holders/*; do [ -e "$_bd" ] && _bh="$_bh $(mounts_of /dev/block/${_bd##*/})"; done
-    for _bm in $(mounts_of $1) $_bh; do
+    for _bm in $(fs_on $1); do
+        [ "$_bm" = /sdcard ] && continue   # /data's file system once more: frozen with it
         case " $STILL " in *" $_bm "*) continue ;; esac
         awk -v m="$_bm" '$2 == m {print $4}' /proc/mounts | grep -q '^rw' || continue
         # /cache read-only: RobustBoot's own screens write settings there and must get an answer. Any other is frozen: that
@@ -43,7 +43,7 @@ op_backup() {
     mkdir -p "$dir" || fail "cannot make $dir"
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
-        case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) rmdir "$dir" 2>/dev/null; fail "$p holds the backup itself: leave it out, or save to the SD card or a USB drive" ;; esac
+        case " $(fs_on $d) " in *" $(df_mount "$dir") "*) rmdir "$dir" 2>/dev/null; fail "$p holds the backup itself: leave it out, or save to the SD card or a USB drive" ;; esac
     done
     sums=$dir/SHA256SUMS; made=""; STILL=""; all=0; packed=0
     can_cancel 1
@@ -127,7 +127,7 @@ op_restore() {
             [ -n "$sz" ] || fail "IMAGES in the backup does not name $p: nothing was written"
         else sz=$(stat -c %s "$dir/$p.img"); fi
         [ "$sz" -le "$(size_of $d)" ] || fail "$p was $(bk_size $sz) and the partition is $(bk_size $(size_of $d)) now: nothing was written"
-        case " $(mounts_of $d) " in *" $(df_mount "$dir") "*) fail "$p holds the backup itself: copy it to the SD card first" ;; esac
+        case " $(fs_on $d) " in *" $(df_mount "$dir") "*) fail "$p holds the backup itself: copy it to the SD card first" ;; esac
     done
     say "ok all files match"
     had=$(awk '$2 == "/cache" || $2 == "/data" {printf "%s ", $2}' /proc/mounts)

@@ -174,6 +174,21 @@ mounts_of() {
     _mn=$(cat /sys/class/block/$(basename "$($BB readlink -f "$1")")/dev 2>/dev/null); [ -n "$_mn" ] || return 0
     awk -v n="$_mn" '$3==n {print $5}' /proc/self/mountinfo | sort -r
 }
+fs_on() {   # the mounts of a device, in one line, also those of a device-mapper device on top of it (an unlocked /data)
+    _fo=$(mounts_of "$1"); for _fh in /sys/class/block/$(basename "$1")/holders/*; do [ -e "$_fh" ] && _fo="$_fo $(mounts_of /dev/block/${_fh##*/})"; done
+    echo $_fo
+}
+# /sdcard: the internal storage, mounted there while /data is (a bind mount, as Android has it), over the empty read-only
+# file system of rb-init.sh. Before a system has made its folder, /data itself, as rb-ui shows it. Called around every operation.
+sdcard_src() { _si=$(sed -n 's/^STORAGE_INTERNAL=//p' /rb/device.env 2>/dev/null | tr -d '"'); [ -d "$_si" ] || _si=/data; }
+sdcard_follow() {
+    [ -d /sdcard ] && [ ! -L /sdcard ] || return 0
+    sdcard_src; _sm=$(awk -v r="${_si#/data}" '$5 == "/data" {d = $3} END {if (d) print d, (r ? r : "/")}' /proc/self/mountinfo)
+    [ "$(awk '$5 == "/sdcard" {d = $3 " " $4} END {print d}' /proc/self/mountinfo)" = "${_sm:--}" ] && return 0
+    while [ "$(grep -c ' /sdcard ' /proc/mounts)" -gt 1 ]; do $BB umount /sdcard 2>/dev/null || $BB umount -l /sdcard || break; done
+    grep -q ' /sdcard ' /proc/mounts || $BB mount -t tmpfs -o ro,mode=0755 tmpfs /sdcard
+    [ -z "$_sm" ] || $BB mount -o bind "$_si" /sdcard || echo "/sdcard: cannot mount $_si there" >> $LOG
+}
 unmount_dev() {   # unmount everything on this device (also through a dm device on top of it)
     for m in $(mounts_of "$1"); do run umount "$m" || run umount -l "$m"; done
     for h in /sys/class/block/$(basename $1)/holders/*; do
@@ -192,11 +207,14 @@ for part_ in wipe-flash backup install boot partitions install-item install-zip 
 done
 
 cmd=$1; shift
+# A path in /sdcard is the same file as in the internal storage: known by that name from here on
+sdcard_src
+for _a in "$@"; do shift; case "$_a" in /sdcard|/sdcard/*) _a=$_si${_a#/sdcard} ;; esac; set -- "$@" "$_a"; done
 # One operation at a time: two installs share /tmp/rb-zitem, the plan file and the partition table (santoni,
 # 2026-12-16: a second install cleared the first one's folder as it stored its boot item). A second one is refused
 # without touching the first one's status; a lock left by a killed run is taken over.
 case $cmd in
-mount|mount-storage) ;;
+mount|mount-storage) trap sdcard_follow EXIT ;;
 *)  # the lock: a link naming this process (making a link fails when one exists; mkdir here does not)
     if ! ln -s $$ /tmp/rb-op.lock 2>/dev/null; then
         lp=$(readlink /tmp/rb-op.lock 2>/dev/null)
@@ -207,15 +225,16 @@ mount|mount-storage) ;;
         fi
         rm -rf /tmp/rb-op.lock; ln -s $$ /tmp/rb-op.lock || exit 75
     fi
+    sdcard_follow
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    rs_parts=""; STILL=""; trap 'bk_go; links_back; restore_open; unlock_parts; super_back; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    rs_parts=""; STILL=""; trap 'bk_go; links_back; restore_open; unlock_parts; super_back; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
 # (the screen, for the next one) cannot change this one halfway
 case $cmd in
 partition|install-item|install-zip|install-sysimg)
-    [ -r "$1" ] && cp "$1" /tmp/rb-op.lock.plan && set -- /tmp/rb-op.lock.plan ;;
+    [ -r "$1" ] && sed "s#=/sdcard/#=$_si/#" "$1" > /tmp/rb-op.lock.plan && set -- /tmp/rb-op.lock.plan ;;
 esac
 [ "$cmd" = mount ] || [ "$cmd" = mount-storage ] || rm -f $CX
 : > $ST; echo "== rb-do $cmd $* ($(date))" >> $LOG

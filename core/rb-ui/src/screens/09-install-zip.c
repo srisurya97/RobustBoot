@@ -60,11 +60,12 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
 static bool inst_keep_boot = true, inst_wipe, inst_reboot;
 /* what a package installs: an index into the system-type catalogue (os-types.conf); ZK_OTHER: none of them */
 #define ZK_OTHER (-1)
-static int ZK_ANDROID = -9, ZK_HYBRIS = -9, ZK_UT = -9;
+static int ZK_ANDROID = -9, ZK_HYBRIS = -9, ZK_UT = -9, ZK_LINUX = -9;
 static void zk_init(void) {
     ZK_ANDROID = rb_ostype_id("android");
     ZK_HYBRIS = rb_ostype_id("hybris");
     ZK_UT = rb_ostype_id("ubuntu-touch");
+    ZK_LINUX = rb_ostype_id("linux");   /* one partition, written as an image: installing over it erases it */
 }
 static const char *zk_name(int zk) {
     const rb_ostype *T;
@@ -119,7 +120,7 @@ static int rom_vs(int i) {
     size_t n = strcspn(a, " "), m = strcspn(b, " ");
     return n == m && !strncasecmp(a, b, n) ? ROM_SAME : ROM_OTHER;
 }
-static bool zk_updates(int zk, int i) { return zk_same(zk, BOOTS[i].kind) && (zk != ZK_ANDROID || rom_vs(i) == ROM_SAME); }
+static bool zk_updates(int zk, int i) { return zk_same(zk, BOOTS[i].kind) && zk != ZK_LINUX && (zk != ZK_ANDROID || rom_vs(i) == ROM_SAME); }
 typedef struct {
     int zk;                       /* what the zip installs */
     bool replace, ok, bootpart;   /* another kind than the target; it fits; the target is the one in boot */

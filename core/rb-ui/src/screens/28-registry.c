@@ -255,7 +255,7 @@ static lv_obj_t *build_bi_delete(void) {
     char t[300], a[24];
     lv_obj_t *c = card(s);
     text(c, b->name, &lv_font_montserrat_28, C_TEXT);
-    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", b->kind, b->where);
+    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", item_os(b), b->where);
     wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
     if (!rb_in_boot() && !item_own_parts(b->id)) {
         wrap_text(c, "It is in the boot partition: the phone starts it. Install RobustBoot to the boot partition "

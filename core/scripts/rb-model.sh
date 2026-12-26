@@ -167,6 +167,7 @@ fi
 for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card usb:$STORAGE_USB:USB\ drive; do
     kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
     echo "storage=$name|$path|$kind"
+    [ -n "$path" ] && [ $kind = internal ] && echo "storage=Data|/data|data"   # all of userdata, from its top
 done
 # the other installed Androids' internal storage (rb-do.sh unlock-data)
 while IFS='|' read -r od _ _ nm; do
@@ -282,6 +283,7 @@ for it in $ITEMS/*/item; do
     echo "bootimg=$id|$d/boot.img"
     [ -n "$(v rom)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
+    [ -n "$(v os)" ] && echo "bootos=$id|$(v os)"   # what a Linux calls itself (its os-release)
 done
 echo "bootmenu_show=$(get_set bootmenu_show always)"
 echo "bootmenu_wait=$(get_set bootmenu_wait 30)"

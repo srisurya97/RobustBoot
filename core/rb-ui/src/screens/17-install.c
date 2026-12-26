@@ -76,7 +76,7 @@ static lv_obj_t *build_install_one(void) {
         inst_into = INTO_NEW;
         if (phone_fits) inst_into = INTO_PHONE;
         for (int i = 0; i < nboots; i++)
-            if (strcmp(BOOTS[i].id, "new") && zk_same(zk, BOOTS[i].kind)) { inst_into = i; break; }
+            if (strcmp(BOOTS[i].id, "new") && zk_same(zk, BOOTS[i].kind) && zk != ZK_LINUX) { inst_into = i; break; }
         inst_phone = inst_into == INTO_PHONE;
         if (inst_into >= 0) inst_target = inst_into;
         inst_fmt_data = inst_into == INTO_PHONE;
@@ -95,6 +95,7 @@ static lv_obj_t *build_install_one(void) {
     lv_obj_set_flex_grow(zn, 1);
     lv_obj_set_width(zn, 1);
     on_tap(small_button(zr, "Change", C_ACCENT), SCR_ADD);
+    if (zk != ZK_OTHER) text(h, zip_os(zk), &lv_font_montserrat_28, C_TEXT);   /* which system it is */
     wrap_text(h, need ? how : "RobustBoot cannot tell what this zip installs.", &lv_font_montserrat_20, C_MUTED);
 
     /* Into */
@@ -155,7 +156,7 @@ static lv_obj_t *build_install_one(void) {
     }
 
     /* the name, for a system that is made now */
-    if (inst_into < 0 || (zk == ZK_ANDROID && !zk_updates(zk, inst_into))) {
+    if (inst_into < 0 || ((zk == ZK_ANDROID || zk == ZK_LINUX) && !zk_updates(zk, inst_into))) {
         lv_obj_t *nc = card(s);
         lv_obj_t *nr = row(nc, 12);
         lv_obj_t *col = column(box(nr, C_CARD, 0), 2);
