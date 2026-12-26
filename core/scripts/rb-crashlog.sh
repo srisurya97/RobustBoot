@@ -6,7 +6,8 @@ P=/sys/fs/pstore; D=/cache/robustboot/kernel-logs; BB=/rb/bin/busybox
 grep -q " /cache " /proc/mounts || exit 0
 c=$(ls $P/console-ramoops* 2>/dev/null | head -1); [ -s "$c" ] || exit 0
 v=$(grep -aom1 'Linux version [^ ]*' "$c" | cut -d' ' -f3)
-own=""; case "$v" in *RobustBoot*) own=1 ;; "") v=unknown ;; esac
+# RobustBoot itself, not a system whose kernel has its name in the version too: that one names the disk it starts from
+own=""; case "$v" in *RobustBoot*) grep -am1 'Kernel command line:' "$c" | grep -q ' root=' || own=1 ;; "") v=unknown ;; esac
 n=$(ls $D 2>/dev/null | sed -n 's/^\([0-9]*\)-.*/\1/p' | sort -n | tail -1)
 n=$(printf '%04d' $(( $(echo "${n:-0}" | sed 's/^0*//;s/^$/0/') + 1 )))
 end="stopped without a word (crash, watchdog or power)"; k=""

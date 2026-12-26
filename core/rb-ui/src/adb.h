@@ -42,6 +42,7 @@ int rb_adb_disconnect(const rb_adb_peer *p);      /* close one network connectio
  * adb port, and cuts the ones it already has. Allow removes the rule; switching wireless off clears all.
  * Without iptables, blocked connections are still cut whenever rb_adb_read() sees them, but a client that
  * redials fast can slip a command in between two looks. */
+void rb_adb_guard(bool on);                    /* adb's port closed to programs on the phone itself */
 void rb_adb_block(const char *addr);
 void rb_adb_allow(const char *addr);
 

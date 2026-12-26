@@ -429,6 +429,7 @@ static void sel_delete_cb(lv_event_t *e) {
     memset(ticked, 0, sizeof ticked);
     if (ok) { op_run(SCR_FILES, "delete-list", NULL); op_quick = true; }
 }
+static bool pick_card(lv_obj_t *s);   /* 27b-addon.c: a folder is being chosen for an add-on */
 static lv_obj_t *build_files(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "files", SCR_STORAGE);
@@ -439,7 +440,7 @@ static lv_obj_t *build_files(void) {
     memset(sel_boxes, 0, sizeof sel_boxes);
     if (!st) { wrap_text(s, "No storage is mounted.", F_ROW, C_MUTED); return s; }
     if (!sel_mode) stor_buttons(s);
-    if (nclip) clip_card(s, st);
+    if (!sel_mode && !pick_card(s) && nclip) clip_card(s, st);
 
     lv_obj_t *pb = row(s, 14);
     char t[600];

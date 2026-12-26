@@ -214,7 +214,10 @@ static void install_phone_go(void) {
     finish_info(id, nm[0] ? nm : "Android");
 }
 static lv_obj_t *build_install_one(void);
+static bool addon_zip_now(void);           /* 27b-addon.c */
+static lv_obj_t *build_addon_add(void);
 static lv_obj_t *build_install(void) {
     if (!zip_chosen_now()) return build_add();   /* no package yet: pick one */
+    if (addon_zip_now()) return build_addon_add();
     return build_install_one();
 }

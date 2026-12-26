@@ -3,7 +3,7 @@ op_save_logs() {
     dir=$1; shift; say "title Save logs"; mkdir -p "$dir" || fail "cannot make $dir"
     for w in "$@"; do
         case $w in
-        rb) cp /tmp/rb-op.log /tmp/rb-ui.log /tmp/rb-model.err /tmp/recovery.log "$dir/" 2>/dev/null; say "ok RobustBoot" ;;
+        rb) cp /tmp/rb-op.log /tmp/rb-ui.log /tmp/rb-model.err /tmp/recovery.log /tmp/rb-boot.status /cache/robustboot/last-start "$dir/" 2>/dev/null; say "ok RobustBoot" ;;
         kernel) dmesg > "$dir/kernel.txt"; say "ok kernel" ;;
         logcat) logcat -d > "$dir/logcat.txt" 2>/dev/null; say "ok logcat" ;;
         pstore) cp /cache/robustboot/kernel-logs/*.gz "$dir/" 2>/dev/null && say "ok kept kernel logs: $(ls "$dir"/*.txt.gz | wc -l)"

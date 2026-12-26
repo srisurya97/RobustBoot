@@ -1,24 +1,35 @@
 # Add-ons: the standard, version 1
 
-**State, 2026-12-26:** the screen, the background and the talking are built and tried on a Redmi 4X with the browser. The zip, its
-install, the signature, the rights and the add-ons list are not built: until then RobustBoot only looks into `/tmp/addons`, which
-is empty after every start. The browser is the first add-on; the standard is made for any.
+**What RobustBoot 0.7.1 has of it:** `type=app` with the rights `screen`, `network`, `downloads` and `background`: packing, signature,
+install, tile, list, switching off, removing, and the sandbox it runs in. Everything marked *reserved* belongs to the standard but is
+not built: an add-on that asks for it is told "it needs a newer RobustBoot" and is not installed. The browser is the first add-on; the
+standard is made for any.
+
+## For the one who uses it
+| | How |
+|---|---|
+| get it in | copy the zip to the SD card, send it from a computer, or download it with the browser |
+| add it | **install**, choose the zip. RobustBoot sees that it is an add-on and shows what it is, who signed it, what it may do and where it will be kept; one button adds it |
+| open it | its tile on Home, which came by itself |
+| its page | hold the tile, or Settings, **add-ons**: open, on or off, where its downloads go, remove |
+| update it | add the newer zip the same way; it stays where it is, and so does the chosen folder |
+| remove it | its page, **remove**, tapped twice. What was downloaded stays |
 
 An add-on gives RobustBoot itself something it does not have, such as a browser. It is one zip, installed like any other.
 A Magisk module changes the installed Android ([MODULES.md](MODULES.md)); an add-on never does.
 
 ## Three rules
 1. **No partition is changed.** An add-on is files in a folder. Deleting the folder removes it completely.
-2. **An add-on is locked in.** It gets what it asks for in its list of rights and nothing else, signed or not.
+2. **An add-on runs in a sandbox.** It gets what it asks for in its list of rights and nothing else, signed or not.
 3. **RobustBoot works without it.** A broken add-on is switched off; it never stops the start, a backup or an install.
 
 ## Kinds
 | `type` | What it is | How it is used | Examples |
 |---|---|---|---|
 | `app` | a program with a screen | a tile on Home; may also open kinds of files | browser, PDF or video viewer |
-| `service` | a program without a screen | a switch in "add-ons"; off after every restart unless the user says otherwise | SSH server, sharing files with a computer |
-| `tools` | commands | in the Terminal, by name; not in RobustBoot's own scripts | `nano`, `rsync`, `htop` |
-| `data` | files, no program | RobustBoot reads them in the one form it knows for each `provides` | languages, keyboard layouts, fonts |
+| `service` (*reserved*) | a program without a screen | a switch in "add-ons"; off after every restart unless the user says otherwise | SSH server, sharing files with a computer |
+| `tools` (*reserved*) | commands | in the Terminal, by name; not in RobustBoot's own scripts | `nano`, `rsync`, `htop` |
+| `data` (*reserved*) | files, no program | RobustBoot reads them in the one form it knows for each `provides` | languages, keyboard layouts, fonts |
 
 Every kind has the same zip, signature, rights, place and screen. A new kind is a new row here, not a new format.
 
@@ -37,23 +48,23 @@ Every kind has the same zip, signature, rights, place and screen. A new kind is 
 | From | What |
 |---|---|
 | Magisk's modules | `key=value` text file with the same six fields, the `disable` file, the update file's fields |
-| Android's APEX | one read-only image in a zip, mounted as it is, checked by the kernel at every read |
+| Android's APEX | one read-only image in a zip, mounted as it is |
 | systemd's portable services | the image brings its own libraries and runs separated from the system |
 | Ubuntu Touch's updates | a detached GPG signature, checked by `gpgv`, which the image already has |
 
 ## The zip
 ```
-RobustBoot-Browser-1.0.zip
-├── addon.prop          what it is
+RobustBrowserLite-0.1.zip
+├── addon.prop          what it is, and the check value of addon.img
 ├── addon.prop.asc      the signature of addon.prop
 ├── addon.img           its files: one EROFS image, LZ4 or LZMA
-├── addon.verity        the check values of addon.img (dm-verity)
-├── icon.png            96 x 96, white on transparent (optional)
 ├── LICENSES/           the licences of everything in the image
-└── META-INF/com/google/android/update-binary    says "open this in RobustBoot 0.7.1 or newer", and stops
+└── META-INF/com/google/android/update-binary    says "open it in RobustBoot 0.7.1 or newer", and stops
 ```
-Only `addon.prop` is signed. It holds the root value of `addon.verity`, and that covers every block of `addon.img`: one small
-signature protects all of it, also after somebody changed the file on the SD card.
+Only `addon.prop` is signed. It holds the SHA-256 of `addon.img`, so one small signature protects all of it, also after somebody changed
+the file on the SD card: the image is copied into memory and checked there at every start, and runs from that copy. (Checking each
+block when it is read, dm-verity, would save the copy. An add-on of a few MB does not need it, and the copy lets the SD card go while
+it runs.)
 
 ## addon.prop
 ```
@@ -61,17 +72,16 @@ addon=1
 type=app
 id=browser
 name=browser
-version=1.0
+version=0.1
 versionCode=1
 author=srisurya
-description=Browse the web and download files
+description=pages and downloads
 arch=arm64
 minRobustBoot=0.7.1
-start=/usr/bin/rb-browser
+start=rbl-view
 rights=screen,network,downloads,background
-memory=800
-verity=<64 hex digits>
-updateJson=https://.../browser.json
+memory=1200
+sha256=<64 hex digits>
 ```
 | Field | Rule |
 |---|---|
@@ -82,34 +92,37 @@ updateJson=https://.../browser.json
 | `versionCode` | a whole number, higher with every release |
 | `arch` | `arm64` |
 | `minRobustBoot` | the oldest RobustBoot it runs on |
-| `start` | `app` and `service`: the program in the image |
-| `opens` | `app`, optional: endings of files it can open, such as `pdf,epub`; Files then offers it |
+| `start` | `app` and `service`: the program, as its path in the image |
+| `opens` | *reserved*, `app`: endings of files it can open, such as `pdf,epub`; Files then offers it |
 | `commands` | `tools`: the programs' paths in the image |
 | `provides` | `data`: what it holds, `language`, `keyboard` or `font` |
 | `rights` | from the table below; an unknown one: not installed |
-| `needs` | optional: what the phone must have, such as `kernel>=7.4` or `gpu`; missing: said before the install |
-| `memory` | MiB it may use at most; with less free, RobustBoot says so before it starts |
-| `verity` | the root value of `addon.verity`, SHA-256 |
-| `updateJson` | optional: a file with `version`, `versionCode`, `zipUrl`, `changelog`, read only when the user looks for updates |
+| `needs` | optional: what the phone must have, `kernel>=7.4` so far; missing: said before the install |
+| `memory` | MiB it may use at most; missing: half of the phone's |
+| `sha256` | of `addon.img`; written by the packing script |
+| `updateJson` | *reserved*: a file with `version`, `versionCode`, `zipUrl`, `changelog`, read only when the user looks for updates |
 
 ## Rights
 | Right | What it opens |
 |---|---|
 | `screen` | its picture inside RobustBoot's frame ("The screen", below), and the touches and keys on it |
 | `network` | going out to the network, not to RobustBoot's own ports (adb, the remote screen) |
-| `listen:<port>` | being reached from the network at this port; the screen shows it while it is on |
-| `downloads` | one folder on the storage the user chose, for what the user agreed to save; no other folder |
-| `background` | going on while another screen of RobustBoot is shown (below); without it the program pauses |
-| `pick` | files or a folder the user chooses each time in RobustBoot's own list, to read; writing back asks again |
-| `storage` | a folder of its own that stays; without it everything it writes is gone when it ends |
-| `gpu` | the graphics unit (`/dev/dri/renderD*`), no other device |
-| `sound` | playing sound; reserved until RobustBoot has it |
+| `listen:<port>` (*reserved*) | being reached from the network at this port; the screen shows it while it is on |
+| `downloads` | one folder the user chooses, for what the user agreed to save; the add-on knows it as `/downloads` and sees no other |
+| `background` | running in the background while another screen of RobustBoot is shown (below); without it the program pauses |
+| `pick` (*reserved*) | files or a folder the user chooses each time in RobustBoot's own list, to read; writing back asks again |
+| `storage` (*reserved*) | a folder of its own that stays; without it everything it writes is gone when it ends |
+| `gpu` (*reserved*) | the graphics unit (`/dev/dri/renderD*`), no other device |
+| `sound` (*reserved*) | playing sound, once RobustBoot has it |
 
 **There is no right for:** partitions and disks, files the user did not pick, the key and PIN of `/data`, saved Wi-Fi passwords, adb,
 flashing, restarting, other add-ons. They are not in its view at all.
 
-How: its own user id, its own mount, process, IPC and network view, `no_new_privs`, a system call filter, a memory limit, and a
-`/dev` with nothing but `null`, `zero`, `random`, `urandom` and `shm`.
+How ([core/rb-addon](../../core/rb-addon/rb-addon.c)): user ids of its own, its own view of files, processes, IPC and, without `network`,
+of the network; no way to gain rights, a list of system calls it may not make, limits for memory and processes, and a `/dev` with
+nothing but `null`, `zero`, `random`, `urandom` and `shm`. An add-on with `network` could reach RobustBoot's own ports from inside the
+phone, so while one runs the firewall closes adb's port for programs on the phone, and the remote screen refuses their connections.
+`tools/sim/addons.sh` starts an add-on that tries to get out, on a simulated phone.
 
 ## Signature
 | Found | What happens |
@@ -117,9 +130,8 @@ How: its own user id, its own mount, process, IPC and network view, `no_new_priv
 | signed with a key in RobustBoot | installed; "signed by ..." |
 | signed with another key, or not signed | a warning that says so; the user decides. The rights stay the same |
 | the signature or a check value does not fit | not installed: the file is damaged or was changed |
-| an update with another key than the installed one | a warning |
 
-The private key is never in a repository.
+The private key is never in a repository. The public ones RobustBoot knows are in `core/scripts/keys/addons.gpg`.
 
 ## So that add-ons last
 - **An add-on made for standard 1 keeps working** in every later RobustBoot that knows standard 1. Fields and rights are added, never
@@ -129,21 +141,23 @@ The private key is never in a repository.
 - Add-ons do not depend on each other: each brings what it uses. (Sharing one engine between several would save room, but one
   update could then break the others.)
 - The lines below only gain new ones; `addon=` in addon.prop says which standard they are from.
-- Making one needs no RobustBoot source: a folder, `addon.prop` and one script (`tools/addon/pack.sh`, to be written) that packs,
-  checks and signs, and an example for each kind.
+- Making one needs no RobustBoot source: a folder, `addon.prop` and one script (`tools/addon/pack.sh`) that packs,
+  checks and signs.
 
 ## On the phone
 ```
-RobustBoot/addons/<id>/     on the SD card or the internal storage: the zip's files, unpacked
-RobustBoot/addons/<id>/disable    switched off (an empty file)
-RobustBoot/addons/<id>/data/      only with the right "storage"
+/cache/robustboot/addons/<id>/       RobustBoot's own folder: there without an SD card, and it stays when caches are wiped
+<storage>/RobustBoot/addons/<id>/    or on the SD card, a USB drive or the internal storage
+    addon.prop  addon.prop.asc  addon.img
+    disable                          switched off (an empty file)
 ```
-- **Install**: room, `addon.prop`, signature, every check value; into `<id>.new`, then renamed. An update keeps `data/`.
-- **Start**: signature again, the image through `dm-verity`, then the program. Nothing starts by itself at power-up.
-- **It ends or hangs**: RobustBoot takes the screen back. After three failed starts in a row the add-on is switched off, with a note.
+RobustBoot suggests its own folder for a small add-on and a storage for a big one; the user can choose. The same add-on in two
+places: the first in this order counts.
+- **Install**: `addon.prop`, signature, room, check value; into a folder beside it, then renamed: a failed update leaves the old one.
+- **Start**: signature and check value again, from the copy in memory, then the program. Nothing starts by itself at power-up.
+- **It ends or hangs**: RobustBoot takes the screen back.
 - **Screens**: installing an `app` puts its tile on Home, removing it or switching it off takes it away. RobustBoot has no list of
-  known add-ons and no kept place for one: tiles stand after its own, by name, with the add-on's `name` and `description`; "add-ons" lists name, version, size, signature, rights;
-  on/off, update, remove. Without any add-on nothing of this is on Home.
+  known add-ons and no kept place for one: tiles stand after its own, by name, with the add-on's `name` and `description`; Without any add-on nothing of this is on Home.
 
 ## The screen
 The same for every `app`, drawn by RobustBoot, so that all of them look and work alike and none can pass for RobustBoot:
@@ -174,13 +188,14 @@ Lines of text: to the add-on on its standard input, from it on its standard outp
 
 | To the add-on | Meaning |
 |---|---|
-| `--frame <file> --size <w>x<h> --accent <rrggbb> [--white] [--downloads <folder>] --paced --framed` | what it is started with |
+| `--frame <file> --size <w>x<h> --accent <rrggbb> [--white] [--place <words>] [--downloads <folder>] --paced --framed` | what it is started with |
 | `touch <x> <y> <0 or 1>` | a finger, in the picture's own points |
 | `go <words>`, `type <field> <words>` | what was written on the keyboard, after `ask` or `edit` |
 | `back` | the bar's Back |
 | `shown` | the picture last named is on the screen: the other one is free to draw into |
 | `hide`, `show` | another screen is open, this one again |
-| `release`, `downloads <folder>` | close every file; the folder is there again |
+| `release` | close every file |
+| `place <words>`, `downloads <folder>` | the folder is there again, or it is another one: what it is called on the screen ("SD card, Download"), then its path |
 
 | To RobustBoot | Meaning |
 |---|---|
@@ -188,6 +203,8 @@ Lines of text: to the add-on on its standard input, from it on its standard outp
 | `ask <words>`, `edit <field> <1: hidden> <words>` | open the keyboard, with these words in it |
 | `loads <n> <percent> <name>` | busy with n things; `loads 0`: no longer |
 | `saved <right, wrong or unknown> <path>` | a file is complete, and how its checksum was |
+| `where <0 or 1>` | let the user choose the folder for downloads; 1: it was asked for one file, `keep` follows |
+| `keep <0 or 1>` | that folder for later files too, or only for this one |
 | `released`, `home` | all files are closed; leave this screen |
 
 Unknown lines are ignored, on both sides.
@@ -195,6 +212,6 @@ Unknown lines are ignored, on both sides.
 ## Open
 | Point | Why |
 |---|---|
-| WebKit's own sandbox inside ours | it makes namespaces of its own; our filter must allow just that |
 | the switch "start with RobustBoot" for a service | the only case where something runs before it is tapped; asks separately, never before the boot menu |
 | 4.19 | whether that kernel has all of it is not checked |
+| the kernel's own lock for ports (Landlock) | not in the kernel's settings yet; the firewall and the remote screen's own check do it until then |

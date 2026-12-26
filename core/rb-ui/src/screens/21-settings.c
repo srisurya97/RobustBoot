@@ -191,6 +191,7 @@ static void clock_settings(lv_obj_t *s) {
     tz_show();
 }
 
+static void addons_word(char *out, size_t n);   /* 27b-addon.c */
 static lv_obj_t *build_settings(void) {
     lv_obj_t *s = scroll_screen("settings", SCR_HOME);
     lv_obj_t *ab = row_box(s, C_CARD, R_CARD, 24);
@@ -205,6 +206,20 @@ static lv_obj_t *build_settings(void) {
     text(ab, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
     on_tap(ab, SCR_ABOUT);
     mark_control(ab);
+
+    lv_obj_t *xb = row_box(s, C_CARD, R_CARD, 24);
+    lv_obj_set_style_pad_all(xb, 24, 0);
+    lv_obj_set_style_pad_left(xb, 34, 0);
+    text(xb, RB_SYMBOL_ADDON, F_HEAD, C_ACCENT);
+    lv_obj_t *xc = column(box(xb, C_CARD, 0), 2);
+    lv_obj_set_size(xc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(xc, 1);
+    text(xc, "add-ons", F_BIG, C_TEXT);
+    char an[24]; addons_word(an, sizeof an);
+    text(xc, an, F_SMALL, C_MUTED);
+    text(xb, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
+    on_tap(xb, SCR_ADDONS);
+    mark_control(xb);
 
     lv_obj_t *lk = card(s);
     section(lk, "LOOK");
