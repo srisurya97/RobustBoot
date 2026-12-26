@@ -45,7 +45,7 @@ footer{display:flex;flex-wrap:wrap;gap:14px 36px;justify-content:space-between;p
 <div class="w hero"><div><h1>several systems. one phone.</h1>
 <p>RobustBoot is a recovery and boot menu. Install Android and Linux side by side, choose one when the phone starts, and keep backups of both.</p>
 <div class="row"><a class="btn p" href="https://github.com/srisurya97/RobustBoot/releases/tag/v0.7-mainline-7.4">download 0.7</a><a class="btn" href="#get">how to install</a></div>
-<p class="note">A test version for <a href="#phones">supported phones</a>.</p></div>
+<p class="note">For <a href="#phones">supported phones</a>.</p></div>
 <div class="phones"><div class="ph"><img src="img/boot-menu.webp" width="720" height="1280" alt="Boot menu with LineageOS and Ubuntu Touch"></div><div class="ph"><img src="img/home.webp" width="720" height="1280" alt="RobustBoot's home screen: systems, install, backup, storage, modules, ADB, wipe"></div></div></div>
 
 <section class="w"><h2>what you can do</h2><div class="three">
@@ -75,14 +75,14 @@ footer{display:flex;flex-wrap:wrap;gap:14px 36px;justify-content:space-between;p
 <p style="margin-top:20px">The list describes santoni; on ugg some parts can differ. <a href="https://github.com/srisurya97/RobustBoot/issues">Tell us what you see</a>.</p></section>
 
 <section class="w" id="get"><h2>install it</h2>
-<p style="margin-top:18px">Look up your phone in <a href="#phones">supported phones</a> first. Back up what you need; it is at your own risk.</p>
+<p style="margin-top:18px">Look up your phone in <a href="#phones">supported phones</a> first. Back up what you need: unlocking the bootloader erases the phone.</p>
 <ol>
 <li><p>Unlock the bootloader. Hold volume down and power, then connect a computer that has fastboot.</p><div class="cmd"><code>fastboot devices</code><button type="button">copy</button></div></li>
 <li><p>Start it from memory. It writes nothing by itself.</p><div class="cmd"><code>fastboot boot robustboot-mi8937-0.7-mainline-7.4.img</code><button type="button">copy</button></div></li>
 <li><p>Screen and touch work? Then flash it to keep it. For the boot menu, start it and tap install where it says it is not in boot yet.</p><div class="cmd"><code>fastboot flash recovery robustboot-mi8937-0.7-mainline-7.4.img</code><button type="button">copy</button></div></li>
 </ol></section>
 
-<section class="w"><div class="ut"><div><h2>try it with Ubuntu Touch</h2><p>Ubuntu 26.04 in a zip that RobustBoot installs beside Android. A first test version, not for daily use.</p></div><a class="btn" href="/RobustOS-UbuntuTouch/">see Ubuntu Touch</a></div></section>
+<section class="w"><div class="ut"><div><h2>add Ubuntu Touch</h2><p>Ubuntu 26.04 in a zip that RobustBoot installs beside Android.</p></div><a class="btn" href="/RobustOS-UbuntuTouch/">see Ubuntu Touch</a></div></section>
 
 <section class="w" id="know"><h2 style="margin-bottom:30px">good to know</h2>
 <details><summary>Which image should I take?</summary><p>The one with Linux 7.4: it is faster. If something does not work, try <a href="https://github.com/srisurya97/RobustBoot/releases/tag/v0.7-android-4.19">the one with Android's 4.19 kernel</a>.</p></details>
@@ -92,7 +92,7 @@ footer{display:flex;flex-wrap:wrap;gap:14px 36px;justify-content:space-between;p
 <details><summary>Is it safe to leave wireless adb on?</summary><p>No. It asks for no key, so anyone on the same network can control the phone while it is on.</p></details>
 <details><summary>How do I report a problem?</summary><p><a href="https://github.com/srisurya97/RobustBoot/issues">Open an issue</a> with your phone and what happened. Send logs privately: they hold your serial number and Wi-Fi addresses.</p></details>
 </section></main>
-<footer class="w"><span>Built by srisurya. Thanks to @adiyat580 for testing. Screens show example data.</span><div><a href="/">Robust</a><a href="#phones">supported phones</a><a href="#hardware">hardware</a><a href="https://github.com/srisurya97/RobustBoot#readme">all features</a><a href="/RobustBoot-linux/">kernel</a><a href="https://github.com/srisurya97/RobustBoot/blob/main/LICENSE">GPL-2.0</a></div></footer>
+<footer class="w"><span>Built by srisurya. Thanks to @adiyat580. Screens show example data.</span><div><a href="/">Robust</a><a href="#phones">supported phones</a><a href="#hardware">hardware</a><a href="https://github.com/srisurya97/RobustBoot#readme">all features</a><a href="/RobustBoot-linux/">kernel</a><a href="https://github.com/srisurya97/RobustBoot/blob/main/LICENSE">GPL-2.0</a></div></footer>
 <script>{
 const $=s=>document.querySelectorAll(s);
 /* the 49 entries of santoni's table; these 13 are not locked */
