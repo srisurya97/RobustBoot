@@ -204,17 +204,17 @@ static lv_obj_t *build_boot(void) {
     lv_obj_set_flex_grow(add, 1);
     lv_obj_set_width(add, 1);
     on_pick(add, SCR_ADD, &add_back, SCR_BOOT);
-    lv_obj_t *show = button(ar, "show the menu", C_CARD, C_TEXT, 88);
+    lv_obj_t *show = button(ar, "show boot menu", C_CARD, C_TEXT, 88);
     lv_obj_set_flex_grow(show, 1);
     lv_obj_set_width(show, 1);
     on_tap(show, SCR_BOOTMENU);
 
     lv_obj_t *p = card(s);
     section(p, "at power-up");
-    cycle_row(p, "show the menu", &BM_SHOW);
+    cycle_row(p, "boot menu", &BM_SHOW);
     cycle_row(p, "then start the default after", &BM_WAIT);
     setting_switch(p, "remember the last choice", NULL, "bootmenu_remember", 1);
-    wrap_text(s, "Just after power-up, hold Volume Up for this menu or Volume Down for RobustBoot. A system "
+    wrap_text(s, "Just after power-up, hold Volume Up for the boot menu or Volume Down for RobustBoot. A system "
               "starts from memory: RobustBoot in boot and in recovery stays as it is.", F_SMALL, C_MUTED);
 
     lv_obj_t *uc = card(s);

@@ -253,7 +253,7 @@ static lv_obj_t *build_bootmenu(void) {
         menu_clock_tick(menu_clock);
     }
 
-    lv_obj_t *mt = text(s, "start", F_TITLE, C_TEXT);
+    lv_obj_t *mt = text(s, "boot menu", F_TITLE, C_TEXT);
     (void)mt;
     lv_obj_t *of[8] = {NULL};
     for (int i = 0; i < nboots; i++) of[i] = boot_card(s, i, SCR_BOOTING);
@@ -288,13 +288,13 @@ static lv_obj_t *build_bootmenu(void) {
 
     spacer(s);
     lv_obj_t *br = row(s, 12);
-    lv_obj_t *rb = button(br, "RobustBoot", C_CARD, C_TEXT, 96);
+    lv_obj_t *rb = button(br, "open RobustBoot", C_CARD, C_TEXT, 96);
     lv_obj_set_flex_grow(rb, 1);
     on_tap(rb, SCR_HOME);
     lv_obj_t *po = button(br, LV_SYMBOL_POWER "  power off", C_CARD, C_TEXT, 96);
     lv_obj_set_flex_grow(po, 1);
     lv_obj_add_event_cb(po, reboot_cb, LV_EVENT_CLICKED, (void *)"shutdown,");
-    lv_obj_t *hint = text(s, "volume keys move, power starts", F_SMALL, C_MUTED);
+    lv_obj_t *hint = text(s, "tap a system to start it, or volume keys + power", F_SMALL, C_MUTED);
     lv_obj_set_width(hint, LV_PCT(100));
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
 
