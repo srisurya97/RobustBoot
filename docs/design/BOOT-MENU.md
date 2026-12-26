@@ -135,7 +135,13 @@ So a second Android needs a partition of its own for those logical partitions, o
 - Each disk is drawn to scale, with the system that uses each partition. Protected and identity partitions cannot be chosen.
 - Before a change the table is saved. Afterwards every other entry is compared byte for byte.
 - **The phone's own disk keeps its table without holes.** Qualcomm's first boot stage stops reading at the first empty entry, and
-  the phone no longer starts (santoni, 2026-12-16). Only the last entries can be removed; others are emptied and kept.
+  the phone no longer starts (santoni, 2026-12-16). So **unallocate** closes the
+  gap: the entries after a removed one move up in the table (their number changes, not their place). Only partitions
+  RobustBoot made move, since systems find them by name; the phone's own keep their numbers and are emptied instead.
+- **Resize** takes unallocated space on both sides. After the partition: only its end changes. Before it: its bytes are
+  copied to a partition made there (`rb_move`), read back and compared; then one write of the table gives it the new
+  place. Until then the old one is whole. Its files need as much space before it as it is large; an ext4 one is first
+  made smaller if its files allow it.
 - A partition made smaller or larger keeps its files, or is formatted:
 
 | File system | Files kept when made smaller? | How |
