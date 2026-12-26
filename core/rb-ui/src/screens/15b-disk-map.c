@@ -200,13 +200,13 @@ static lv_obj_t *build_parts(void) {
             lv_obj_t *nr = row(b, 10);
             if (p->gap) text(nr, LV_SYMBOL_PLUS, F_SMALL, C_GREEN);
             else dot(nr, col);
-            lv_obj_t *n = text(nr, p->gap ? "unallocated" : pname(p), F_SMALL, p->gap ? C_GREEN : C_TEXT);
+            lv_obj_t *n = text(nr, p->gap ? "free" : pname(p), F_SMALL, p->gap ? C_GREEN : C_TEXT);
             lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
             lv_obj_set_size(n, 1, lv_font_get_line_height(F_SMALL));
             lv_obj_set_flex_grow(n, 1);
             text(b, a, F_SMALL, C_TEXT);
             int first;
-            const char *who = p->gap ? "free" : part_users(p->name, &first) == 1 ? BOOTS[first].name :
+            const char *who = p->gap ? "unallocated" : part_users(p->name, &first) == 1 ? BOOTS[first].name :
                               p->fs[0] ? p->fs : "no filesystem";
             lv_obj_t *w = text(b, who, F_TINY, th_mix(C_CARD, C_TEXT, 85));
             lv_label_set_long_mode(w, LV_LABEL_LONG_DOT);

@@ -371,7 +371,7 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
     # Not a critical or identity one, not one a system uses, and on a disk with the phone's own partitions (the
     # internal eMMC: the bootloader knows them by name) only one RobustBoot made.
     pn=$1; d=$(dev_of $pn) || fail "no partition $pn"
-    say "title Delete partition $pn"; self_part "$pn" table
+    say "title Unallocate $pn"; self_part "$pn" table
     [ "$pn" = cache ] && fail "cache holds RobustBoot's systems list and settings: it stays"
     [ "$(class_of $pn)" = other ] || fail "$pn is critical: the phone needs it"
     for it in $ITEMS/*/item; do
@@ -382,6 +382,6 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
     disk=$(disk_of $d)
     say "step Removing $pn"
     part_delete $disk "" $pn
-    say "done $pn is deleted; its space is unallocated"
+    say "done $pn is gone; its space is unallocated"
 }
 

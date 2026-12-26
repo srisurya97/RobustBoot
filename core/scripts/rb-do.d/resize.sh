@@ -74,7 +74,7 @@ move_front() {
         fi
         say "ok"
         printf 'disk=%s\nnew=rb_move %s none after=%s\n' $disk $((len * 512)) $prev > /tmp/rb-move.plan
-        part_apply /tmp/rb-move.plan
+        say "step Making room for the copy"; ( say() { case $1 in title*|ok*) ;; esac; echo "[$(date +%T)]    $*" >> $LOG; }; part_apply /tmp/rb-move.plan ) || exit 1
         num=$(cat /sys/class/block/$b/partition)   # part_apply has its own num
         t=$(dev_of rb_move) || fail "no partition rb_move"; tb=$(basename $t)
         [ "$(cat /sys/class/block/$tb/start)" = $front ] && [ "$(cat /sys/class/block/$tb/size)" -ge $len ] || { move_drop; fail "the room before it is too small (nothing changed)"; }

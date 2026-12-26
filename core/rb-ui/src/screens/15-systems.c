@@ -181,7 +181,7 @@ static lv_obj_t *build_part_resize(void) {
     }
     int first;
     if (part_users(p->name, &first)) {
-        snprintf(t, sizeof t, "%s uses it: resize it only if that system's files fit (or after formatting it).",
+        snprintf(t, sizeof t, "%s uses it.",
                  BOOTS[first].name);
         wrap_text(h, t, F_TINY, C_AMBER);
     }
