@@ -87,11 +87,25 @@ static uint64_t keep_min(const rb_dpart *p, bool keep) {
 #define RS_STEP (64ull << 20)
 static int rs_steps = -1, rs_fs;   /* rs_steps: the new size in 64 MiB steps (-1: its current size) */
 static bool rs_keep = true;
-static lv_obj_t *rs_lbl;
+static lv_obj_t *rs_lbl, *rs_note;
 static uint64_t rs_free_after(int i) {
     const rb_dpart *p = &DK.part[i];
     if (i + 1 < DK.nparts && DK.part[i + 1].gap && DK.part[i + 1].disk == p->disk) return DK.part[i + 1].bytes;
     return 0;
+}
+/* The unallocated space right before it: used when what is after it is not enough. The partition then starts there and
+ * its files are copied, which needs room for the copy beside the old one (rb-do.sh move_front): as much as it is large;
+ * ext4 is first made as small as its files allow. */
+static uint64_t rs_free_before(int i, bool keep) {
+    const rb_dpart *p = &DK.part[i];
+    if (i < 2 || !DK.part[i - 1].gap || DK.part[i - 1].disk != p->disk || DK.part[i - 2].disk != p->disk || !DK.part[i - 2].name[0]) return 0;
+    uint64_t g = DK.part[i - 1].bytes;
+    if (!keep || g >= p->bytes) return g;
+    char fs[16];
+    bool meta;
+    uint64_t used;
+    fsinfo(p, fs, sizeof fs, &meta, &used);
+    return !strcmp(fs, "ext4") && used && used + used / 8 + RS_STEP <= g ? g : 0;
 }
 static const char *rs_why(const rb_dpart *p) {
     if (!strcmp(p->name, "cache")) return "it holds RobustBoot's systems list and settings";
@@ -113,13 +127,16 @@ static void rs_text(const rb_dpart *p, uint64_t nb) {
     else if (nb < p->bytes) { rb_human_size(p->bytes - nb, c, sizeof c); snprintf(t, sizeof t, "%s " LV_SYMBOL_RIGHT " %s, %s freed", a, b, c); }
     else { rb_human_size(nb - p->bytes, c, sizeof c); snprintf(t, sizeof t, "%s " LV_SYMBOL_RIGHT " %s, %s added", a, b, c); }
     if (rs_lbl) lv_label_set_text(rs_lbl, t);
+    if (rs_note) lv_label_set_text(rs_note, nb <= p->bytes + rs_free_after(rs_part) ? "" : rs_keep ?
+        "It moves to the start of the space before it: its files are copied there and compared first, which takes some minutes. "
+        "If the phone goes off meanwhile, nothing is lost." : "It moves to the start of the space before it.");
 }
-static uint64_t rs_bytes(const rb_dpart *p) { return rs_steps < 0 ? p->bytes : (uint64_t)rs_steps * RS_STEP; }
+static uint64_t rs_max;   /* the slider at its end: all of the room, not only whole steps */
+static uint64_t rs_bytes(const rb_dpart *p) { return rs_steps < 0 ? p->bytes : (uint64_t)(rs_steps + 1) * RS_STEP > rs_max ? rs_max : (uint64_t)rs_steps * RS_STEP; }
 static void rs_slide(lv_event_t *e) {
     if (rs_part < 0) return;
     const rb_dpart *p = &DK.part[rs_part];
     rs_steps = lv_slider_get_value(lv_event_get_target(e));
-    if ((uint64_t)rs_steps * RS_STEP > p->bytes + rs_free_after(rs_part)) rs_steps = -1;
     rs_text(p, rs_bytes(p));
 }
 static void rs_redraw(lv_event_t *e) { (void)e; lv_async_call(go_now, (void *)(intptr_t)SCR_PART_RESIZE); }
@@ -140,7 +157,7 @@ static lv_obj_t *build_part_resize(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "resize", SCR_PARTS);
     rb_disks_load(&DK, live);
-    rs_lbl = NULL;
+    rs_lbl = rs_note = NULL;
     if (rs_part < 0 || rs_part >= DK.nparts || DK.part[rs_part].gap)   /* previews: the first named partition with room after */
         for (int i = 0; i < DK.nparts; i++)
             if (!DK.part[i].gap && !rs_why(&DK.part[i])) { rs_part = i; if (rs_free_after(i)) break; }
@@ -171,8 +188,8 @@ static lv_obj_t *build_part_resize(void) {
     char w[160];
     bool kok = keep_ok(p, w, sizeof w);
     bool keep = rs_keep && kok;
-    uint64_t fa = rs_free_after(rs_part);
-    uint64_t mx = p->bytes + fa, mn = keep ? keep_min(p, true) : RS_STEP;
+    uint64_t fa = rs_free_after(rs_part), fb = rs_free_before(rs_part, keep), fb0 = rs_free_before(rs_part, false);
+    uint64_t mx = p->bytes + fa + fb, mn = keep ? keep_min(p, true) : RS_STEP;
     if (mn > p->bytes) mn = p->bytes;
     lv_obj_t *c = card(s);
     text(c, "new size", F_ROW, C_TEXT);
@@ -185,11 +202,18 @@ static lv_obj_t *build_part_resize(void) {
         lv_slider_set_value(sl, rs_steps < 0 ? (int)(p->bytes / RS_STEP) : rs_steps, LV_ANIM_OFF);
         lv_obj_add_event_cb(sl, rs_slide, LV_EVENT_VALUE_CHANGED, NULL);
     }
-    rs_text(p, rs_bytes(p));
+    if (rs_steps > smax) rs_steps = smax;
+    rs_max = mx;
+    char bf[32];
     rb_human_size(fa, a, sizeof a);
-    snprintf(t, sizeof t, fa ? "Smaller frees space after it; larger takes the %s unallocated right after it." :
-             "Smaller frees space after it. Larger needs unallocated space right after it (there is none).", a);
-    wrap_text(c, t, F_TINY, C_MUTED);
+    rb_human_size(fb0, bf, sizeof bf);
+    if (fa + fb0) snprintf(t, sizeof t, "Unallocated beside it: %s before, %s after. Slide right to take it, left to free some of this one.", fb0 ? bf : "nothing", fa ? a : "nothing");
+    else snprintf(t, sizeof t, "Nothing unallocated beside it, so it can only be made smaller. To make it larger, first tap "
+                  "the partition next to it and unallocate that one.");
+    wrap_text(c, t, F_SMALL, C_MUTED);
+    if (fb0 && !fb) wrap_text(c, "The space before it is too small to copy its files into: it can be used only when it is formatted.", F_SMALL, C_AMBER);
+    rs_note = wrap_text(c, " ", F_SMALL, C_AMBER);
+    rs_text(p, rs_bytes(p));
     lv_obj_t *k = card(s);
     if (kok) {
         lv_obj_t *r = flag_switch(k, "keep its files", w, &rs_keep);

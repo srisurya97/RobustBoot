@@ -114,9 +114,18 @@ t "resize userdata 600 -> 300 MiB, files kept, while mounted" $D resize-part use
 printf 'disk=%s\nnew=super9 104857600 ext4\nnew=data9 rest f2fs\n' $RBDISK > /tmp/plan; t "two new partitions after it" $D partition /tmp/plan; c "  both there: $(G)" '[ -b $(readlink -f $BY/super9) ] && [ -b $(readlink -f $BY/data9) ]'
 umount $BY/data9 2>/dev/null; mkdir -p /tmp/s8; mount $BY/data9 /tmp/s8; cp /tmp/t.zip /tmp/s8/rom.zip; printf 'disk=%s\nzip=/tmp/s8/rom.zip\nshrink=data9 104857600 ext4\n' $RBDISK > /tmp/plan2; WANT=no t "a plan that would erase the ROM file's own partition: refused" $D partition /tmp/plan2; c "  the file is there" '[ -s /tmp/s8/rom.zip ]'; umount /tmp/s8
 mkdir -p /tmp/s9; mount $BY/super9 /tmp/s9; c "  mounted" 'grep -q /tmp/s9 /proc/mounts'
-WANT=no t "delete super9 (before the last): refused, no hole" $D part-delete super9
-umount /tmp/s9 2>/dev/null; mount $BY/data9 /tmp/s9; t "delete data9 while mounted" $D part-delete data9; c "  unmounted and gone: $(G)" '! grep -q /tmp/s9 /proc/mounts && [ ! -e $BY/data9 ]'
-t "delete super9, the last now" $D part-delete super9
+sed -i '/^data9$/d' /cache/robustboot/made; WANT=no t "delete super9, one RobustBoot did not make after it: refused" $D part-delete super9; echo data9 >> /cache/robustboot/made   # not mounted meanwhile: off the list, the write guard closes it
+umount /tmp/s9; mount $BY/data9 /tmp/s9; for i in $(seq 1 60); do head -c $((i * 7000)) /dev/urandom > /tmp/s9/r$i; done; (cd /tmp/s9 && sha256sum r* > /tmp/s9.sum)
+S9() { mount $BY/data9 /tmp/s9 && (cd /tmp/s9 && sha256sum -c /tmp/s9.sum >/dev/null) && umount /tmp/s9; }
+nohole() { sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ {n++; if ($1 != n) bad = 1} END {exit bad}'; }
+d9=$(size data9); e9=$(cat /sys/class/block/$(basename $(readlink -f $BY/data9))/start)
+t "delete super9, in the middle of the table, data9 mounted" $D part-delete super9; c "  no hole, data9 at its old place with its files: $(G)" 'nohole && [ ! -e $BY/super9 ] && [ $(size data9) = $d9 ] && [ $(cat /sys/class/block/$(basename $(readlink -f $BY/data9))/start) = $e9 ] && S9'
+if [ $d9 -gt 100 ]; then WANT=no t "f2fs, more in it than fits before it, files kept: refused" $D resize-part data9 $(( (d9 + 90) * 1048576 )) keep; c "  as it was" '[ ! -e $BY/rb_move ] && S9'; fi
+t "make data9 80 MiB, ext4" $D resize-part data9 83886080 ext4; mount $BY/data9 /tmp/s9; for i in $(seq 1 60); do head -c $((i * 7000)) /dev/urandom > /tmp/s9/r$i; done; (cd /tmp/s9 && sha256sum r* > /tmp/s9.sum)
+t "grow it over the room after and before it, files kept, mounted" $D resize-part data9 $(( (d9 + 90) * 1048576 )) keep; c "  it moved, $(size data9) MiB, all files unchanged: $(G)" 'nohole && [ $(size data9) = $((d9 + 90)) ] && [ $(cat /sys/class/block/$(basename $(readlink -f $BY/data9))/start) -lt $e9 ] && S9 && [ ! -e $BY/rb_move ] && ! grep -q rb_move /cache/robustboot/made'
+$D part-delete data9 >/dev/null 2>&1; printf 'disk=%s\nnew=gap9 62914560 none\nnew=data9 125829120 ext4\n' $RBDISK > /tmp/plan; $D partition /tmp/plan >/dev/null 2>&1; mount $BY/data9 /tmp/s9; for i in $(seq 1 40); do head -c $((i * 7000)) /dev/urandom > /tmp/s9/r$i; done; (cd /tmp/s9 && sha256sum r* > /tmp/s9.sum); umount /tmp/s9; $D part-delete gap9 >/dev/null 2>&1
+t "120 MiB of ext4 into 60 MiB before it and the room after" $D resize-part data9 $(( 230 * 1048576 )) keep; c "  $(size data9) MiB, all files unchanged" 'nohole && [ $(size data9) = 230 ] && S9'
+mount $BY/data9 /tmp/s9; t "delete data9 while mounted" $D part-delete data9; c "  unmounted and gone: $(G)" '! grep -q /tmp/s9 /proc/mounts && [ ! -e $BY/data9 ]'
 sleep 1; t "resize userdata back to 600 MiB, files kept" $D resize-part userdata 629145600 keep; sleep 1; mount $BY/userdata /tmp/ud; c "  $(size userdata) MiB, all files unchanged" '[ "$(cat /tmp/ud/f)" = mine ] && [ $(size userdata) = 600 ] && cd /tmp/ud && sha256sum -c /tmp/ud.sum && cd /'; cd /; umount /tmp/ud
 WANT=no t "resize system-critical sbl1 refused" $D resize-part sbl1 2097152 keep; WANT=no t "resize boot refused" $D resize-part boot 33554432 keep
 after=$(sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ && $1 < 48' | sha256sum); c "the other 47 table entries never changed" '[ "$before" = "$after" ]'

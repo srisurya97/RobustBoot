@@ -41,9 +41,10 @@ static const char *part_delete_why(const char *name) {
     if (k < 0) return "not found in the partition table";
     if (!strcmp(name, "boot") || !strcmp(name, "recovery")) return "it holds RobustBoot";
     /* The disk the phone starts from (it holds critical partitions): its table must keep no holes, since the boot
-     * stages stop reading it at the first empty entry. Only the last used entry may go (rb-do.sh checks it too). */
+     * stages stop reading it at the first empty entry. Those after a removed one move up in it (rb-do.sh part_delete),
+     * and only partitions RobustBoot made may move. */
     bool boot_disk = false;
-    int mine = -1, last = -1;
+    int mine = -1, last = -1;   /* last: the highest entry that stays where it is */
     for (int i = 0; i < DK.nparts; i++) {
         const rb_dpart *q = &DK.part[i];
         if (q->disk != k || q->gap) continue;
@@ -51,12 +52,12 @@ static const char *part_delete_why(const char *name) {
         const char *d = q->dev + strlen(q->dev);
         while (d > q->dev && d[-1] >= '0' && d[-1] <= '9') d--;
         int n = atoi(d);
-        if (n > last) last = n;
+        if (n > last && !made_by_rb(q->name)) last = n;
         if (!strcmp(q->name, name)) mine = n;
     }
     if (boot_disk && mine >= 0 && mine < last)
-        return "the phone starts from this disk, and a gap in its partition table stops it from starting. Only the "
-               "last partition in the table can be deleted here (format this one instead)";
+        return "the phone starts from this disk, and a gap in its partition table stops it from starting. This one is "
+               "before the phone's own partitions in the table (it can be formatted)";
     if (rb_hidden(name)) return "it is critical";
     char w[40];
     snprintf(w, sizeof w, " %s ", name);
@@ -72,7 +73,8 @@ static const char *part_delete_warn(const char *name) {
                "needs it: delete it only when every system has partitions of its own.";
     if (!strcmp(name, "userdata"))
         return "The phone's own Android keeps its apps and files here (/data). Everything in it is lost.";
-    return "Everything in it is lost; its space becomes free (green) for a new partition or a system.";
+    return "Everything in it is lost. Its space becomes unallocated (green). To give it to the partition before or "
+           "after it: tap that one, then resize. Or tap the green space for a new partition.";
 }
 
 /* A new partition in free space: name, size, filesystem. rb-do.sh partition makes it (table saved first). */
@@ -315,18 +317,20 @@ static lv_obj_t *build_part_sheet(void) {
         lv_obj_add_event_cb(wb, part_action_cb, LV_EVENT_CLICKED, (void *)"wipe-part");
         const char *why = part_delete_why(p->name);
         if (!why) {
-            lv_obj_t *db = button(r4, LV_SYMBOL_BACKSPACE " delete", C_CARD, C_RED, 68);
+            lv_obj_t *db = button(r4, LV_SYMBOL_BACKSPACE " unallocate", C_CARD, C_RED, 68);
             lv_obj_set_flex_grow(db, 1);
             lv_obj_set_width(db, 1);
             on_pick(db, SCR_PART_SHEET, &pdel_open, !pdel_open);
             if (pdel_open) {   /* armed: what it breaks, then a slide */
                 wrap_text(d, part_delete_warn(p->name), F_SMALL, C_AMBER);
-                slide_do(slide_to(d, "slide to delete it", C_RED), part_delete_go);
+                slide_do(slide_to(d, "slide to unallocate", C_RED), part_delete_go);
             }
         } else {
-            snprintf(t, sizeof t, "not deletable: %s", why);
+            snprintf(t, sizeof t, "it cannot be unallocated: %s", why);
             wrap_text(d, t, F_TINY, C_MUTED);
         }
+        if (!pdel_open) wrap_text(d, why ? "Resize: smaller, or larger into unallocated space beside it." :
+                                  "Unallocate: it goes and its space is free. Resize: a partition beside free space can take it.", F_SMALL, C_MUTED);
     }
     on_tap(button(d, "close", C_CARD2, C_TEXT, 88), SCR_PARTS);
     return s;
