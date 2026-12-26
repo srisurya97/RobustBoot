@@ -14,6 +14,7 @@ at_least() {   # version wanted: is it as new as that
 }
 unknown() { echo "it needs a newer RobustBoot ($1)"; }
 why_not() {   # the first thing that stops it, in words for the screen; nothing: it can be used
+    [ -e /proc/self/ns/user ] && [ -e /proc/self/ns/pid ] || { echo "add-ons need RobustBoot with Linux 7.4: this kernel cannot keep them in a sandbox"; return; }
     [ "$(val addon)" = 1 ] || { unknown "add-on standard $(val addon | cut -c1-8)"; return; }
     case $(val id) in ""|?|[!a-z]*|*[!a-z0-9-]*|?????????????????????????????????*) echo "its id is not a valid one"; return ;; esac
     [ -n "$(val name)" ] && [ -n "$(val version)" ] || { echo "it has no name or version"; return; }

@@ -213,5 +213,5 @@ Unknown lines are ignored, on both sides.
 | Point | Why |
 |---|---|
 | the switch "start with RobustBoot" for a service | the only case where something runs before it is tapped; asks separately, never before the boot menu |
-| 4.19 | whether that kernel has all of it is not checked |
+| Android's 4.19 kernel | not possible: no namespaces for users and processes, no mounts with ids of their own (Linux 5.12). RobustBoot has no add-ons tile there, and install says why |
 | the kernel's own lock for ports (Landlock) | not in the kernel's settings yet; the firewall and the remote screen's own check do it until then |
