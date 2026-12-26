@@ -9,7 +9,13 @@ static lv_obj_t *build_wipe(void) {
     text(f, "factory reset", F_BIG, C_TEXT);
     wrap_text(f, "Android's data and cache: apps, accounts, settings. Your files (internal storage), the SD card and the screen lock are kept.",
               F_SMALL, C_MUTED);
-    on_tap(button(f, LV_SYMBOL_TRASH "  factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
+    if (sys_on_data()) {   /* no Android data to reset */
+        char t[220];
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s lives in userdata, where Android's data would be: there is nothing to "
+                 "reset. To remove it, delete it in Systems.", sys_on_data());
+        wrap_text(f, t, F_SMALL, C_AMBER);
+        on_tap(button(f, LV_SYMBOL_LIST "  systems", C_CARD2, C_TEXT, 76), SCR_BOOT);
+    } else on_tap(button(f, LV_SYMBOL_TRASH "  factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
 
     lv_obj_t *c = card(s);
     text(c, "advanced wipe", F_BIG, C_TEXT);
@@ -67,7 +73,9 @@ static lv_obj_t *build_wipe_adv(void) {
     wipe_adv_row(c, W_DALVIK, "dalvik / ART cache", in ? "rebuilt at the next start" : "needs /data unlocked", in, all);
     wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, all);
     wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : "needs /data unlocked", in, all);
-    wipe_adv_row(c, W_INTERNAL, "internal storage", "everything: your files, apps and settings", true, false);
+    char it[120] = "everything: your files, apps and settings";
+    if (sys_on_data()) snprintf(it, sizeof it, LV_SYMBOL_WARNING "  erases %s, which lives there", sys_on_data());
+    wipe_adv_row(c, W_INTERNAL, "internal storage", it, true, false);
     wipe_adv_row(c, W_SD, "SD card", sd ? "everything on it, backups too" : "not there", sd, false);
     wipe_adv_row(c, W_USB, "USB drive", usb ? "everything on it" : "not there", usb, false);
     slide_do(slide_to(s, "slide to wipe", C_RED), wipe_adv_go);

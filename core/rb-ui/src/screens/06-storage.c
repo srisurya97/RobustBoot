@@ -24,7 +24,29 @@ static bool no_data_part(const rb_storage *st) {
     snprintf(p, sizeof p, "%s/userdata", rb_get("byname", "/dev/block/by-name"));
     return access(p, F_OK) != 0;
 }
+/* The system that lives in userdata itself (a Linux put there: "userdata:sys" in its entry), NULL if none: there is no
+ * internal storage then, and wiping it is wiping that system */
+static const char *sys_on_data(void) {
+    static char nm[64];
+    const char *v, *b;
+    for (int k = 0; (v = rb_get_n("bootuses", k)); k++) {
+        const char *q = strstr(v, "userdata:sys");
+        if (!q || (q[-1] != '|' && q[-1] != ',') || (q[12] && q[12] != ',')) continue;
+        size_t l = strcspn(v, "|");
+        snprintf(nm, sizeof nm, "%.*s", (int)l, v);
+        for (int i = 0; (b = rb_get_n("bootentry", i)); i++)   /* id|name|... */
+            if (!strncmp(b, v, l + 1)) snprintf(nm, sizeof nm, "%.*s", (int)strcspn(b + l + 1, "|"), b + l + 1);
+        return nm;
+    }
+    return NULL;
+}
 static const char *storage_reason(const rb_storage *st) {
+    if (!strcmp(st->kind, "internal") && sys_on_data()) {
+        static char t[200];
+        snprintf(t, sizeof t, "%s lives in this partition (userdata), so the phone has no internal storage. Use the SD card.",
+                 sys_on_data());
+        return t;
+    }
     if (no_data_part(st)) return "There is no userdata partition: internal storage is part of it. Make one from free "
                                  "space in Partitions, or install a system that makes its own.";
     if (!strcmp(st->kind, "internal")) return "/data is not mounted: Unlock shows why, and mounts it when it can.";
@@ -100,12 +122,13 @@ static lv_obj_t *build_storage(void) {
         bool all = !strcmp(st->kind, "data"), user = !strcmp(st->kind, "internal") && st->mounted;
         text(col, all ? "/data, everything in userdata" : user ? "/sdcard, your files" : st->path,
              F_SMALL, C_MUTED);
-        bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
+        bool gone = !st->mounted && no_data_part(st), os_in = !st->mounted && !strcmp(st->kind, "internal") && sys_on_data(),
+             locked = !st->mounted && !gone && !os_in && !strcmp(st->kind, "internal");
         const char *op = os_part(st), *lk = op ? files_locked_in(op) : !strcmp(st->kind, "internal") ? lockkind : NULL;
         bool files = st->mounted && lk;   /* mounted, the files still locked */
         busy = busy && !strcmp(st->kind, "internal");
         chip(r, busy ? LV_SYMBOL_REFRESH " unlocking" : files ? LV_SYMBOL_EYE_CLOSE " files locked" :
-             st->mounted ? LV_SYMBOL_OK " mounted" : gone ? "no partition" : locked ? "locked" : "not there",
+             st->mounted ? LV_SYMBOL_OK " mounted" : gone ? "no partition" : os_in ? "in use" : locked ? "locked" : "not there",
              busy ? C_ACCENT : files ? C_AMBER : st->mounted ? C_GREEN : locked ? C_AMBER : C_MUTED);
         if (busy) {
             wrap_text(c, "Opening /data with Android's own Keymaster. This takes about 20 seconds; the rest of RobustBoot "

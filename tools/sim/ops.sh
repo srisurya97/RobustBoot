@@ -127,6 +127,30 @@ $D part-delete data9 >/dev/null 2>&1; printf 'disk=%s\nnew=gap9 62914560 none\nn
 t "120 MiB of ext4 into 60 MiB before it and the room after" $D resize-part data9 $(( 230 * 1048576 )) keep; c "  $(size data9) MiB, all files unchanged" 'nohole && [ $(size data9) = 230 ] && S9'
 mount $BY/data9 /tmp/s9; t "delete data9 while mounted" $D part-delete data9; c "  unmounted and gone: $(G)" '! grep -q /tmp/s9 /proc/mounts && [ ! -e $BY/data9 ]'
 sleep 1; t "resize userdata back to 600 MiB, files kept" $D resize-part userdata 629145600 keep; sleep 1; mount $BY/userdata /tmp/ud; c "  $(size userdata) MiB, all files unchanged" '[ "$(cat /tmp/ud/f)" = mine ] && [ $(size userdata) = 600 ] && cd /tmp/ud && sha256sum -c /tmp/ud.sum && cd /'; cd /; umount /tmp/ud
+# a table write that goes wrong: tried on a copy, written, put back. sgdisk is replaced by one that damages what it writes
+c "a copy of each table is on the SD card" 'ls $SD/RobustBoot-tables/*.gpt'
+printf 'disk=%s\nshrink=userdata 524288000 ext4\nnew=bad9 rest ext4\n' $RBDISK > /tmp/planb; cp /rb/bin/sgdisk /tmp/sgdisk.real
+E() { dd if=/dev/block/$RBDISK bs=512 count=34 2>/dev/null | sha256sum; }; e0=$(E)
+badsg() { printf '#!/system/bin/sh\nfor l; do :; done\n/tmp/sgdisk.real "$@" || exit 1\ncase " $* " in *" -n "*) ;; *) exit 0 ;; esac\ncase $l in %s) %s ;; esac\nexit 0\n' "$1" "$2" > /tmp/sgdisk.bad; chmod 755 /tmp/sgdisk.bad; mount --bind /tmp/sgdisk.bad /rb/bin/sgdisk; }
+why() { tail -1 /tmp/rb-op.status; }
+badsg '/tmp/*' '/tmp/sgdisk.real -d 20 $l >/dev/null'; WANT=no t "a change that would leave a hole: stopped on the copy" $D partition /tmp/planb; umount /rb/bin/sgdisk
+c "  the disk was not touched: $(why)" '[ "$(E)" = "$e0" ] && why | grep -q "nothing was written"'
+badsg '/dev/*' '/tmp/sgdisk.real -d 20 $l >/dev/null'; WANT=no t "a hole on the disk itself" $D partition /tmp/planb; umount /rb/bin/sgdisk
+c "  the old table is back: $(why)" '[ "$(E)" = "$e0" ] && nohole && why | grep -q "the old one is back"'
+badsg '/dev/*' '/tmp/sgdisk.real -c 5:other $l >/dev/null'; WANT=no t "another entry changed on the disk" $D partition /tmp/planb; umount /rb/bin/sgdisk; c "  the old table is back" '[ "$(E)" = "$e0" ]'
+badsg '/dev/*' 'dd if=/dev/zero of=$l bs=512 count=34 conv=notrunc 2>/dev/null'; WANT=no t "the main table gone" $D partition /tmp/planb; umount /rb/bin/sgdisk; c "  the old table is back" '[ "$(E)" = "$e0" ]'
+blockdev --setrw $o; mke2fs -q -F -t ext4 $o >/dev/null 2>&1   # it was damaged above
+printf 'disk=%s\nshrink=userdata 524288000 ext4\nnew=aa9 20971520 none\nnew=bb9 20971520 none\nnew=cc9 20971520 none\n' $RBDISK > /tmp/planc; $D partition /tmp/planc >/dev/null 2>&1; a9=$(cat /sys/class/block/$(basename $(readlink -f $BY/aa9))/partition); e1=$(E)
+badsg '/tmp/*' "/tmp/sgdisk.real -d $a9 \$l >/dev/null"; WANT=no t "a hole among the entries that may change" $D part-delete aa9; umount /rb/bin/sgdisk; c "  found as a hole: $(why)" '[ "$(E)" = "$e1" ] && why | grep -q "would be empty, in the middle"'
+for x in cc9 bb9 aa9; do $D part-delete $x >/dev/null 2>&1; done; t "  userdata as it was" $D resize-part userdata 629145600 ext4
+# a Linux that lives in userdata itself
+umount /data /tmp/ud 2>/dev/null; mkdir -p $IT/lin-ud /data; printf 'name=Lin UD\nkind=linux\nuses=userdata:sys\n' > $IT/lin-ud/item; echo its own kernel > $IT/lin-ud/boot.img; true
+$D format userdata ext4 >/dev/null 2>&1; umount /data 2>/dev/null; mount $BY/userdata /data; mkdir -p /data/etc; echo ub > /data/etc/x
+WANT=no t "a Linux in userdata: factory reset refused" $D wipe data; c "  its files are there" '[ "$(cat /data/etc/x)" = ub ]'
+umount /data; [ ! -x /rb/unlock/rb-unlock-env.sh ] || { t "  not opened as Android's /data" $D unlock-data; c "  not mounted" '! grep -q " /data " /proc/mounts'; }
+c "  the model says so" 'sh /system/bin/rb-model.sh 2>/dev/null | grep -qx "bootuses=lin-ud|userdata:sys"'
+t "  wiping internal storage erases it, and says so" $D wipe everything; c "  said" 'grep -q "Lin UD was in it" /tmp/rb-op.status'
+umount /data 2>/dev/null; t "  deleted in Systems: userdata is internal storage again" $D delete-item lin-ud free; c "  mounted, empty" 'grep -q " /data " /proc/mounts && [ ! -e /data/etc ]'; umount /data 2>/dev/null; $D format userdata ext4 >/dev/null 2>&1; umount /data 2>/dev/null
 WANT=no t "resize system-critical sbl1 refused" $D resize-part sbl1 2097152 keep; WANT=no t "resize boot refused" $D resize-part boot 33554432 keep
 after=$(sgdisk -p /dev/block/$RBDISK | awk '$1 ~ /^[0-9]+$/ && $1 < 48' | sha256sum); c "the other 47 table entries never changed" '[ "$before" = "$after" ]'
 sh /system/bin/rb-model.sh > /tmp/model 2>/tmp/model.err; c "model made ($(wc -l < /tmp/model) lines)" '[ $(wc -l < /tmp/model) -gt 60 ]'; grep -E "^(device_name|codename|name)=" /tmp/model

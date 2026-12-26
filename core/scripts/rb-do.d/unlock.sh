@@ -20,7 +20,7 @@ mount_plain_data() {   # device
 open_saved() {   # sets end (what userdata is now)
     # files kept from a deleted system: they open with their kept keys, unless a system uses the partition again
     for sp_ in $(sh /system/bin/rb-saved.sh list); do
-        cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -qx "$sp_:data" && continue
+        cat $ITEMS/*/item 2>/dev/null | sed -n 's/^uses=//p' | tr ',' '\n' | grep -q "^$sp_:" && continue
         say "step Opening the files kept in $sp_"
         if on_=$(sh /system/bin/rb-saved.sh open $sp_ 2>>$LOG); then
             say "ok your files from $on_ are open"
@@ -37,8 +37,11 @@ op_unlock_data() {
     [ -x /rb/unlock/rb-unlock-env.sh ] || fail "this build has no unlock module"
     bad=""; end="/data is mounted already"
     open_saved
+    so_=$(sys_on_data)   # its own root folder: neither mounted as /data nor anything to unlock
+    [ -z "$so_" ] || end="$so_ lives in userdata: there is no internal storage"
     # a wiped /data that no Android has encrypted yet is mounted as it is
-    if ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
+    if [ -n "$so_" ]; then :
+    elif ! grep -q " /data " /proc/mounts && ud=$(dev_of userdata) && [ -n "$(fs_of $ud)" ]; then
         say "step Mounting /data: it is not encrypted"
         rm -f /tmp/rb-data-plain
         # used already (an Android has started on it): that system does not encrypt at all. Else it is new

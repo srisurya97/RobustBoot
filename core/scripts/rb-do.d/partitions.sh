@@ -19,6 +19,50 @@ gpt_entries() {   # disk -> one line per table entry: "<index> <128 bytes in hex
     $BB dd if=$1 bs=512 skip=$lba count=$(( (n * 128 + 511) / 512 )) 2>/dev/null | $BB head -c $((n * 128)) |
         $BB hexdump -v -e '128/1 "%02x" "\n"' | $BB awk '{print NR, $0}'
 }
+gpt_free_first() { awk '$2 ~ /^0+$/ {print $1; exit}' $1; }   # gpt_entries' output -> the first empty entry
+gpt_changed() {   # disk "<numbers that may change>": why the table there, compared with /tmp/rb-gpt.before, is not right ("" = it is)
+    $SGD -v $1 2>&1 | tee -a $LOG | grep -q "No problems found" || { echo "it does not verify"; return; }
+    gpt_entries $1 > /tmp/rb-gpt.after || { echo "it cannot be read"; return; }
+    [ "$(wc -l < /tmp/rb-gpt.after)" = "$(wc -l < /tmp/rb-gpt.before)" ] || { echo "it has a different size"; return; }
+    _c=$(awk -v ok=" $(echo $2) " 'NR == FNR {b[$1] = $2; next} b[$1] != $2 && !index(ok, " " $1 " ") {print $1; exit}' /tmp/rb-gpt.before /tmp/rb-gpt.after)
+    [ -z "$_c" ] || { echo "entry $_c changed"; return; }
+    # boot stages stop reading at the first empty entry (see part_delete): none may appear before a used one
+    _h=$(awk '$2 ~ /^0+$/ {if (!h) h = $1; next} h {print h; exit}' /tmp/rb-gpt.after); _f=$(gpt_free_first /tmp/rb-gpt.before)
+    [ -z "$_h" ] || [ $_h -ge ${_f:-9999} ] || [ -z "$(boot_disk $1)" ] || echo "entry $_h would be empty, in the middle"
+}
+boot_disk() {   # disk: "1" when the phone starts from it (it holds a protected partition)
+    case $1 in /tmp/*) echo $GPT_BOOT; return ;; esac
+    for _p in /sys/class/block/${1##*/}*/partition; do
+        [ -e "$_p" ] && [ "$(class_of "$(name_of /dev/block/$(basename $(dirname $_p)))")" = protected ] && { echo 1; return; }
+    done
+}
+gpt_save() {   # disk file: its table into the file, its entries into /tmp/rb-gpt.before; a copy on the SD card, for a phone that does not start
+    mkdir -p ${2%/*}
+    run $SGD --backup=$2 $1 || fail "cannot save the table"
+    gpt_entries $1 > /tmp/rb-gpt.before || fail "cannot read the partition table entries"
+    _sd=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env | tr -d '"')
+    [ -n "$_sd" ] && grep -q " $_sd [a-z0-9]* rw" /proc/mounts || return 0
+    mkdir -p $_sd/RobustBoot-tables 2>>$LOG && cp $2 $_sd/RobustBoot-tables/ 2>>$LOG && sync || echo "no copy of the table on the SD card" >> $LOG
+}
+# Every change of a table goes through here: tried on a copy first; written; read back; put back if it is not right.
+gpt_write() {   # disk saved-table "<numbers that may change>" sgdisk's words...
+    _gd=$1 _gs=$2 _gn=$3; shift 3
+    GPT_BOOT=$(boot_disk $_gd); _try=/tmp/rb-gpt.try; rm -f $_try
+    $BB truncate -s $(size_of $_gd) $_try && run $SGD --load-backup=$_gs $_try || { rm -f $_try; fail "cannot try the change on a copy: nothing was written"; }
+    run $SGD "$@" $_try || { rm -f $_try; fail "sgdisk refused the change: nothing was written"; }
+    _w=$(gpt_changed $_try "$_gn"); rm -f $_try
+    [ -z "$_w" ] || fail "tried on a copy, the new table is not right ($_w): nothing was written"
+    run $SGD "$@" $_gd; _r=$?; sync
+    _w=$(gpt_changed $_gd "$_gn"); [ $_r = 0 ] || _w=${_w:-"sgdisk reported an error"}
+    [ -n "$_w" ] || return 0
+    say "step Putting the old partition table back"
+    for _t in 1 2 3; do
+        run $SGD --load-backup=$_gs $_gd; sync
+        gpt_entries $_gd > /tmp/rb-gpt.after && cmp -s /tmp/rb-gpt.before /tmp/rb-gpt.after && $SGD -v $_gd | grep -q "No problems found" &&
+            fail "the new table was not right ($_w): the old one is back, nothing was lost"
+    done
+    fail "DO NOT RESTART OR SWITCH OFF: the partition table is damaged ($_w) and the old one could not be put back. It is saved in $_gs"
+}
 entry_args() {   # disk number new-number [first last]: sgdisk's words that write this entry again, with its type, id and name
     _ei=$($SGD -i $2 $1)
     _es=${4:-$(echo "$_ei" | sed -n 's/^First sector: \([0-9]*\).*/\1/p')}; _ee=${5:-$(echo "$_ei" | sed -n 's/^Last sector: \([0-9]*\).*/\1/p')}
@@ -88,12 +132,8 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
     # partition after it would vanish and the phone would not start (santoni, 2026-12-16). The entries after a removed
     # one move up in the table to close it: only the number changes, not the place on the disk. Only partitions
     # RobustBoot made move (systems find them by name); the phone's own keep their numbers.
-    boot_disk=0 moved="" margs="" mnew=""
-    for pp in /sys/class/block/${disk}*/partition; do
-        [ -e "$pp" ] || continue
-        [ "$(class_of "$(name_of /dev/block/$(basename $(dirname $pp)))")" = protected ] && boot_disk=1
-    done
-    if [ $boot_disk = 1 ]; then
+    moved="" margs="" mnew=""
+    if [ -n "$(boot_disk $dk)" ]; then
         dfirst=$(echo $dnums | tr ' ' '\n' | sort -n | head -1); slot=$dfirst
         for pno in $($SGD -p $dk | awk -v f=$dfirst '$1 ~ /^[0-9]+$/ && $1 > f {print $1}' | sort -n); do
             case " $dnums " in *" $pno "*) continue ;; esac
@@ -109,21 +149,11 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
         done
     fi
     dmax=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
-    mkdir -p /cache/robustboot/gpt
     dsnap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S)-before-delete.gpt
-    run $SGD --backup=$dsnap $dk || fail "cannot save the table"
-    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table entries"
+    gpt_save $dk $dsnap
     dargs=""; for n in $dnums $moved; do dargs="$dargs -d $n"; done
-    run $SGD $dargs $margs $dk || fail "sgdisk refused to remove them (the table is unchanged)"
-    $SGD -v $dk | grep -q "No problems found" || fail "the table does not verify after removing (saved: $dsnap)"
-    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the table (saved: $dsnap)"
-    n=0
-    while read -r i hex; do
-        case " $dnums $moved " in *" $i "*) continue ;; esac
-        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $dsnap)"
-        n=$((n + 1))
-    done < /tmp/rb-gpt.before
-    [ $n = $((dmax - $(echo $dnums $moved | wc -w))) ] || fail "compared $n entries (saved table: $dsnap)"
+    gpt_write $dk $dsnap "$dnums $moved" $dargs $margs
+    n=$((dmax - $(echo $dnums $moved | wc -w)))
     for x in $mnew; do   # a moved one: the same 128 bytes under its new number
         r_=${x#*:}
         [ "$(sed -n "${x%%:*}p" /tmp/rb-gpt.after | cut -d' ' -f2)" = "$(sed -n "${r_%%:*}p" /tmp/rb-gpt.before | cut -d' ' -f2)" ] ||
@@ -261,10 +291,8 @@ EOF
     say "ok ${shr}new:$(for x in $news; do printf ' %s' "${x#*:}"; done | sed 's/:[a-z0-9-]*//g')"
 
     say "step Saving the partition table"
-    mkdir -p /cache/robustboot/gpt
     snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
-    run $SGD --backup=$snap $dk || fail "cannot save the table"
-    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the partition table entries"
+    gpt_save $dk $snap
     [ "$(wc -l < /tmp/rb-gpt.before)" = "$max" ] || fail "read $(wc -l < /tmp/rb-gpt.before) table entries, the table holds $max"
     say "ok $snap"
 
@@ -317,19 +345,9 @@ EOF
         sargs="$sargs -d $snum -n $snum:$sstart:$((sstart + newsec - 1)) -t $snum:$tc -u $snum:$ug -c $snum:$sn"
         j=$((j + 1))
     done
-    run $SGD $sargs $args $dk || fail "sgdisk refused the change (the table is unchanged)"
-    $SGD -v $dk >> $LOG 2>&1; $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
-    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
-    [ "$(wc -l < /tmp/rb-gpt.after)" = "$max" ] || fail "the new table has a different size (saved table: $snap)"
     keep="$snums$(for x in $news; do printf '%s ' ${x%%:*}; done)"
-    nchg=$(echo $snums $news | wc -w)
-    n=0
-    while read -r i hex; do
-        case "$keep" in *" $i "*) continue ;; esac
-        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
-        n=$((n + 1))
-    done < /tmp/rb-gpt.before
-    [ $n = $((max - nchg)) ] || fail "compared $n entries, expected $((max - nchg))"
+    gpt_write $dk $snap "$keep" $sargs $args
+    n=$((max - $(echo $snums $news | wc -w)))
     say "ok verified; the other $n entries are unchanged byte for byte"
 
     say "step Telling the kernel"

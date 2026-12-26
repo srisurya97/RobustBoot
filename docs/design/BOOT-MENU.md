@@ -133,7 +133,11 @@ So a second Android needs a partition of its own for those logical partitions, o
 
 ## Partitions
 - Each disk is drawn to scale, with the system that uses each partition. Protected and identity partitions cannot be chosen.
-- Before a change the table is saved. Afterwards every other entry is compared byte for byte.
+- Before a change the table is saved, also to the SD card (`RobustBoot-tables`). The change is tried on a copy first and
+  written only when every other entry is the same, byte for byte, and no entry in the middle would be empty. What was written is
+  read back; if it is not right, the old table is put back at once (`gpt_write` in `partitions.sh`).
+- A Linux may live in **userdata** itself. Its entry says so (`userdata:sys`): it is then not mounted as `/data`, a factory
+  reset is refused, and wiping internal storage names the system it erases.
 - **The phone's own disk keeps its table without holes.** Qualcomm's first boot stage stops reading at the first empty entry, and
   the phone no longer starts (santoni, 2026-12-16). So **unallocate** closes the
   gap: the entries after a removed one move up in the table (their number changes, not their place). Only partitions

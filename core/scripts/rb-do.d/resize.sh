@@ -87,23 +87,14 @@ move_front() {
         say "ok the same sha256"
     fi
     say "step Saving the partition table"
-    mkdir -p /cache/robustboot/gpt; snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
-    run $SGD --backup=$snap $dk || fail "cannot save the table"
-    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table"
+    snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
+    gpt_save $dk $snap
     max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
     say "step Writing the partition table"
     ea_=$(entry_args $dk $num $num $front $((front + newsec - 1))) || exit 1
     tnum=""; [ "$nfs" = keep ] && tnum=$(cat /sys/class/block/$tb/partition)
-    run $SGD ${tnum:+-d $tnum} -d $num $ea_ $dk || fail "sgdisk refused the change (the table is unchanged)"
-    $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
-    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
-    n=0
-    while read -r i hex; do
-        [ "$i" = $num ] || [ "$i" = "$tnum" ] && continue
-        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
-        n=$((n + 1))
-    done < /tmp/rb-gpt.before
-    [ $n = $((max - $(echo $num $tnum | wc -w))) ] || fail "compared $n entries (saved table: $snap)"
+    gpt_write $dk $snap "$tnum $num" ${tnum:+-d $tnum} -d $num $ea_
+    n=$((max - $(echo $num $tnum | wc -w)))
     say "ok verified; the other $n entries are unchanged byte for byte"
     say "step Telling the kernel"
     for x in $tnum $num; do run $B/partx -d --nr $x $dk; done
@@ -159,27 +150,17 @@ op_resize_part() {
     if [ $front != $st ]; then move_front
     else
         say "step Saving the partition table"
-        mkdir -p /cache/robustboot/gpt; snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
-        run $SGD --backup=$snap $dk || fail "cannot save the table"
+        snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
+        gpt_save $dk $snap
         max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
-        gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table"
         say "ok $snap"
         say "step Writing the partition table"
         tc=$($SGD -i $num $dk | sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p')
         ug=$($SGD -i $num $dk | sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p')
         at=$($SGD -i $num $dk | sed -n 's/^Attribute flags: \([0-9a-fA-F]*\).*/\1/p')
         [ "$at" = 0000000000000000 ] || fail "$pn has attribute flags $at: not handled"
-        run $SGD -d $num -n $num:$st:$((st + newsec - 1)) -t $num:$tc -u $num:$ug -c $num:$pn $dk ||
-            fail "sgdisk refused the change (the table is unchanged)"
-        $SGD -v $dk >> $LOG 2>&1; $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
-        gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
-        n=0
-        while read -r i hex; do
-            [ "$i" = $num ] && continue
-            [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
-            n=$((n + 1))
-        done < /tmp/rb-gpt.before
-        [ $n = $((max - 1)) ] || fail "compared $n entries, expected $((max - 1))"
+        gpt_write $dk $snap $num -d $num -n $num:$st:$((st + newsec - 1)) -t $num:$tc -u $num:$ug -c $num:$pn
+        n=$((max - 1))
         say "ok verified; the other $n entries are unchanged byte for byte"
         say "step Telling the kernel"
         [ "$(cat /sys/class/block/$b/size)" = $newsec ] || run $B/partx -u --nr $num $dk

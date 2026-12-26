@@ -121,7 +121,22 @@ static void pn_go(lv_event_t *e) {
     pn_ta = NULL;
     op_run(SCR_PARTS, "partition", "/tmp/rb-part.txt", NULL);
 }
+/* The keyboard comes when the name is tapped and goes with Enter: without it the screen has its back / home bar */
+static bool pn_typing;
+static void pn_field_cb(lv_event_t *e) {
+    lv_event_code_t c = lv_event_get_code(e);
+    if (c == LV_EVENT_VALUE_CHANGED) { snprintf(pn_name, sizeof pn_name, "%s", lv_textarea_get_text(lv_event_get_target(e))); return; }
+    if (c != LV_EVENT_CLICKED && c != LV_EVENT_READY) return;
+    pn_typing = c == LV_EVENT_CLICKED;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_PART_NEW);
+}
+static bool pn_taken(const char *n) {
+    for (int i = 0; i < DK.nparts; i++) if (!DK.part[i].gap && !strcmp(DK.part[i].name, n)) return true;
+    return false;
+}
 static lv_obj_t *build_part_new(void) {
+    bool typing = pn_typing;
+    pn_typing = false;   /* once: any other way here starts without it */
     lv_obj_t *s = screen_base();
     status_bar(s, "new partition", SCR_PARTS);
     rb_disks_load(&DK, live);
@@ -152,16 +167,22 @@ static lv_obj_t *build_part_new(void) {
     for (int i = 0; i < 4; i++) on_pick(seg_item_as_is(fr, FSL[i], i == pn_fs), SCR_PART_NEW, &pn_fs, i);
     wrap_text(c, pn_fs < 2 ? "Readable by phones and computers: for files and install packages."
                            : "Linux filesystems: for a system's own partitions.", F_TINY, C_MUTED);
-    if (!pn_name[0]) snprintf(pn_name, sizeof pn_name, "storage");
+    if (!pn_name[0] && !typing) {
+        snprintf(pn_name, sizeof pn_name, "storage");
+        for (int k = 2; k < 99 && pn_taken(pn_name); k++) snprintf(pn_name, sizeof pn_name, "storage%d", k);
+    }
     pn_ta = field(c);
     lv_obj_set_size(pn_ta, LV_PCT(100), 96);
     lv_textarea_set_one_line(pn_ta, true);
     lv_textarea_set_max_length(pn_ta, sizeof pn_name - 1);
     lv_textarea_set_text(pn_ta, pn_name);
-    pn_err = text(c, "its name in the partition table", F_TINY, C_MUTED);
+    if (!typing) lv_obj_add_event_cb(pn_ta, pn_field_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(pn_ta, pn_field_cb, LV_EVENT_READY, NULL);
+    lv_obj_add_event_cb(pn_ta, pn_field_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    pn_err = text(c, typing ? "its name in the partition table" : "its name in the partition table: tap to change it", F_TINY, C_MUTED);
     lv_obj_t *ok = button(s, LV_SYMBOL_PLUS "  make it", C_ACCENT, 0xffffff, 72);
     lv_obj_add_event_cb(ok, pn_go, LV_EVENT_CLICKED, NULL);
-    keyboard(s, pn_ta);
+    if (typing) keyboard(s, pn_ta);
     return s;
 }
 
