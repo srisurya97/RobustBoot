@@ -35,3 +35,5 @@ name on their unit, the key devices, the framebuffer geometry, Wi-Fi, /data unlo
 - 2026-12-25: RobustBoot 0.5.9 with Linux 7.4, release 3, flashed on a tester's phone: works. (No log or list of functions yet.)
 - 2026-12-25: the tester reports touch not working with Linux 7.4 (0.6.1). Two touch chips are possible and share one reset pin; both
   drivers then waited for each other. 0.6.2 asks which chip answers. Tried only on a santoni with a made-up second chip.
+
+**2026-12-27:** the tester (@adiyat580) reports RobustBoot up to 0.7.1 works on ugg, screen and touch included.
