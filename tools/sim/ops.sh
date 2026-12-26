@@ -91,6 +91,10 @@ cp /tmp/lx.zip /sdcard/lx.zip; sed 's#^zip=.*#zip=/sdcard/lx.zip#' /tmp/planl > 
 mkdir /data/app; touch /data/app/x; t "  a file elsewhere in /data can be deleted too" $D delete-file /data/app/x; c "  gone" '[ ! -e /data/app/x ]'; WANT=no t "  one outside of any storage: refused" $D delete-file /rb/device.env
 c "  the model lists all of /data" 'sh /system/bin/rb-model.sh 2>/dev/null | grep -qx "storage=Data|/data|data"'
 [ -f /tmp/t.zip ] && cp /tmp/t.zip /sdcard/t.zip && t "  install a zip from /sdcard" $D install /sdcard/t.zip
+mkdir -p /data/app/one /data/system; echo mine > /sdcard/photo; t "  factory reset" $D wipe data
+c "  apps gone, the user's files there, by both names" '[ ! -e /data/app ] && [ "$(cat /sdcard/photo)" = mine ] && [ "$(cat /data/media/0/photo)" = mine ]'
+t "  advanced wipe: internal storage" $D wipe-list internal; c "  all gone; /sdcard is the new, empty /data, writable" '[ ! -e /sdcard/photo ] && touch /sdcard/new && [ -e /data/new ] && [ $(grep -c " /sdcard " /proc/mounts) = 2 ]'
+t "  format userdata" $D format userdata ext4; c "  /sdcard follows" '[ ! -e /sdcard/new ]'; mount | grep -q " /data " || mount $UD /data; mkdir -p /data/media/0; t "  (an operation)" $D can-write cust
 t "  unmount userdata" $D unmount userdata; c "  both are gone" '! grep -q " /data " /proc/mounts && ! touch /sdcard/x && [ $(grep -c " /sdcard " /proc/mounts) = 1 ]'
 mkdir -p /data; grep -q " /data " /proc/mounts || { mount -t tmpfs none /data; dm=1; }; mkdir -p /data/media/0; cp /tmp/lx.zip "/data/media/0/my linux.zip"
 sed 's#^zip=.*#zip=/data/media/0/my linux.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "install it from the internal storage (/data is hidden from the installer)" $D install-zip /tmp/pland
