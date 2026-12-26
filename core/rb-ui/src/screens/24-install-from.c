@@ -40,6 +40,7 @@ static lv_obj_t *build_install_from(void) {
         {LV_SYMBOL_DRIVE, ".img files, flashed to a partition you choose"},
     };
     for (int i = 0; i < 3; i++) {
+        if (i == 1 && !addons_can()) continue;
         lv_obj_t *r = row(k, 14);
         text(r, kinds[i][0], F_ROW, C_ACCENT);
         lv_obj_t *l = wrap_text(r, kinds[i][1], F_SMALL, C_MUTED);

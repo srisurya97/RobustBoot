@@ -248,7 +248,7 @@ _dtc=$(sed -n 's/^DEVICE_DT_COMPATIBLE=//p' /rb/device.env 2>/dev/null | tr -d '
 _dst=$(sed -n 's/^DEVICE_STATUS=//p' /rb/device.env 2>/dev/null | tr -d '"')
 _why=""
 if [ -n "$_dtc" ] && [ -r /proc/device-tree/compatible ] &&
-   ! tr '\000' '\n' < /proc/device-tree/compatible | grep -qx "$_dtc"; then
+   ! tr '\000' '\n' < /proc/device-tree/compatible | grep -qxF "$(echo "$_dtc" | tr ' ' '\n')"; then
     _why="this RobustBoot is built for $(sed -n 's/^DEVICE_NAME=//p' /rb/device.env | tr -d '"'), not this phone ($(tr '\000' ' ' < /proc/device-tree/compatible))"
     _why_all=1
 elif [ "$_dst" = unverified ]; then

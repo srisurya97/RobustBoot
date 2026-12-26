@@ -34,16 +34,23 @@ $B ip link set lo up
 # Which phone this is: the image carries a profile per device (/rb/devices/<codename>/, tools/host/make-image.sh; one
 # for a device image, every member's for a family image). The one whose DEVICE_DT_COMPATIBLE the device tree lists is
 # copied over /rb (device.env, partitions.conf, model.txt, prop.default, wifi/) and its rootfs/ over /. No match:
-# the first profile, and rb-do refuses partition writes (its device tree check), so the UI still starts.
+# the family's general profile (DEVICE_FALLBACK=yes; DEVICE_DT_COMPATIBLE there lists the chips), its codename from
+# the device tree (installers compare it), its shown name the family's; else the first profile, and rb-do refuses partition writes (its device tree check), so the UI still starts.
 dtc=$($B tr '\000' '\n' < /proc/device-tree/compatible 2>/dev/null)
-pick=""
+pick=""; general=""
 for d in /rb/devices/*; do
-    c=$($B sed -n 's/^DEVICE_DT_COMPATIBLE=//p' $d/device.env | $B tr -d '"')
-    [ -n "$c" ] && echo "$dtc" | $B grep -qx "$c" && { pick=$d; break; }
+    c=$($B sed -n 's/^DEVICE_DT_COMPATIBLE=//p' $d/device.env | $B tr -d '"' | $B tr ' ' '\n')
+    [ -n "$c" ] && echo "$dtc" | $B grep -qxF "$c" || continue
+    if $B grep -q '^DEVICE_FALLBACK=yes' $d/device.env; then general=$d; else pick=$d; break; fi
 done
+[ -n "$pick" ] || pick=$general
 [ -n "$pick" ] || { for d in /rb/devices/*; do pick=$d; break; done
                     T "no profile matches this phone ($(echo $dtc)): using ${pick##*/}, partition writes refused"; }
 for f in device.env partitions.conf model.txt prop.default; do $B cp $pick/$f /rb/$f; done
+if [ "$pick" = "$general" ]; then   # the name its maker gave it: the last one, "vendor,name"
+    n=$(echo "$dtc" | $B tail -1); n=$(echo "${n##*,}" | $B tr -cd 'a-z0-9_-')
+    [ -z "$n" ] || $B sed -i -E "/^(DEVICE_CODENAME=|codename=|ro\.[a-z._]*(device|build\.product|product\.name)=)/ s/${pick##*/}/$n/g" /rb/device.env /rb/model.txt /rb/prop.default
+fi
 [ -d $pick/wifi ] && $B cp $pick/wifi/* /rb/wifi/
 [ -d $pick/rootfs ] && $B cp -a $pick/rootfs/. /
 echo ${pick##*/} > /rb/device-id

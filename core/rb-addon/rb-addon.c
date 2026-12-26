@@ -70,6 +70,13 @@ static bool has(const char *rights, const char *w) {
     return false;
 }
 
+/* Before Linux 5.12 a folder cannot be handed over with ids of its own. There it goes through a small shared mount (GATE), of
+ * which the room has a copy that only receives: a folder bound onto it outside appears inside, and goes when it goes there. */
+static char GATE[80];             /* empty: not needed (a newer kernel), or no right to downloads */
+#define MEDIA 1023                /* Android's id for the files of its shared storage (media_rw) */
+static bool gate_open;
+static bool old_kernel(void) { return syscall(SYS_mount_setattr, -1, "", 0, NULL, 0) && errno == ENOSYS; }
+
 /* ---- inside ---- */
 static void image_mount(const char *img, const char *at) {
     int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC), f = open(img, O_RDONLY | O_CLOEXEC);
@@ -104,7 +111,7 @@ static void room(const char *img, const char *frame, bool net) {
     static char line[4096], *at[1024];
     int n = 0;
     umask(022);              /* whoever starts this may have a stricter one: the add-on could not enter its own folders */
-    DO(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL));
+    DO(mount(NULL, "/", NULL, MS_REC | (*GATE ? MS_SLAVE : MS_PRIVATE), NULL));
     FILE *mi = fopen("/proc/self/mountinfo", "re");
     DO(!mi);
     while (n < 1024 && fgets(line, sizeof line, mi)) {
@@ -120,6 +127,7 @@ static void room(const char *img, const char *frame, bool net) {
     DO(chdir(ROOM));
     static const char *const dirs[] = {"app", "dev", "proc", "tmp", "run", "etc", "downloads", "sys", "sys/devices", "sys/devices/system", "sys/devices/system/cpu"};
     for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) DO(mkdir(dirs[i], 0755));
+    if (*GATE) DO(mount(GATE, "downloads", NULL, MS_BIND, NULL) || mount(NULL, "downloads", NULL, MS_SHARED, NULL));   /* shared: also with the rooms it makes itself */
     image_mount(img, "app");
     DO(mount("dev", "dev", "tmpfs", MS_NOSUID | MS_NOEXEC, "size=64k,mode=755"));
     node("null", 1, 3); node("zero", 1, 5); node("full", 1, 7); node("random", 1, 8); node("urandom", 1, 9);
@@ -194,7 +202,10 @@ static void inside(const char *img, const char *start, const char *rights, const
     while (*more && n < 37) argv[n++] = *more++;
     if (c == 'd') { argv[n++] = (char *)"--downloads"; argv[n++] = (char *)"/downloads"; }
     argv[n] = NULL;
-    DO(syscall(SYS_close_range, 3, ~0u, 0));
+    if (syscall(SYS_close_range, 3, ~0u, 0)) {   /* before Linux 5.9: one by one, up to the limit */
+        DO(errno != ENOSYS);
+        for (int fd = 3, top = (int)sysconf(_SC_OPEN_MAX); fd < top; fd++) close(fd);
+    }
     char *env[] = {(char *)"PATH=/app:/app/bin:/app/usr/bin", (char *)"HOME=/tmp", (char *)"TMPDIR=/tmp", NULL};
     signal(SIGPIPE, SIG_DFL);
     sigset_t all; sigemptyset(&all); sigprocmask(SIG_SETMASK, &all, NULL);
@@ -203,11 +214,43 @@ static void inside(const char *img, const char *start, const char *rights, const
 }
 
 /* ---- outside ---- */
+static void gate_close(void) { if (gate_open && !umount2(GATE, MNT_DETACH)) gate_open = false; }
+static bool gate_folder(const char *dir) {
+    static const char at[] = "/tmp/.rb-addon-folder";
+    struct stat s;
+    int f = open(dir, O_PATH | O_DIRECTORY | O_CLOEXEC);
+    char me[40]; snprintf(me, sizeof me, "/proc/self/fd/%d", f);
+    if (f < 0 || fstat(f, &s)) { perror("rb-addon: its folder"); if (f >= 0) close(f); return false; }
+    if ((s.st_mode & 7) != 7 && (s.st_uid != MEDIA || s.st_gid != MEDIA)) {
+        fprintf(stderr, "rb-addon: its folder: this kernel can only give folders on FAT, exFAT or Android's shared storage\n");
+        close(f); return false;
+    }
+    gate_close();
+    if (mkdir(at, 0700) && errno != EEXIST) { close(f); return false; }
+    /* the flags first, in a place of its own: a later change would not reach the room */
+    bool ok = !mount(me, at, NULL, MS_BIND, NULL);
+    if (ok) {
+        ok = !mount(NULL, at, NULL, MS_PRIVATE, NULL) && !mount(NULL, at, NULL, MS_REMOUNT | MS_BIND | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL) &&
+             !mount(at, GATE, NULL, MS_BIND, NULL);
+        if (!ok) perror("rb-addon: its folder");
+        umount2(at, MNT_DETACH);
+    } else perror("rb-addon: its folder");
+    rmdir(at); close(f);
+    return gate_open = ok;
+}
+static void gate_make(const char *id) {
+    snprintf(GATE, sizeof GATE, "/tmp/.rb-addon-gate-%s", id);
+    while (!umount2(GATE, MNT_DETACH)) {}      /* one left over by a start that was cut off */
+    DO(mkdir(GATE, 0755) && errno != EEXIST);
+    DO(mount("gate", GATE, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC | MS_RDONLY, "size=4k,mode=755"));
+    DO(mount(NULL, GATE, NULL, MS_PRIVATE, NULL) || mount(NULL, GATE, NULL, MS_SHARED, NULL));
+}
 static bool folder_in(pid_t p, const char *file) {   /* the folder in this file appears as its /downloads, files of the storage's root as its own */
     char dir[600], ns[48];
     text_of(file, dir, sizeof dir);
     dir[strcspn(dir, "\n")] = 0;
     if (dir[0] != '/') return false;
+    if (*GATE) return gate_folder(dir);
     int t = (int)syscall(SYS_open_tree, AT_FDCWD, dir, OPEN_TREE_CLONE | OPEN_TREE_CLOEXEC);
     if (t < 0) { perror("rb-addon: its folder"); return false; }
     snprintf(ns, sizeof ns, "/proc/%d/ns/user", p);
@@ -228,6 +271,7 @@ static bool folder_in(pid_t p, const char *file) {   /* the folder in this file 
     return !st;
 }
 static void folder_out(pid_t p) {
+    if (*GATE) { gate_close(); return; }
     char ns[48];
     snprintf(ns, sizeof ns, "/proc/%d/ns/mnt", p);
     int m = open(ns, O_RDONLY | O_CLOEXEC);
@@ -263,13 +307,16 @@ int main(int argc, char **argv) {
     sigprocmask(SIG_BLOCK, &s, NULL);
     DO(prctl(PR_SET_PDEATHSIG, SIGTERM, 0, 0, 0));       /* RobustBoot's screen ended: so does this */
     DO(chown(frame, base, base) || pipe2(a, O_CLOEXEC) || pipe2(b, O_CLOEXEC));
+    const bool old = old_kernel();
+    if (old && has(rights, "downloads")) gate_make(id);
     long p = syscall(SYS_clone, SIGCHLD | CLONE_NEWNS | CLONE_NEWPID | CLONE_NEWIPC | CLONE_NEWUTS | (has(rights, "network") ? 0 : CLONE_NEWNET), 0, 0, 0, 0);
     DO(p < 0);
     if (!p) { close(a[1]); close(b[0]); inside(img, start, rights, frame, a[0], b[1], argv + 8); }
     close(a[0]); close(b[1]);
     limits(id, mem, (pid_t)p);
     if (read(b[0], &c, 1) == 1) {
-        snprintf(map, sizeof map, "0 %u 65536", base);
+        /* old kernels: Android's owner of shared files as one more id, 65536, so that such a folder can be written */
+        snprintf(map, sizeof map, *GATE ? "0 %u 65536\n65536 %u 1" : "0 %u 65536", base, MEDIA);
         snprintf(f, sizeof f, "/proc/%ld/uid_map", p); DO(!put(f, map));
         snprintf(f, sizeof f, "/proc/%ld/gid_map", p); DO(!put(f, map));
         DO(write(a[1], has(rights, "downloads") && folder_in((pid_t)p, folder) ? "d" : "g", 1) != 1);
@@ -287,6 +334,7 @@ int main(int argc, char **argv) {
             copy_text("/etc/resolv.conf", f); snprintf(was, sizeof was, "%s", now);
         }
     }
+    if (*GATE) { gate_close(); umount2(GATE, MNT_DETACH); rmdir(GATE); }
     snprintf(f, sizeof f, CG "/rb-addon-%s", id);
     for (int i = 0; i < 50 && rmdir(f) && errno == EBUSY; i++) usleep(10000);
     if (WIFSIGNALED(st)) fprintf(stderr, "rb-addon: it was ended by signal %d\n", WTERMSIG(st));

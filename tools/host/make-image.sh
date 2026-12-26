@@ -168,7 +168,7 @@ for m in $MEMBERS; do (   # a subshell each: no value of one device carries over
     { echo "# RobustBoot's properties for $m (tools/host/make-image.sh); the bootloader's androidboot.* are added at start"
       echo "ro.product.device=$DEVICE_CODENAME"; echo "ro.build.product=$DEVICE_CODENAME"
       echo "ro.product.name=$DEVICE_CODENAME"; echo "ro.product.model=$DEVICE_NAME"
-      echo "ro.product.manufacturer=${DEVICE_NAME%% *}"; echo "ro.product.brand=${DEVICE_NAME%% *}"
+      echo "ro.product.manufacturer=${DEVICE_MAKER:-${DEVICE_NAME%% *}}"; echo "ro.product.brand=${DEVICE_MAKER:-${DEVICE_NAME%% *}}"
       # the CPU, as Android names it (installers such as GApps compare ro.bionic.arch with their own)
       case $ARCH in arm64) abi=arm64-v8a ;; arm) abi=armeabi-v7a ;; x86_64) abi=x86_64 ;; *) abi=$ARCH ;; esac
       echo "ro.product.cpu.abi=$abi"; echo "ro.product.cpu.abilist=$abi"; echo "ro.bionic.arch=$ARCH"

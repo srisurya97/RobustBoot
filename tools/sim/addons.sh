@@ -15,6 +15,7 @@ export GNUPGHOME=$W/g; mkdir -m 700 g; for k in "Test key" "Other key"; do gpg -
 KEYS=$R/rb/keys/addons.gpg; [ -s $KEYS ] && echo "ok    RobustBoot has a key for add-ons" || echo "FAIL  no key for add-ons"
 cp $KEYS $W/own.gpg; gpg --export "Test key" >> $KEYS 2>/dev/null
 mkdir -p a/bin; aarch64-linux-gnu-gcc -static -O1 -w -o a/bin/probe /sim/probe.c || echo "FAIL  the probe does not compile"
+aarch64-linux-gnu-gcc -static -O1 -o $R/tmp/oldkernel /sim/oldkernel.c || echo "FAIL  oldkernel does not compile"
 pack() {   # out key [prop lines, the last of a name counts]
     rm -rf z; mkdir z; mkfs.erofs -zlz4hc z/addon.img a >/dev/null 2>&1; o=$1 k=$2; shift 2
     { printf '%s\n' addon=1 type=app id=probe name=probe version=1.0 versionCode=1 author=sim "description=looks around" arch=arm64 minRobustBoot=0.7.1 start=bin/probe rights=screen,network,downloads,background memory=100 "sha256=$(sha256sum z/addon.img | cut -d' ' -f1)"; printf '%s\n' "$@"; } | awk -F= '{v[$1] = $0; if (!($1 in n)) {n[$1] = ++c; o[c] = $1}} END {for (i = 1; i <= c; i++) print v[o[i]]}' > z/addon.prop
@@ -32,7 +33,7 @@ cat > $R/tmp/t.sh <<'T'
 export PATH=/rb/bin:/system/bin; D="sh /system/bin/rb-do.sh"; A="sh /system/bin/rb-addon.sh"
 t() { n=$1; shift; rm -f /tmp/rb-op.status /tmp/rb-op.lock; if "$@" >/tmp/out 2>&1; then r=0; else r=1; fi; if [ "$WANT" = no ]; then [ $r = 1 ] && r=0 || r=1; fi; [ $r = 0 ] && echo "ok    $n: $(tail -1 /tmp/rb-op.status | cut -c1-110)" || { echo "FAIL  $n: $(tail -3 /tmp/rb-op.status | tr '\n' '|') $(tail -2 /tmp/out)"; }; }
 c() { if eval "$2" >/dev/null 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; fi; }
-SD=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env | tr -d '"'); mkdir -p $SD /cache; mount -t ext4 $CACHE /cache; mount -t vfat $CARD $SD; mkdir -p /cache/robustboot $SD/Download $SD/else
+SD=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env | tr -d '"'); mkdir -p $SD /cache; mount -t ext4 $CACHE /cache; CV="mount -t vfat ${OLD:+-o umask=0} $CARD $SD"; $CV; mkdir -p /cache/robustboot $SD/Download $SD/else
 OWN=/cache/robustboot/addons; ONSD=$SD/RobustBoot/addons
 is() { $A look /tmp/$1 | grep -qx "$2"; }; no() { $A look /tmp/$1 | grep "^no=" | grep -q "$2"; }
 c "look: signed, by whom" 'is ok.zip signature=signed && is ok.zip "signer=Test key"'; c "look: not signed" 'is none.zip signature=none && ! no none.zip .'; c "look: signed by somebody else" 'is other.zip signature=other && ! no other.zip .'
@@ -57,7 +58,7 @@ go $OWN/probe; c "it runs" 'w ^root'; grep -v "^good\|^bad" /tmp/lines | sed "s/
 grep "^good\|^bad" /tmp/lines | sed "s/^good /ok      inside: /; s/^bad /FAIL    inside: /"
 c "  it can save into the chosen folder, only there" 'grep -qx "downloads 1" /tmp/lines && [ -f $SD/Download/from-probe ]'
 c "  it runs from memory: its folder can go" 'fuser -m /cache; umount /cache && mount -t ext4 $CACHE /cache'
-kill -USR1 $P; c "  the storage is taken away" 'w ^closed'; echo see >&9; c "  it sees nothing of it" 'w "^sees 0"'; c "  and it can be unmounted" 'umount $SD && fsck.fat -n $CARD'; mount -t vfat $CARD $SD
+kill -USR1 $P; c "  the storage is taken away" 'w ^closed'; echo see >&9; c "  it sees nothing of it" 'w "^sees 0"'; c "  and it can be unmounted" 'umount $SD && fsck.fat -n $CARD'; $CV
 touch $SD/else/1 $SD/else/2 $SD/else/3; echo $SD/else > /tmp/fo; kill -USR2 $P; c "  another folder is given" 'w "^opened 1"'; echo see >&9; c "  it sees that one" 'w "^sees 3"'
 if [ -e /sys/fs/cgroup/rb-addon-probe/memory.max ]; then echo eat >&9; c "  more memory than it may: ended" 'w "^eaten 9"'; else echo "--    no memory limit in this container"; fi
 c "  no mount of it outside" '! grep -q "rb-addon-room" /proc/mounts'; off; c "it ends, nothing stays" '! kill -0 $P && [ ! -e /tmp/.rb-addon-probe.img ] && [ ! -d /sys/fs/cgroup/rb-addon-probe ]'
@@ -78,5 +79,5 @@ fi
 T
 cp $W/own.gpg $R/tmp/own.gpg
 # not a plain chroot: the kernel gives no user namespace inside one, and on the phone it is the real root
-CACHE=$L CARD=$C unshare -m --propagation private sh -c 'cd "$1" && mount --move . / && exec chroot . /rb/bin/busybox sh /tmp/t.sh' - $R; tail -15 $R/tmp/rb-op.log | cut -c1-200 > /dev/null
+CACHE=$L CARD=$C unshare -m --propagation private sh -c 'cd "$1" && mount --move . / && exec chroot . $OLD /rb/bin/busybox sh /tmp/t.sh' - $R; tail -15 $R/tmp/rb-op.log | cut -c1-200 > /dev/null
 if [ -s $R/tmp/fr ]; then cp $R/tmp/fr /v/addon-frame.raw; fi   # the last picture a real one drew

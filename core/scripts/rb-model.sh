@@ -129,7 +129,7 @@ echo "codename=$DEVICE_CODENAME"
 # untested: a profile not confirmed on a real phone, or a RobustBoot on another phone than its own (rb-do refuses
 # partition writes in both cases)
 if [ -n "$DEVICE_DT_COMPATIBLE" ] && [ -r /proc/device-tree/compatible ] &&
-   ! tr '\000' '\n' < /proc/device-tree/compatible | grep -qx "$DEVICE_DT_COMPATIBLE"; then echo "devstatus=wrong"
+   ! tr '\000' '\n' < /proc/device-tree/compatible | grep -qxF "$(echo "$DEVICE_DT_COMPATIBLE" | tr ' ' '\n')"; then echo "devstatus=wrong"
 elif [ "$DEVICE_STATUS" = unverified ]; then echo "devstatus=unverified"; fi
 echo "kernel=$(uname -r)"
 [ -n "$DISPLAY_BACKLIGHT_LED" ] && echo "backlight_led=$DISPLAY_BACKLIGHT_LED"
