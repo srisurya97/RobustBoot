@@ -39,7 +39,7 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 - [x] C10 audio: loudspeaker (new driver for its AW87319 amplifier), earpiece, both microphones, heard with each other; headset not tried (none plugged in)
 - [x] C11 cameras: rear (S5K3L8, 4208x3120, 30 frames/s) and front (OV5675, 2592x1944, 27 frames/s): colour bars and light right; torch. Through either VFE, and both cameras at once in full size (15 of 15 starts): the driver had no buffer size for the second
 - [x] C12 video codec: H.264 and HEVC decoded (H.264 bit by bit as in software, 113 frames/s at 720p), H.264 encoded at 480p to 1080p, 20 of 20 (it stalled after some hundred pictures before)
-- [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging a part-empty battery not yet watched
+- [~] C13 charging, battery gauge: there; the current is right (microampere, about 0 when full, 0.26 A seen while charging); reading it takes 0.6 s. Charging from about half: tested by the user, 2026-12-27; from nearly empty not yet
 - [x] C14 USB: device; host with an OTG adapter: a stick found twice of two, 5.06 V supplied, back to device mode
 - [x] C15 vibration: 20 of 20 with the driver, full and half strength. It had been silent for a day with the same software: the motor's contact, to be pressed when the back is opened. LEDs [x]; infrared (santoni's Android tree has none); fingerprint (needs a closed library)
 - [x] C16a CPU: 99 % asleep at rest, clusters in their deepest state; suspend: 24 of 24, woken by the clock; the whole processor side off in it
