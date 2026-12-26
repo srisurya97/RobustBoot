@@ -1,5 +1,5 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
-/* ---------- Logs (TWRP: Copy Log, with kernel log and logcat) ---------- */
+/* ---------- Logs: the kernel's now, the last boot's, and saving them all ---------- */
 
 /* The last lines of a text file (the last boot's console, kept by pstore) */
 static int tail_file(const char *path, char *out, int len, int lines) {
@@ -21,7 +21,8 @@ static const char *pstore_file(void) {
     for (int i = 0; i < 3; i++) if (access(P[i], R_OK) == 0) return P[i];
     return NULL;
 }
-static int log_pstore_i;
+static int log_tab;   /* 0 the kernel now, 1 the last boot, 2 save */
+static lv_timer_t *log_timer;
 static bool lg_rb = true, lg_kernel = true, lg_logcat = true, lg_pstore = true;
 static void logs_save_cb(lv_event_t *e) {
     (void)e;
@@ -42,20 +43,47 @@ static void logs_save_cb(lv_event_t *e) {
     op_runv(SCR_LOGS, n, argv);
 }
 
+/* The kernel's newest messages, drawn again as they come, but not while older ones are read */
+static char klog[16384];
+static void kernel_log(void) {
+    if (!live) snprintf(klog, sizeof klog, "%s", rb_get("demo_klog", "(on the phone: the newest kernel messages)"));
+    else if (rb_kernel_log_tail(klog, sizeof klog, 200) <= 0) snprintf(klog, sizeof klog, "(it cannot be read)");
+}
+static void log_tick(lv_timer_t *t) {
+    if (current != SCR_LOGS || log_tab || !log_text) { lv_timer_delete(t); log_timer = NULL; return; }
+    if (log_at >= 0) return;
+    kernel_log();
+    if (!strcmp(klog, lv_label_get_text(log_text))) return;
+    lv_label_set_text(log_text, klog);
+    log_pane_fit();
+}
 static lv_obj_t *build_logs(void) {
+    static const char *const TAB[3] = {"kernel", "last boot", "save"};
     lv_obj_t *s = scroll_screen("logs", SCR_HOME);
-    lv_obj_t *p = card(s);
-    lv_obj_t *pr = row(p, 12);
-    const char *ps = live ? pstore_file() : "demo";
-    text(pr, LV_SYMBOL_WARNING, F_BIG, ps ? C_AMBER : C_MUTED);
-    lv_obj_t *pc = column(box(pr, C_CARD, 0), 2);
-    lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_flex_grow(pc, 1);
-    text(pc, "last boot", F_BIG, C_TEXT);
-    text(pc, ps ? (live ? "its console was saved (pstore)" : rb_get("pstore", "nothing saved")) : "nothing saved",
-         F_SMALL, C_MUTED);
-    {   /* rb-crashlog.sh keeps the logs of the kernels that ran before, over restarts */
-        int crashed = 0, ended = 0;
+    lv_obj_t *g = seg_box(s);
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *o = seg_item(g, TAB[i], i == log_tab);
+        if (i != log_tab) on_pick(o, SCR_LOGS, &log_tab, i);
+        else lv_obj_set_clickable(o, false);
+    }
+    lv_obj_t *c = card(s);
+    if (log_tab == 0) {
+        lv_obj_t *r = row(c, 12);
+        text(r, "kernel log", F_BIG, C_TEXT);
+        spacer(r);
+        chip(r, LV_SYMBOL_REFRESH " live", C_GREEN);
+        kernel_log();
+        log_fill(c, "kernel", klog);
+        if (live && !log_timer) log_timer = lv_timer_create(log_tick, 1000, NULL);
+        return s;
+    }
+    if (log_tab == 1) {
+        const char *ps = live ? pstore_file() : "demo";
+        lv_obj_t *r = row(c, 12);
+        text(r, LV_SYMBOL_WARNING, F_BIG, ps ? C_AMBER : C_MUTED);
+        text(r, "last boot's console", F_BIG, C_TEXT);
+        wrap_text(c, ps ? (live ? "saved by the kernel (pstore)" : rb_get("pstore", "nothing saved")) : "nothing saved", F_SMALL, C_MUTED);
+        int crashed = 0, ended = 0;   /* rb-crashlog.sh keeps the logs of the kernels that ran before, over restarts */
         DIR *kd = live ? opendir("/cache/robustboot/kernel-logs") : NULL;
         for (struct dirent *e; kd && (e = readdir(kd));) {
             if (!strstr(e->d_name, ".txt.gz")) continue;
@@ -64,34 +92,13 @@ static lv_obj_t *build_logs(void) {
         if (kd) closedir(kd);
         char kt[120];
         snprintf(kt, sizeof kt, "kernel logs kept: %d failed, %d restarted normally", crashed, ended);
-        if (crashed + ended) wrap_text(p, kt, F_SMALL, crashed ? C_AMBER : C_MUTED);
+        if (crashed + ended) wrap_text(c, kt, F_SMALL, crashed ? C_AMBER : C_MUTED);
+        if (!ps) return s;
+        if (!live) snprintf(klog, sizeof klog, "%s", rb_get("demo_klog", "(on the phone: the last boot's messages)"));
+        else if (tail_file(ps, klog, sizeof klog, 200) <= 0) snprintf(klog, sizeof klog, "(it cannot be read)");
+        log_fill(c, "last boot", klog);
+        return s;
     }
-    if (ps) on_pick(small_button(pr, log_pstore_i ? "kernel log" : "view", C_ACCENT), SCR_LOGS, &log_pstore_i,
-                    !log_pstore_i);
-
-    lv_obj_t *k = card(s);
-    lv_obj_t *kr = row(k, 12);
-    text(kr, log_pstore_i ? "last boot's console" : "kernel log", F_BIG, C_TEXT);
-    spacer(kr);
-    if (live && !log_pstore_i) chip(kr, LV_SYMBOL_REFRESH " live", C_GREEN);
-    /* A fixed-height pane that scrolls on its own: an LV_SIZE_CONTENT box grew one enormous label the page could
-     * not scroll through usefully. Now the last ~80 lines sit inside, and dragging the pane scrolls them (and
-     * chains to the page at the ends). */
-    lv_obj_t *code = box(k, C_BG, 12);
-    lv_obj_set_size(code, LV_PCT(100), 560);
-    lv_obj_set_style_pad_all(code, 14, 0);
-    scrolls_here(code);
-    lv_obj_set_scroll_dir(code, LV_DIR_VER);
-    lv_obj_set_scrollbar_mode(code, LV_SCROLLBAR_MODE_AUTO);
-    static char klog[8192];
-    int got = !live ? 0 : log_pstore_i ? (ps ? tail_file(ps, klog, sizeof klog, 80) : -1)
-                                       : rb_kernel_log_tail(klog, sizeof klog, 80);
-    if (got <= 0)
-        snprintf(klog, sizeof klog, "%s", live ? "(it cannot be read)" : rb_get("demo_klog", "(on the phone: the newest kernel messages)"));
-    lv_obj_t *kl = wrap_text(code, klog, F_SMALL, C_TEXT);
-    lv_label_set_long_mode(kl, LV_LABEL_LONG_WRAP);
-
-    lv_obj_t *c = card(s);
     int dk = backup_storage();
     char t[96];
     snprintf(t, sizeof t, "save to the %s", dk >= 0 ? STOR[dk].name : "SD card");

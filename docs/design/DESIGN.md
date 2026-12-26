@@ -17,6 +17,7 @@ screens name a role (`C_CARD`, `C_ACCENT`, `R_CARD`), never a colour or a radius
 - **Home**: a card for each job, two in a row, its name large and how things stand under it.
 - **Lists** are one card with a thin line between the rows; tick boxes, switches and radio rings at a row's end. A
   choice of a few is a segmented control. What cannot be undone is a slide: red when it erases, amber when it writes over.
+- **Logs** take all the height left, scroll inside and follow the newest line until a finger moves up.
 - **Partitions** keep one colour each, in the map, on their tile, in lists and on their sheet.
 - **Lowercase voice**: names, titles and short lines go through `th_lower()`; sentences keep their capitals, and so do
   names (RobustBoot, Wi-Fi, ADB), files, paths and networks.

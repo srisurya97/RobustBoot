@@ -80,5 +80,6 @@ lv_obj_t *rb_ui_build(int i) {
     pinned_bar = NULL;
     add_nav_bar(scr, i);
     title_fit();
+    log_pane_fit();
     return scr;
 }

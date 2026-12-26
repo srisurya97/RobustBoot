@@ -15,6 +15,8 @@ static uint64_t disk_written(const char *d) {
 }
 static void op_poll_cb(lv_timer_t *t) {
     if (current != SCR_OP) { lv_timer_delete(t); op_timer = NULL; return; }
+    for (lv_indev_t *d = lv_indev_get_next(NULL); d; d = lv_indev_get_next(d))   /* not under a finger: it reads the log, or presses cancel */
+        if (lv_indev_get_type(d) == LV_INDEV_TYPE_POINTER && lv_indev_get_state(d) == LV_INDEV_STATE_PRESSED) return;
     char now[64];   /* redrawn when the status or the log grew, it ended, or (while writing) each second */
     long sec = (long)time(NULL);
     if (op_disk[0] && sec != op_tlast) {
@@ -172,7 +174,7 @@ static lv_obj_t *build_op(void) {
         else lv_obj_set_clickable(cb, false);
     }
     if (op_show_log) {
-        if (live) log_card(s, "/tmp/rb-op.log", op_log_from, ended ? 40 : 14, op_log_cb);
+        if (live) log_card(s, "/tmp/rb-op.log", op_log_from, 0, op_log_cb);
         else {
             lv_obj_t *lg = card(s);
             text(lg, LV_SYMBOL_LIST "  log", F_ROW, C_TEXT);
@@ -181,7 +183,7 @@ static lv_obj_t *build_op(void) {
             for (const char *q = rb_get("demo_oplog", "(the live log of the operation)"); *q && k < sizeof demo - 1; q++)
                 demo[k++] = q[0] == '\\' && q[1] == 'n' ? (q++, '\n') : *q;
             demo[k] = 0;
-            wrap_text(lg, demo, F_LOG, C_MUTED);
+            log_fill(lg, "demo", demo);
         }
     }
     if (!op_show_log || ended) {

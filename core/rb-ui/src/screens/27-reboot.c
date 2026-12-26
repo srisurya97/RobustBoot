@@ -69,7 +69,7 @@ static lv_obj_t *build_fastboot(void) {
     lv_obj_add_event_cb(b, fb_switch_cb, LV_EVENT_CLICKED, on ? NULL : (void *)1);
     if (live) {
         fb_seen = fb_state();
-        if (on) log_card(s, "/tmp/rb-fastbootd.log", 0, 20, NULL);
+        if (on) log_card(s, "/tmp/rb-fastbootd.log", 0, 0, NULL);
         if (!fb_timer) fb_timer = lv_timer_create(fb_tick, 500, NULL);
     }
     return s;

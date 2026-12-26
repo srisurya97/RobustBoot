@@ -70,15 +70,50 @@ static void log_tail(const char *path, long from, int lines, char *buf, size_t l
     if (p == buf && cut) { char *nl = strchr(buf, '\n'); if (nl) p = nl + 1; }   /* no half first line */
     memmove(buf, p, strlen(p) + 1);
 }
-static lv_obj_t *log_card(lv_obj_t *parent, const char *path, long from, int lines, lv_event_cb_t hide) {
-    static char buf[6000];
+/* The pane a log stands in: all the height its screen has left, scrolling inside, the newest line in sight until a
+ * finger moves up; then it stays there, also while the screen is drawn again (<key> says it is the same log). */
+static lv_obj_t *log_pane, *log_text;
+static char log_key[64];
+static int32_t log_at = -1;   /* where it was scrolled to; -1: follows the newest line */
+static void log_pane_fit(void) {   /* once the screen is built */
+    if (!log_pane) return;
+    lv_obj_update_layout(log_pane);
+    lv_obj_scroll_to_y(log_pane, log_at >= 0 ? log_at : lv_obj_get_scroll_y(log_pane) + lv_obj_get_scroll_bottom(log_pane), LV_ANIM_OFF);
+}
+static void log_scrolled(lv_event_t *e) {
+    lv_obj_t *o = lv_event_get_target(e);
+    log_at = lv_obj_get_scroll_bottom(o) < 40 ? -1 : lv_obj_get_scroll_y(o);
+}
+static void log_gone(lv_event_t *e) { if (lv_event_get_target(e) == log_pane) log_pane = log_text = NULL; }
+static void log_fill(lv_obj_t *card_, const char *key, const char *t) {
+    lv_obj_set_flex_grow(card_, 1);
+    lv_obj_set_style_min_height(card_, 420, 0);
+    lv_obj_t *o = box(card_, C_BG, 12);
+    lv_obj_set_width(o, LV_PCT(100));
+    lv_obj_set_flex_grow(o, 1);
+    lv_obj_set_style_pad_all(o, 14, 0);
+    scrolls_here(o);
+    lv_obj_set_scroll_dir(o, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(o, LV_SCROLLBAR_MODE_AUTO);
+    if (strcmp(key, log_key)) { snprintf(log_key, sizeof log_key, "%s", key); log_at = -1; }
+    log_pane = o;
+    log_text = wrap_text_as_is(o, t, F_LOG, C_TEXT);
+    lv_obj_add_event_cb(o, log_scrolled, LV_EVENT_SCROLL, NULL);
+    lv_obj_add_event_cb(o, log_gone, LV_EVENT_DELETE, NULL);
+}
+static lv_obj_t *log_card(lv_obj_t *parent, const char *path, long from, int lines, lv_event_cb_t hide) {   /* lines 0: fills the screen */
+    static char buf[12000];
     lv_obj_t *c = card(parent);
-        lv_obj_t *h = row(c, 12);
+    lv_obj_t *h = row(c, 12);
     text(h, LV_SYMBOL_LIST "  log", F_ROW, C_TEXT);
     spacer(h);
     if (hide) lv_obj_add_event_cb(small_button(h, "hide", C_MUTED), hide, LV_EVENT_CLICKED, NULL);
-    log_tail(path, from, lines, buf, sizeof buf);
-    wrap_text(c, buf[0] ? buf : "(nothing yet)", F_LOG, C_MUTED);
+    log_tail(path, from, lines ? lines : 150, buf, sizeof buf);
+    const char *t = buf[0] ? buf : "(nothing yet)";
+    if (lines) { wrap_text_as_is(c, t, F_LOG, C_MUTED); return c; }
+    char key[64];
+    snprintf(key, sizeof key, "%s %ld", path, from);
+    log_fill(c, key, t);
     return c;
 }
 
