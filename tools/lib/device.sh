@@ -94,7 +94,7 @@ rb_verify_phone(){
   [ -z "$missing" ] || rb_die "phone matches '$ok' but lacks partitions:$missing. Refusing."
   # one family shares product names (a unified ROM): the device tree tells its members apart
   if [ -n "${DEVICE_DT_COMPATIBLE:-}" ]; then
-    "$@" shell -n "tr '\\000' '\\n' < /proc/device-tree/compatible" </dev/null | tr -d '\r' | grep -qx "$DEVICE_DT_COMPATIBLE" ||
+    "$@" shell -n "tr '\\000' '\\n' < /proc/device-tree/compatible" </dev/null | tr -d '\r' | grep -qxF "$(echo "$DEVICE_DT_COMPATIBLE" | tr ' ' '\n')" ||
       rb_die "phone matches '$ok' but its device tree is not $DEVICE_DT_COMPATIBLE: another phone of the family. Refusing."
   fi
   echo "robustboot: phone verified as $RB_DEVICE_ID ($ok)" >&2

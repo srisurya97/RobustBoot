@@ -111,10 +111,13 @@ k_card_fs() { case " $K_CARD_FS " in *" $1 "*) return 0 ;; esac; return 1; }
 # FAT keeps long names as Unicode; the kernels' default shows them in Latin-1, any other script as "????" (such a file
 # cannot even be opened). exFAT, ext4 and f2fs are UTF-8 by themselves. NTFS: mainline's ntfs3 writes (a drive Windows
 # did not close cleanly only opens to read); 4.19's old driver can hardly write, so it only reads.
+# FAT and exFAT have no owners. Where an add-on gets a folder as it is (before Linux 5.12, core/rb-addon), all may write there
+k_open_card() { case $(uname -r) in [1-4].*|5.[0-9].*|5.1[01].*) echo ,umask=0 ;; esac; }
 # k_mount <type> <device> <folder>
 k_mount() {
     case $1 in
-    vfat|msdos) mount -t vfat -o utf8 "$2" "$3" ;;
+    vfat|msdos) mount -t vfat -o utf8$(k_open_card) "$2" "$3" ;;
+    exfat) _o=$(k_open_card); mount -t exfat ${_o:+-o ${_o#,}} "$2" "$3" ;;
     ntfs) mount -t ntfs3 -o iocharset=utf8 "$2" "$3" 2>/dev/null || mount -t ntfs3 -o ro,iocharset=utf8 "$2" "$3" 2>/dev/null || mount -t ntfs -o ro,nls=utf8 "$2" "$3" ;;
     *) mount -t "$1" "$2" "$3" ;;
     esac
