@@ -174,21 +174,21 @@ static void part_actions(lv_obj_t *parent) {
     char t[260], a[32], b[32];
     {
         const rb_dpart *p = &DK.part[bi_part];
-        lv_obj_t *ac = column(box(parent, C_CARD2, 12), 10);   /* right under its row */
+        lv_obj_t *ac = column(box(parent, C_CARD, R_IN), 10);   /* right under its row */
         lv_obj_set_size(ac, LV_PCT(100), LV_SIZE_CONTENT);
         lv_obj_set_style_pad_all(ac, 14, 0);
         lv_obj_set_style_border_width(ac, 2, 0);
-        lv_obj_set_style_border_color(ac, lv_color_hex(0xa78bfa), 0);
+        lv_obj_set_style_border_color(ac, lv_color_hex(C_ACCENT), 0);
         rb_human_size(p->bytes, a, sizeof a);
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", pname(p), a);
-        text(ac, t, &lv_font_montserrat_28, C_TEXT);
+        snprintf(t, sizeof t, "%s, %s", pname(p), a);
+        text(ac, t, F_BIG, C_TEXT);
         int sl = slot_of_part(bi_part);
         if (sl >= 0) {
-            snprintf(t, sizeof t, "Planned as %s", ROLE[SL[sl].role]);
+            snprintf(t, sizeof t, "planned as %s", ROLE[SL[sl].role]);
             lv_obj_t *eb = button(ac, t, C_CARD2, C_TEXT, 64);
             lv_obj_add_event_cb(eb, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)sl);
         } else if (bi_part != shrink_part) {
-            lv_obj_t *ub = button(ac, LV_SYMBOL_OK "  Use it for a role", C_CARD2, C_TEXT, 64);
+            lv_obj_t *ub = button(ac, LV_SYMBOL_OK "  use it for a role", C_CARD2, C_TEXT, 64);
             lv_obj_add_event_cb(ub, slot_new, LV_EVENT_CLICKED, (void *)(intptr_t)bi_part);
         }
         char kwhy[200];
@@ -200,11 +200,11 @@ static void part_actions(lv_obj_t *parent) {
             bool on = shrink_part == bi_part;
             if (on) {
                 char hd[160];
-                snprintf(hd, sizeof hd, "Shrinking keeps %s's files", pname(p));
-                if (kok) choice_row(ac, keep, "Keep its files", kwhy, &shrink_keep, 1, plan_scr);
-                else wrap_text(ac, kwhy, &lv_font_montserrat_20, C_MUTED);
-                snprintf(hd, sizeof hd, "Everything in %s is erased; quicker", pname(p));
-                choice_row(ac, !keep, "Erase it", hd, &shrink_keep, 0, plan_scr);
+                snprintf(hd, sizeof hd, "shrinking keeps %s's files", pname(p));
+                if (kok) choice_row(ac, keep, "keep its files", kwhy, &shrink_keep, 1, plan_scr);
+                else wrap_text(ac, kwhy, F_SMALL, C_MUTED);
+                snprintf(hd, sizeof hd, "everything in %s is erased; quicker", pname(p));
+                choice_row(ac, !keep, "erase it", hd, &shrink_keep, 0, plan_scr);
                 if (maxg < 1) maxg = 1;
             }
             if (shrink_gib > maxg) shrink_gib = maxg;
@@ -224,30 +224,30 @@ static void part_actions(lv_obj_t *parent) {
             else if (newb)
                 snprintf(t, sizeof t, "Needed: nothing. The %s free already holds the new partitions (%s).", gb_, nb_);
             else t[0] = 0;
-            if (t[0]) wrap_text(ac, t, &lv_font_montserrat_20, need_gib > maxg ? C_RED : need_gib ? C_AMBER : C_GREEN);
+            if (t[0]) wrap_text(ac, t, F_SMALL, need_gib > maxg ? C_RED : need_gib ? C_AMBER : C_GREEN);
             snprintf(t, sizeof t, "Most it can give: %d GiB (it keeps at least %s%s).", maxg, km_,
                      keep ? ": what it holds + 10% + 1 GiB" : "");
-            wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
+            wrap_text(ac, t, F_SMALL, C_MUTED);
             if (need_gib > maxg)
-                wrap_text(ac, LV_SYMBOL_CLOSE "  Not enough here alone: make the new partitions smaller, or choose "
-                          "another partition or disk.", &lv_font_montserrat_20, C_RED);
+                wrap_text(ac, LV_SYMBOL_CLOSE "  not enough here alone: make the new partitions smaller, or choose "
+                          "another partition or disk.", F_SMALL, C_RED);
             else if (on && shrink_gib < need_gib)
-                wrap_text(ac, LV_SYMBOL_WARNING "  Not enough yet: shrink it more.", &lv_font_montserrat_20, C_RED);
+                wrap_text(ac, LV_SYMBOL_WARNING "  Not enough yet: shrink it more.", F_SMALL, C_RED);
             lv_obj_t *zr = row(ac, 12);
-            text(zr, on ? "Shrink by" : "Or shrink it to make room", &lv_font_montserrat_24, C_TEXT);
+            text(zr, on ? "shrink by" : "or shrink it to make room", F_ROW, C_TEXT);
             spacer(zr);
             if (on) {
                 int step = maxg > 16 ? 2 : 1;
                 lv_obj_t *mi = small_button(zr, LV_SYMBOL_MINUS, shrink_gib - step >= 1 ? C_TEXT : C_MUTED);
                 if (shrink_gib - step >= 1) on_pick(mi, plan_scr, &shrink_gib, shrink_gib - step);
                 snprintf(t, sizeof t, "%d GiB", shrink_gib);
-                text(zr, t, &lv_font_montserrat_28, C_ACCENT);
+                text(zr, t, F_BIG, C_ACCENT);
                 lv_obj_t *pl = small_button(zr, LV_SYMBOL_PLUS, shrink_gib + step <= maxg ? C_TEXT : C_MUTED);
                 if (shrink_gib + step <= maxg) on_pick(pl, plan_scr, &shrink_gib, shrink_gib + step);
                 rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
                 snprintf(t, sizeof t, "%s %s " LV_SYMBOL_RIGHT " %s. The room goes to the plan; what you do not use "
                          "stays unallocated.", pname(p), a, b);
-                wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
+                wrap_text(ac, t, F_SMALL, C_MUTED);
                 if (keep) {
                     char fs[16], u[32], m[32];
                     bool meta;
@@ -262,11 +262,11 @@ static void part_actions(lv_obj_t *parent) {
                         snprintf(t, sizeof t, "How full %s is is read after unlocking it. It keeps what it holds + 10%% "
                                  "+ 1 GiB; if the size chosen is below that, nothing is changed.", pname(p));
                     }
-                    wrap_text(ac, t, &lv_font_montserrat_20, C_MUTED);
+                    wrap_text(ac, t, F_SMALL, C_MUTED);
                 }
-                on_pick(button(ac, "Do not shrink it", C_CARD2, C_MUTED, 60), plan_scr, &shrink_part, -1);
+                on_pick(button(ac, "do not shrink it", C_CARD2, C_MUTED, 60), plan_scr, &shrink_part, -1);
             } else {
-                on_pick(small_button(zr, "Shrink", C_ACCENT), plan_scr, &shrink_part, bi_part);
+                on_pick(small_button(zr, "shrink", C_ACCENT), plan_scr, &shrink_part, bi_part);
             }
         }
         if (shrink_part == bi_part && keep) {
@@ -275,16 +275,16 @@ static void part_actions(lv_obj_t *parent) {
             lv_obj_set_size(wc, LV_PCT(100), LV_SIZE_CONTENT);
             lv_obj_set_flex_flow(wc, LV_FLEX_FLOW_COLUMN);
             snprintf(t, sizeof t, LV_SYMBOL_OK "  %s's files are kept", pname(p));
-            text(wc, t, &lv_font_montserrat_24, C_GREEN);
+            text(wc, t, F_ROW, C_GREEN);
             for (int k = 0; k < nboots; k++) {
                 const char *r = uses_role(BOOTS[k].id, p->name);
                 if (r && !strcmp(r, "data")) {
                     snprintf(t, sizeof t, "%s keeps its apps and files, with less free space.", BOOTS[k].name);
-                    wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
+                    wrap_text(wc, t, F_SMALL, C_TEXT);
                 }
             }
             wrap_text(wc, LV_SYMBOL_WARNING "  Files are moved: keep the charger in and back them up first.",
-                      &lv_font_montserrat_20, C_AMBER);
+                      F_SMALL, C_AMBER);
         }
         if ((shrink_part == bi_part && !keep) || sl >= 0) {
             /* what is lost */
@@ -292,8 +292,8 @@ static void part_actions(lv_obj_t *parent) {
             lv_obj_set_size(wc, LV_PCT(100), LV_SIZE_CONTENT);
             lv_obj_set_flex_flow(wc, LV_FLEX_FLOW_COLUMN);
             if (sl < 0 || SL[sl].act == 0) {
-                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Everything in %s is erased", pname(p));
-                text(wc, t, &lv_font_montserrat_24, C_RED);
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  everything in %s is erased", pname(p));
+                text(wc, t, F_ROW, C_RED);
                 for (int k = 0; k < nboots; k++) {
                     const char *r = uses_role(BOOTS[k].id, p->name);
                     if (!r) continue;
@@ -302,7 +302,7 @@ static void part_actions(lv_obj_t *parent) {
                     else if (sl >= 0) snprintf(t, sizeof t, "%s uses it too. Shrink it instead.", BOOTS[k].name);
                     else if (!strcmp(r, "data")) snprintf(t, sizeof t, "%s's apps and files here are erased.", BOOTS[k].name);
                     else snprintf(t, sizeof t, "%s uses it; it rebuilds what it needs.", BOOTS[k].name);
-                    wrap_text(wc, t, &lv_font_montserrat_20, C_TEXT);
+                    wrap_text(wc, t, F_SMALL, C_TEXT);
                 }
             }
         }
@@ -311,7 +311,7 @@ static void part_actions(lv_obj_t *parent) {
 static void parts_pick_cards(lv_obj_t *lc, const char *title) {
     char t[260], a[32];
     /* existing partitions */
-    text(lc, title, &lv_font_montserrat_24, C_TEXT);
+    text(lc, title, F_ROW, C_TEXT);
     int small = 0;
     for (int i = 0; i < DK.nparts; i++) {
         const rb_dpart *p = &DK.part[i];
@@ -320,12 +320,8 @@ static void parts_pick_cards(lv_obj_t *lc, const char *title) {
         const char *lk = locked_why(p);
         if (!bi_all && (p->bytes < (64ull << 20) || (lk && p->bytes < (256ull << 20)))) { small++; continue; }
         bool on = i == bi_part;
-        lv_obj_t *r = row_box(lc, on ? C_CARD2 : C_CARD, 12, 12);
-        lv_obj_set_style_pad_all(r, 10, 0);
-        lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
-        lv_obj_set_style_border_color(r, lv_color_hex(0xa78bfa), 0);
-        lv_obj_t *dot = box(r, part_color(p, i), 4);
-        lv_obj_set_size(dot, 14, 40);
+        lv_obj_t *r = list_row(row(lc, 18));
+        dot(r, part_color(p, i));
         lv_obj_t *col = column(box(r, C_CARD, 0), 2);
         lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -333,9 +329,9 @@ static void parts_pick_cards(lv_obj_t *lc, const char *title) {
         lv_obj_set_width(col, 1);
         rb_human_size(p->bytes, a, sizeof a);
         lv_obj_t *nr = row(col, 8);
-        text(nr, pname(p), &lv_font_montserrat_24, lk ? C_MUTED : C_TEXT);
+        text(nr, pname(p), F_ROW, lk ? C_MUTED : C_TEXT);
         spacer(nr);
-        text(nr, a, &lv_font_montserrat_20, C_MUTED);
+        text(nr, a, F_SMALL, C_MUTED);
         const char *user = NULL;
         for (int k = 0; k < nboots && !user; k++) if (uses_role(BOOTS[k].id, p->name)) user = BOOTS[k].name;
         char fsd[32], fs[16];
@@ -345,99 +341,96 @@ static void parts_pick_cards(lv_obj_t *lc, const char *title) {
         snprintf(fsd, sizeof fsd, "%s%s", fs, meta ? ", encrypted" : "");
         int sl = slot_of_part(i);
         if (lk) snprintf(t, sizeof t, LV_SYMBOL_CLOSE " %s", lk);
-        else if (sl >= 0) snprintf(t, sizeof t, "Planned: %s", ROLE[SL[sl].role]);
-        else if (user) snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  used by %s", fsd, user);
-        else snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", fsd, p->dev);
-        wrap_text(col, t, &lv_font_montserrat_20, lk ? C_MUTED : sl >= 0 ? C_AMBER : user ? C_ACCENT : C_MUTED);
+        else if (sl >= 0) snprintf(t, sizeof t, "planned: %s", ROLE[SL[sl].role]);
+        else if (user) snprintf(t, sizeof t, "%s, used by %s", fsd, user);
+        else snprintf(t, sizeof t, "%s, %s", fsd, p->dev);
+        wrap_text(col, t, F_SMALL, lk ? C_MUTED : sl >= 0 ? C_AMBER : user ? C_ACCENT : C_MUTED);
         if (!lk) on_pick(r, plan_scr, &bi_part, i);
         if (on) part_actions(lc);
     }
     if (small || bi_all) {
-        snprintf(t, sizeof t, bi_all ? "Hide the small and locked ones" : "Show all (%d more: small or locked)", small);
+        snprintf(t, sizeof t, bi_all ? "hide the small and locked ones" : "show all (%d more: small or locked)", small);
         on_pick(button(lc, t, C_CARD2, C_MUTED, 60), plan_scr, &bi_all, !bi_all);
     }
 }
 
 static lv_obj_t *build_bi_disk(void) {
-    lv_obj_t *s = scroll_screen("Edit partitions by hand", SCR_ADD_ROOM);
+    lv_obj_t *s = scroll_screen("by hand", SCR_ADD_ROOM);
     plan_scr = SCR_BI_DISK;
     load_boots();
     rb_disks_load(&DK, live);
     if (!bi_disk_present(bi_disk)) bi_disk = 0;
     char t[260], a[32], b[32];
 
-    lv_obj_t *dc = row(s, 10);
-    const char *kinds[3] = {"Internal eMMC", "SD card", "USB drive"};
+    lv_obj_t *dc = seg_box(s);
+    const char *kinds[3] = {"Internal eMMC", "SD card", "USB drive"}, *shown[3] = {"internal", "SD card", "USB"};
     for (int kind = 0; kind < 3; kind++) {
         int k = -1;
         for (int i = 0; i < DK.ndisks; i++) if (!strcmp(DK.disk[i].label, kinds[kind])) k = i;
         bool on = k == bi_disk;
-        lv_obj_t *c = button(dc, kinds[kind], on ? C_ACCENT : C_CARD, k < 0 ? C_MUTED : on ? 0xffffff : C_TEXT, 60);
-        lv_obj_set_flex_grow(c, 1);
+        lv_obj_t *c = seg_item(dc, shown[kind], on);
+        if (k < 0) lv_obj_set_style_opa(c, LV_OPA_40, 0);
         if (k >= 0 && !on) on_pick(c, SCR_BI_DISK, &bi_disk, k);
         else lv_obj_set_clickable(c, false);
     }
-    if (!DK.ndisks) { wrap_text(card(s), "No disks found", &lv_font_montserrat_24, C_MUTED); return s; }
+    if (!DK.ndisks) { wrap_text(card(s), "no disks found", F_ROW, C_MUTED); return s; }
     if (bi_part >= 0 && (bi_part >= DK.nparts || DK.part[bi_part].disk != bi_disk)) bi_part = -1;
 
     /* the map */
     lv_obj_t *mc = card(s);
     rb_human_size(DK.disk[bi_disk].bytes, a, sizeof a);
-    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  /dev/block/%s", DK.disk[bi_disk].label, a,
+    snprintf(t, sizeof t, "%s, %s, %s", DK.disk[bi_disk].label, a,
              DK.disk[bi_disk].dev);
-    text(mc, t, &lv_font_montserrat_24, C_TEXT);
+    text(mc, t, F_ROW, C_TEXT);
     plan_from_zip();
     disk_map(mc, bi_disk, true);
     legend(mc);
 
     /* the plan on this disk */
     lv_obj_t *pc = card(s);
-    snprintf(t, sizeof t, "Plan for \"%s\"", bi_name);
-    text(pc, t, &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "plan for \"%s\"", bi_name);
+    text(pc, t, F_BIG, C_TEXT);
 
     if (shrink_part >= 0 && shrink_part < DK.nparts && DK.part[shrink_part].disk == bi_disk) {
         const rb_dpart *p = &DK.part[shrink_part];
         rb_human_size(p->bytes, a, sizeof a);
         rb_human_size(p->bytes - ((uint64_t)shrink_gib << 30), b, sizeof b);
-        snprintf(t, sizeof t, "Shrink %s %s " LV_SYMBOL_RIGHT " %s: %d GiB of room (%s)", pname(p), a, b,
+        snprintf(t, sizeof t, "shrink %s %s " LV_SYMBOL_RIGHT " %s: %d GiB of room (%s)", pname(p), a, b,
                  shrink_gib, shrink_keeps() ? "its files are kept" : "it is erased");
-        lv_obj_t *r = row_box(pc, C_CARD2, 12, 12);
-        lv_obj_set_style_pad_all(r, 12, 0);
-        lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_AMBER);
+        lv_obj_t *r = list_row(row(pc, 16));
+        lv_obj_t *w = wrap_text(r, t, F_SMALL, C_AMBER);
         lv_obj_set_flex_grow(w, 1);
         lv_obj_set_width(w, 1);
-        on_pick(small_button(r, LV_SYMBOL_EDIT " Edit", C_ACCENT), plan_scr, &bi_part, shrink_part);
+        on_pick(small_button(r, LV_SYMBOL_EDIT " edit", C_ACCENT), plan_scr, &bi_part, shrink_part);
     }
     int here = 0;
     for (int i = 0; i < nsl; i++) {
         if (SL[i].disk != bi_disk) continue;
         here++;
-        lv_obj_t *r = row_box(pc, C_CARD2, 12, 12);
-        lv_obj_set_style_pad_all(r, 12, 0);
-        lv_obj_t *rl = box(r, C_AMBER, 8);
-        lv_obj_set_size(rl, 130, 36);
-        lv_obj_center(text(rl, ROLE[SL[i].role], &lv_font_montserrat_20, 0x101010));
+        lv_obj_t *r = list_row(row(pc, 16));
+        dot(r, C_ACCENT);
+        lv_obj_set_width(text(r, ROLE[SL[i].role], F_ROW, C_TEXT), 140);
         slot_text(&SL[i], t, sizeof t);
-        lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_TEXT);
+        lv_obj_t *w = wrap_text(r, t, F_SMALL, C_TEXT);
         lv_obj_set_flex_grow(w, 1);
         lv_obj_set_width(w, 1);
-        lv_obj_t *eb = small_button(r, LV_SYMBOL_EDIT " Edit", C_ACCENT);
+        lv_obj_t *eb = small_button(r, LV_SYMBOL_EDIT " edit", C_ACCENT);
         lv_obj_add_event_cb(eb, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     uint64_t left = disk_left(bi_disk, -1);
     rb_human_size(left, a, sizeof a);
-    snprintf(t, sizeof t, "Unallocated: %s", left ? a : "none");
-    text(pc, t, &lv_font_montserrat_24, left ? C_GREEN : C_MUTED);
+    snprintf(t, sizeof t, "unallocated: %s", left ? a : "none");
+    text(pc, t, F_ROW, left ? C_GREEN : C_MUTED);
     if (left >= (1ull << 30)) {
-        lv_obj_t *nb = button(pc, LV_SYMBOL_PLUS "  New partition in unallocated space", C_CARD2, C_TEXT, 68);
+        lv_obj_t *nb = button(pc, LV_SYMBOL_PLUS "  new partition in unallocated space", C_CARD2, C_TEXT, 68);
         lv_obj_add_event_cb(nb, slot_new, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
     } else if (!here) {
         wrap_text(pc, "No unallocated space: tap a partition to shrink or use it.",
-                  &lv_font_montserrat_20, C_MUTED);
+                  F_SMALL, C_MUTED);
     }
 
-    parts_pick_cards(card(s), "Partitions on this disk");
-    on_tap(button(s, LV_SYMBOL_OK "  Done", C_ACCENT, 0xffffff, 84), SCR_ADD_ROOM);
+    parts_pick_cards(card(s), "partitions on this disk");
+    on_tap(button(s, LV_SYMBOL_OK "  done", C_ACCENT, 0xffffff, 84), SCR_ADD_ROOM);
     return s;
 }
 
@@ -462,12 +455,12 @@ static void slot_remove(lv_event_t *e) {
 }
 
 static lv_obj_t *build_bi_slot(void) {
-    lv_obj_t *s = scroll_screen("Partition for a role", plan_scr);
+    lv_obj_t *s = scroll_screen("partition for a role", plan_scr);
     rb_disks_load(&DK, live);
     char t[240], a[32];
     lv_obj_t *rc = card(s);
-    snprintf(t, sizeof t, "What \"%s\" uses it for", bi_name);
-    text(rc, t, &lv_font_montserrat_24, C_TEXT);
+    snprintf(t, sizeof t, "what \"%s\" uses it for", bi_name);
+    text(rc, t, F_ROW, C_TEXT);
     for (int k = 0; k < 5 && KIND_ROLES[bi_kind][k] >= 0; k++) {
         int r = KIND_ROLES[bi_kind][k];
         bool taken = false;
@@ -477,34 +470,34 @@ static lv_obj_t *build_bi_slot(void) {
     }
 
     lv_obj_t *wc = card(s);
-    text(wc, "Where", &lv_font_montserrat_24, C_TEXT);
+    text(wc, "where", F_ROW, C_TEXT);
     if (ST.src < 0) {
         uint64_t left = disk_left(ST.disk, sl_edit) >> 30;
         if (ST.gib > (int)left) ST.gib = (int)left;
         if (ST.gib < 1) ST.gib = 1;
-        snprintf(t, sizeof t, "A new partition on the %s", DK.disk[ST.disk].label);
-        text(wc, t, &lv_font_montserrat_20, C_MUTED);
+        snprintf(t, sizeof t, "a new partition on the %s", DK.disk[ST.disk].label);
+        text(wc, t, F_SMALL, C_MUTED);
         lv_obj_t *zr = row(wc, 12);
-        text(zr, "Size", &lv_font_montserrat_24, C_TEXT);
+        text(zr, "size", F_ROW, C_TEXT);
         spacer(zr);
         lv_obj_t *mi = small_button(zr, LV_SYMBOL_MINUS, ST.gib > 1 ? C_TEXT : C_MUTED);
         if (ST.gib > 1) on_pick(mi, SCR_BI_SLOT, &ST.gib, ST.gib - 1);
         snprintf(t, sizeof t, "%d GiB", ST.gib);
-        text(zr, t, &lv_font_montserrat_28, C_ACCENT);
+        text(zr, t, F_BIG, C_ACCENT);
         lv_obj_t *pl = small_button(zr, LV_SYMBOL_PLUS, ST.gib < (int)left ? C_TEXT : C_MUTED);
         if (ST.gib < (int)left) on_pick(pl, SCR_BI_SLOT, &ST.gib, ST.gib + 1);
         if (ST.gib < (int)left) {
-            lv_obj_t *all = small_button(zr, "All", C_ACCENT);
+            lv_obj_t *all = small_button(zr, "all", C_ACCENT);
             on_pick(all, SCR_BI_SLOT, &ST.gib, (int)left);
         }
         snprintf(t, sizeof t, "%d GiB stays unallocated", (int)left - ST.gib);
-        text(wc, t, &lv_font_montserrat_20, C_GREEN);
+        text(wc, t, F_SMALL, C_GREEN);
     } else {
         const rb_dpart *p = &DK.part[ST.src];
         rb_human_size(p->bytes, a, sizeof a);
-        snprintf(t, sizeof t, "%s on the %s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  now %s", pname(p),
+        snprintf(t, sizeof t, "%s on the %s, %s, now %s", pname(p),
                  DK.disk[p->disk].label, a, p->fs);
-        wrap_text(wc, t, &lv_font_montserrat_20, C_MUTED);
+        wrap_text(wc, t, F_SMALL, C_MUTED);
         bool usable = !strcmp(p->fs, "ext4") || !strcmp(p->fs, "f2fs") || !strcmp(p->fs, "empty") ||
                       (ST.role == R_SWAP && !strcmp(p->fs, "swap"));
         bool used = false;
@@ -516,20 +509,20 @@ static lv_obj_t *build_bi_slot(void) {
                 snprintf(t, sizeof t, LV_SYMBOL_CLOSE "  %s uses it (%s). Not formatted: choose another partition or "
                          "a new one.", BOOTS[k].name, !strcmp(r, "sys") ? "its system" : !strcmp(r, "data") ?
                          "its files; shrink it instead" : !strcmp(r, "fw") ? "firmware" : r);
-                wrap_text(wc, t, &lv_font_montserrat_20, C_RED);
+                wrap_text(wc, t, F_SMALL, C_RED);
             }
         } else {
             if (ST.act == 1 && !usable) ST.act = 0;
-            snprintf(t, sizeof t, "Everything in %s is erased", pname(p));
-            choice_row(wc, ST.act == 0, "Format it", t, &ST.act, 0, SCR_BI_SLOT);
-            if (usable) choice_row(wc, ST.act == 1, "Use it as it is", "Nothing is erased", &ST.act, 1, SCR_BI_SLOT);
+            snprintf(t, sizeof t, "everything in %s is erased", pname(p));
+            choice_row(wc, ST.act == 0, "format it", t, &ST.act, 0, SCR_BI_SLOT);
+            if (usable) choice_row(wc, ST.act == 1, "use it as it is", "nothing is erased", &ST.act, 1, SCR_BI_SLOT);
         }
     }
     if (slot_super(&ST))
-        wrap_text(wc, "Holds the zip's system partitions, like super.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(wc, "Holds the zip's system partitions, like super.", F_SMALL, C_MUTED);
     else if (ST.role != R_SWAP && !(ST.src >= 0 && ST.act == 1)) {
         lv_obj_t *fr = row(wc, 10);
-        text(fr, "Filesystem", &lv_font_montserrat_24, C_TEXT);
+        text(fr, "filesystem", F_ROW, C_TEXT);
         spacer(fr);
         if (ST.fs > 1) ST.fs = 0;
         for (int k = 0; k < 2; k++) {
@@ -553,14 +546,14 @@ static lv_obj_t *build_bi_slot(void) {
         default: snprintf(t, sizeof t, "Named part%d_<number> on the disk.", n); break;
         }
     }
-    wrap_text(wc, t, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(wc, t, F_SMALL, C_MUTED);
 
     lv_obj_t *br = row(s, 12);
-    lv_obj_t *kb = button(br, LV_SYMBOL_OK "  Keep", taken ? C_CARD2 : C_ACCENT, taken ? C_MUTED : 0xffffff, 80);
+    lv_obj_t *kb = button(br, LV_SYMBOL_OK "  keep", taken ? C_CARD2 : C_ACCENT, taken ? C_MUTED : 0xffffff, 80);
     lv_obj_set_flex_grow(kb, 1);
     if (!taken) lv_obj_add_event_cb(kb, slot_keep, LV_EVENT_CLICKED, NULL);
     if (sl_edit >= 0 && sl_edit < nsl) {
-        lv_obj_t *rb = button(br, LV_SYMBOL_TRASH "  Remove", C_CARD, C_RED, 80);
+        lv_obj_t *rb = button(br, LV_SYMBOL_TRASH "  remove", C_CARD, C_RED, 80);
         lv_obj_set_flex_grow(rb, 1);
         lv_obj_add_event_cb(rb, slot_remove, LV_EVENT_CLICKED, NULL);
     }
@@ -574,7 +567,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
     how[0] = 0;
     if (sysp) *sysp = 0;
     if (!live) {   /* the preview reads no package: an Android one with a 3.1 GiB system stands in (as in Install) */
-        snprintf(how, hl, "Its system: 3.1 GiB, plus room for your apps and files");
+        snprintf(how, hl, "its system: 3.1 GiB, plus room for your apps and files");
         if (sysp) *sysp = 3100ull << 20;
         return 3100ull << 20;
     }
@@ -605,7 +598,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
         if (x) pclose(x);
         char sb[32];
         rb_human_size(tot, sb, sizeof sb);
-        snprintf(how, hl, "Unpacked: %s (the system and its Android image)", sb);
+        snprintf(how, hl, "unpacked: %s (the system and its Android image)", sb);
         snprintf(last, sizeof last, "%s", path);
         snprintf(last_how, sizeof last_how, "%s", how);
         last_need = tot; last_sys = 0;
@@ -633,7 +626,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
         if (f) pclose(f);
         need = tot;
         rb_human_size(tot, sb, sizeof sb);
-        if (tot) snprintf(how, hl, "Unpacked size of the zip: %s", sb);
+        if (tot) snprintf(how, hl, "unpacked size of the zip: %s", sb);
         /* an older Android zip: system as a block image. The partition it expects reaches the highest block any
          * command of its transfer list touches (erase, new, zero, move...: ranges "n,a,b,c,d", ends b, d...);
          * line 2 counts only the blocks written, less than that */
@@ -648,7 +641,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
             zip_legacy_sys = blk * 4096;
             need = zip_legacy_sys + (2ull << 30);
             rb_human_size(zip_legacy_sys, sb, sizeof sb);
-            snprintf(how, hl, "An Android system of %s (one image); its userdata needs at least 2 GiB", sb);
+            snprintf(how, hl, "an Android system of %s (one image); its userdata needs at least 2 GiB", sb);
         }
     }
     last_legacy = zip_legacy_sys;

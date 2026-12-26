@@ -155,45 +155,44 @@ static void add_cancel_cb(lv_event_t *e) {
 }
 static lv_obj_t *build_add(void) {
     bool q = add_queue_mode && zip_chosen_now();
-    lv_obj_t *s = scroll_screen(q ? "Add a zip" : "Install", q ? SCR_INSTALL : add_back);
+    lv_obj_t *s = scroll_screen(q ? "add a zip" : "install", q ? SCR_INSTALL : add_back);
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     lv_obj_t *c = card(s);
-    text(c, q ? "Which zip after it?" : "Which system?", &lv_font_montserrat_28, C_TEXT);
+    text(c, q ? "which zip after it?" : "which system?", F_BIG, C_TEXT);
     wrap_text(c, q ? "It runs after the system's zip, into the same partitions: GApps, Magisk, add-ons."
                    : "Its install package: an Android or Sailfish OS zip, or Ubuntu Touch's files (all in one folder).",
-              &lv_font_montserrat_20, C_MUTED);
+              F_SMALL, C_MUTED);
     add_scan();
     char t[200], a[32];
     for (int i = 0; i < npk; i++) {
-        lv_obj_t *r = row_box(c, C_CARD2, 12, 12);
-        lv_obj_set_style_pad_all(r, 12, 0);
-        text(r, LV_SYMBOL_DOWNLOAD, &lv_font_montserrat_24, C_GREEN);
+        lv_obj_t *r = list_row(row(c, 18));
+        text(r, LV_SYMBOL_FILE, F_ROW, C_ACCENT);
         lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
         lv_obj_set_width(col, 1);
-        lv_obj_t *n = text(col, PK[i].name, &lv_font_montserrat_20, C_TEXT);
+        lv_obj_t *n = text(col, PK[i].name, F_ROW, C_TEXT);
         lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
         lv_obj_set_width(n, LV_PCT(100));
         rb_human_size(PK[i].size, a, sizeof a);
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", a, PK[i].dir);
-        text(col, t, &lv_font_montserrat_16, C_MUTED);
+        snprintf(t, sizeof t, "%s, %s", a, PK[i].dir);
+        text(col, t, F_TINY, C_MUTED);
         lv_obj_set_clickable(r, true);
         lv_obj_add_event_cb(r, add_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     if (!npk) wrap_text(c, live ? "None found on the storages. Copy one there, or send it from a computer."
                                 : "The packages on internal storage, SD card and USB are listed here.",
-                        &lv_font_montserrat_20, C_MUTED);
+                        F_SMALL, C_MUTED);
     if (q) {
-        lv_obj_t *cb = button(s, "Cancel", C_CARD, C_MUTED, 72);
+        lv_obj_t *cb = button(s, "cancel", C_CARD, C_MUTED, 72);
         lv_obj_add_event_cb(cb, add_cancel_cb, LV_EVENT_CLICKED, NULL);
         return s;
     }
     lv_obj_t *br = row(s, 12);
-    lv_obj_t *fb = button(br, LV_SYMBOL_DIRECTORY "  Browse files", C_CARD, C_TEXT, 72);
+    lv_obj_t *fb = button(br, LV_SYMBOL_DIRECTORY "  browse files", C_CARD, C_TEXT, 72);
     lv_obj_set_flex_grow(fb, 1);
     on_tap(fb, SCR_FILES);
-    lv_obj_t *pb = button(br, LV_SYMBOL_USB "  From a computer", C_CARD, C_TEXT, 72);
+    lv_obj_t *pb = button(br, LV_SYMBOL_USB "  from a computer", C_CARD, C_TEXT, 72);
     lv_obj_set_flex_grow(pb, 1);
     on_tap(pb, SCR_SIDELOAD);
     return s;
@@ -235,16 +234,16 @@ static bool phone_parts_free(uint64_t *sys_bytes, uint64_t *data_bytes) {
 static lv_obj_t *build_add_disk(void) {
     add_preview_pick();
     add_from_chosen();
-    lv_obj_t *s = scroll_screen("New system", SCR_INSTALL);
+    lv_obj_t *s = scroll_screen("new system", SCR_INSTALL);
     load_boots();
     rb_disks_load(&DK, live);
     char t[260], how[200], a[32];
     uint64_t need = zip_need(how, sizeof how, NULL);
     if (!need) return s;
     lv_obj_t *nh = card(s);
-    snprintf(t, sizeof t, "Which disk for %s?", bi_name);
-    text(nh, t, &lv_font_montserrat_28, C_TEXT);
-    wrap_text(nh, how, &lv_font_montserrat_20, C_MUTED);
+    snprintf(t, sizeof t, "which disk for %s?", bi_name);
+    text(nh, t, F_BIG, C_TEXT);
+    wrap_text(nh, how, F_SMALL, C_MUTED);
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     int keep_disk = bi_disk, keep_nsl = nsl, keep_shrink = shrink_part, keep_nxd = nxd;
     bool keep_man = don_manual;
@@ -256,18 +255,18 @@ static lv_obj_t *build_add_disk(void) {
         bool ok = suggest(&g);
         lv_obj_t *c = card(s);
         rb_human_size(DK.disk[k].bytes, a, sizeof a);
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", DK.disk[k].label, a);
-        text(c, t, &lv_font_montserrat_24, C_TEXT);
+        snprintf(t, sizeof t, "%s, %s", DK.disk[k].label, a);
+        text(c, t, F_ROW, C_TEXT);
         nsl = 0; shrink_part = -1;   /* drawn as it is */
         disk_map(c, k, false);
-        if (!ok) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  No one partition gives enough: take room from several "
+        if (!ok) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  no one partition gives enough: take room from several "
                                      "(next step)");
-        else if (g.shrink < 0) snprintf(t, sizeof t, LV_SYMBOL_OK "  Fits in its free space");
-        else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Fits if %d GiB is taken from %s (next step)", g.shrink_gib,
+        else if (g.shrink < 0) snprintf(t, sizeof t, LV_SYMBOL_OK "  fits in its free space");
+        else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  fits if %d GiB is taken from %s (next step)", g.shrink_gib,
                       pname(&DK.part[g.shrink]));
-        wrap_text(c, t, &lv_font_montserrat_20, !ok ? C_AMBER : g.shrink < 0 ? C_GREEN : C_AMBER);
+        wrap_text(c, t, F_SMALL, !ok ? C_AMBER : g.shrink < 0 ? C_GREEN : C_AMBER);
         {
-            lv_obj_t *b = button(c, k == keep_disk ? "Use this disk  " LV_SYMBOL_RIGHT : "Use this disk", k == keep_disk ?
+            lv_obj_t *b = button(c, k == keep_disk ? "use this disk  " LV_SYMBOL_RIGHT : "use this disk", k == keep_disk ?
                                  C_ACCENT : C_CARD2, k == keep_disk ? 0xffffff : C_TEXT, 64);
             lv_obj_add_event_cb(b, add_disk_cb, LV_EVENT_CLICKED, (void *)(intptr_t)k);
         }
@@ -342,7 +341,7 @@ static void room_total_cb(lv_event_t *e) {
 }
 static lv_obj_t *build_add_room(void) {
     add_preview_pick();
-    lv_obj_t *s = scroll_screen("Install", SCR_INSTALL);
+    lv_obj_t *s = scroll_screen("install", SCR_INSTALL);
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     load_boots();
     rb_disks_load(&DK, live);
@@ -384,32 +383,31 @@ static lv_obj_t *build_add_room(void) {
             if (don_max_gib(bi_part) < 1) snprintf(msg, sizeof msg, "%s has less than 1 GiB to give", pname(p));
             else if (shrink_part < 0) shrink_part = bi_part;
             else if (nxd < MAX_XDON) xdon[nxd++] = bi_part;
-            else snprintf(msg, sizeof msg, "At most %d partitions", MAX_XDON + 1);
+            else snprintf(msg, sizeof msg, "at most %d partitions", MAX_XDON + 1);
         }
     }
     bi_part = -1;
     if (don_manual) don_layout(bi_disk);
 
     lv_obj_t *mc = card(s);
-    snprintf(t, sizeof t, "Room for %s on the %s", bi_name, DK.disk[bi_disk].label);
-    wrap_text(mc, t, &lv_font_montserrat_28, C_TEXT);
-    lv_obj_t *hint = row_box(mc, C_CARD2, 10, 10);
-    lv_obj_set_style_pad_all(hint, 10, 0);
-    text(hint, LV_SYMBOL_DOWN, &lv_font_montserrat_24, C_ACCENT);
-    lv_obj_t *ht = wrap_text(hint, "Tap a partition below to take room from it", &lv_font_montserrat_20, C_ACCENT);
+    snprintf(t, sizeof t, "room for %s on the %s", bi_name, DK.disk[bi_disk].label);
+    wrap_text(mc, t, F_BIG, C_TEXT);
+    lv_obj_t *hint = row(mc, 12);
+    text(hint, LV_SYMBOL_DOWN, F_ROW, C_ACCENT);
+    lv_obj_t *ht = wrap_text(hint, "tap a partition below to take room from it", F_SMALL, C_ACCENT);
     lv_obj_set_flex_grow(ht, 1);
     lv_obj_set_width(ht, 1);
     {
         int ks = nsl, kp = shrink_part, kx = nxd;
         bool km = don_manual;
-        text(mc, "Now", &lv_font_montserrat_20, C_MUTED);
+        text(mc, "now", F_SMALL, C_MUTED);
         nsl = 0; shrink_part = -1; nxd = 0; don_manual = false;
         disk_map(mc, bi_disk, true);
         nsl = ks; shrink_part = kp; nxd = kx; don_manual = km;
-        text(mc, "After the install", &lv_font_montserrat_20, C_MUTED);
+        text(mc, "after the install", F_SMALL, C_MUTED);
         disk_map(mc, bi_disk, false);
     }
-    if (msg[0]) wrap_text(mc, msg, &lv_font_montserrat_20, C_RED);
+    if (msg[0]) wrap_text(mc, msg, F_SMALL, C_RED);
     msg[0] = 0;
 
     /* the size: available / total, one slider (its fixed part: the system; the slider moves userdata) */
@@ -426,11 +424,11 @@ static lv_obj_t *build_add_room(void) {
     for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk) have += room_fill(i);
     lv_obj_t *zc = card(s);
     lv_obj_t *zr = row(zc, 8);
-    snprintf(t, sizeof t, "Size of %s", bi_name);
-    text(zr, t, &lv_font_montserrat_24, C_TEXT);
+    snprintf(t, sizeof t, "size of %s", bi_name);
+    text(zr, t, F_ROW, C_TEXT);
     spacer(zr);
     rb_human_size(total, a, sizeof a);
-    room_size_lbl = text(zr, a, &lv_font_montserrat_24, C_ACCENT);
+    room_size_lbl = text(zr, a, F_ROW, C_ACCENT);
     room_sys_gib = (int)((fixed + (1ull << 30) - 1) >> 30);
     if (data_slot >= 0) {
         int keep_force = add_force, keep_nsl = nsl, keep_shrink = shrink_part, keep_gib = shrink_gib;
@@ -442,7 +440,7 @@ static lv_obj_t *build_add_room(void) {
         if (don_manual) don_layout(bi_disk);
         int lo = room_sys_gib + 2, hi = room_sys_gib + (dmax > 2 ? dmax : 2), now = (one ? 0 : room_sys_gib) + SL[data_slot].gib;
         if (hi > lo) {
-            lv_obj_t *sl_ = lv_slider_create(zc);
+            lv_obj_t *sl_ = slider(zc);
             lv_obj_set_width(sl_, LV_PCT(94));
             lv_obj_set_height(sl_, 22);
             lv_slider_set_range(sl_, lo, hi);
@@ -457,15 +455,15 @@ static lv_obj_t *build_add_room(void) {
     bool ok = don_manual ? don_layout(bi_disk) : have >= total;
     rb_human_size(have < total ? have : total, a, sizeof a);
     rb_human_size(needed, b, sizeof b);
-    snprintf(t, sizeof t, "Available %s / needed by the zip %s", a, b);
-    text(zc, t, &lv_font_montserrat_20, ok ? C_GREEN : C_AMBER);
+    snprintf(t, sizeof t, "available %s / needed by the zip %s", a, b);
+    text(zc, t, F_SMALL, ok ? C_GREEN : C_AMBER);
     /* where it comes from */
     uint64_t freeb = 0;
     for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) freeb += room_fill(i);
     if (freeb) {
         rb_human_size(freeb, a, sizeof a);
         snprintf(t, sizeof t, LV_SYMBOL_OK "  %s of free space", a);
-        wrap_text(zc, t, &lv_font_montserrat_20, C_TEXT);
+        wrap_text(zc, t, F_SMALL, C_TEXT);
     }
     for (int j = -1; j < (don_manual ? nxd : 0); j++) {   /* each partition room is taken from, with its ✕ */
         int pi = j < 0 ? shrink_part : xdon[j];
@@ -478,30 +476,30 @@ static lv_obj_t *build_add_room(void) {
         rb_human_size(p->bytes, a, sizeof a);
         rb_human_size(p->bytes - ((uint64_t)gib << 30), b, sizeof b);
         if (all)
-            snprintf(t, sizeof t, LV_SYMBOL_OK "  All %s of %s: the partition is removed, everything in it erased", a,
+            snprintf(t, sizeof t, LV_SYMBOL_OK "  all %s of %s: the partition is removed, everything in it erased", a,
                      pname_files(p));
         else if (gib > 0)
             snprintf(t, sizeof t, LV_SYMBOL_OK "  %d GiB from %s (%s " LV_SYMBOL_RIGHT " %s), %s", gib,
                      kp ? pname(p) : pname_files(p), a, b, kp ? "its files kept" : "erased");
         else snprintf(t, sizeof t, "%s: not needed (up to %d GiB)", pname(p), don_max_gib(pi));
-        lv_obj_t *l = wrap_text(r, t, &lv_font_montserrat_20, all ? C_RED : gib <= 0 ? C_MUTED : kp ? C_TEXT : C_RED);
+        lv_obj_t *l = wrap_text(r, t, F_SMALL, all ? C_RED : gib <= 0 ? C_MUTED : kp ? C_TEXT : C_RED);
         lv_obj_set_flex_grow(l, 1);
         lv_obj_set_width(l, 1);
         lv_obj_t *x = small_button(r, LV_SYMBOL_CLOSE, C_MUTED);
         lv_obj_add_event_cb(x, room_untake_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pi);
         if (don_manual && whole_ok(pi)) {   /* no system uses it: it can go entirely */
-            lv_obj_t *wb = small_button(zc, xwhole[pi] ? "Keep it, smaller" : "Take all of it (remove it)",
+            lv_obj_t *wb = small_button(zc, xwhole[pi] ? "keep it, smaller" : "take all of it (remove it)",
                                         xwhole[pi] ? C_MUTED : C_ACCENT);
             lv_obj_add_event_cb(wb, room_whole_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pi);
             if (xwhole[pi] && !all)
                 wrap_text(zc, "Only with every partition after it in the table taken whole too: the phone stops "
-                              "reading its table at a gap.", &lv_font_montserrat_16, C_AMBER);
+                              "reading its table at a gap.", F_TINY, C_AMBER);
         }
     }
     if (!ok) wrap_text(zc, "Not enough: tap more partitions above to take room from them, or make it smaller.",
-                       &lv_font_montserrat_20, C_AMBER);
-    else if (don_manual) wrap_text(zc, "Tap another partition to take room from it too.", &lv_font_montserrat_16,
+                       F_SMALL, C_AMBER);
+    else if (don_manual) wrap_text(zc, "Tap another partition to take room from it too.", F_TINY,
                                    C_MUTED);
-    if (nsl && ok) on_tap(button(s, LV_SYMBOL_OK "  Done", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
+    if (nsl && ok) on_tap(button(s, LV_SYMBOL_OK "  done", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
     return s;
 }

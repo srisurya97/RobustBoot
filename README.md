@@ -8,7 +8,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 | Phone | RobustBoot with Linux 7.4 | with Android's 4.19 kernel |
 |---|---|---|
 | Xiaomi Redmi 4X (`xiaomi/santoni`) | tested on one phone | tested on one phone |
-| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | touch fix since 0.6.2, not tried on the phone yet | tried by testers; 0.6.2 and 0.6.3 not yet |
+| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | touch fix since 0.6.2, not tried on the phone yet | tried by testers; 0.6.2 and later not yet |
 
 **It is a test version, for unlocked phones, at your own risk.** Back up first.
 Web page: https://srisurya97.github.io/RobustBoot

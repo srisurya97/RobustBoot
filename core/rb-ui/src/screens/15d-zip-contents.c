@@ -132,11 +132,11 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
     rb_disks_load(&DK, live);
     if (multiboot && !zw_no_where) {
         lv_obj_t *mc = card(s);
-        text(mc, "Where the new system goes", &lv_font_montserrat_24, C_TEXT);
+        text(mc, "where the new system goes", F_ROW, C_TEXT);
         if (!rb_in_boot()) {
             wrap_text(mc, LV_SYMBOL_WARNING "  Multi-boot needs RobustBoot in boot first; installing it breaks "
-                          "nothing.", &lv_font_montserrat_20, C_AMBER);
-            on_tap(button(mc, LV_SYMBOL_DOWNLOAD "  Install RobustBoot to boot", C_CARD2, C_ACCENT, 64), SCR_RB_INSTALL);
+                          "nothing.", F_SMALL, C_AMBER);
+            on_tap(button(mc, LV_SYMBOL_DOWNLOAD "  install RobustBoot to boot", C_CARD2, C_ACCENT, 64), SCR_RB_INSTALL);
         }
         if (!bi_disk_present(bi_disk)) bi_disk = 0;
         lv_obj_t *dr = row(mc, 10);
@@ -155,46 +155,46 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
             lv_obj_set_style_pad_row(c, 4, 0);
             lv_obj_set_style_border_width(c, on ? 3 : 0, 0);
             lv_obj_set_style_border_color(c, lv_color_hex(C_ACCENT), 0);
-            text(c, icons[kd], &lv_font_montserrat_36, k < 0 ? C_LOCKED : on ? C_ACCENT : C_TEXT);
-            text(c, shown[kd], &lv_font_montserrat_20, k < 0 ? C_MUTED : C_TEXT);
+            text(c, icons[kd], F_HEAD, k < 0 ? C_LOCKED : on ? C_ACCENT : C_TEXT);
+            text(c, shown[kd], F_SMALL, k < 0 ? C_MUTED : C_TEXT);
             if (k >= 0) {
                 rb_human_size(DK.disk[k].bytes, a, sizeof a);
-                text(c, a, &lv_font_montserrat_16, C_MUTED);
-            } else text(c, "not there", &lv_font_montserrat_16, C_MUTED);
+                text(c, a, F_TINY, C_MUTED);
+            } else text(c, "not there", F_TINY, C_MUTED);
             if (k >= 0 && !on) {
                 lv_obj_set_clickable(c, true);
                 lv_obj_add_event_cb(c, zw_disk, LV_EVENT_CLICKED, (void *)(intptr_t)k);
             }
         }
         plan_from_zip();
-        disk_map(mc, bi_disk, false);   /* the disk as it is, with the new system's partitions in amber */
+        disk_map(mc, bi_disk, false);   /* the disk as it is, with the new system's partitions in the accent */
         legend(mc);
         snprintf(t, sizeof t, "\"%s\": ", bi_name);
         bi_where(t + strlen(t), sizeof t - strlen(t));
-        wrap_text(mc, t, &lv_font_montserrat_20, C_MUTED);
+        wrap_text(mc, t, F_SMALL, C_MUTED);
         if (!nsl && suggest_need_gib) {
             rb_human_size(DK.disk[bi_disk].bytes, a, sizeof a);
             snprintf(t, sizeof t, LV_SYMBOL_WARNING "  The zip needs at least %d GiB (its system + 2 GiB of userdata); "
                      "the %s is %s and none of it can be freed. Choose another disk.", suggest_need_gib,
                      DK.disk[bi_disk].label, a);
-            wrap_text(mc, t, &lv_font_montserrat_20, C_AMBER);
+            wrap_text(mc, t, F_SMALL, C_AMBER);
         } else if (shrink_part >= 0 && shrink_part < DK.nparts && DK.part[shrink_part].disk == bi_disk) {
             char w[200];
             bool kp = shrink_keep && keep_ok(&DK.part[shrink_part], w, sizeof w);
             snprintf(t, sizeof t, "%s  Room made by shrinking %s by %d GiB: %s", kp ? LV_SYMBOL_OK : LV_SYMBOL_WARNING,
                      pname(&DK.part[shrink_part]), shrink_gib, kp ? "its files are kept" :
                      "its contents are erased");
-            wrap_text(mc, t, &lv_font_montserrat_20, kp ? C_GREEN : C_RED);
+            wrap_text(mc, t, F_SMALL, kp ? C_GREEN : C_RED);
         }
-        on_pick(button(mc, LV_SYMBOL_EDIT "  Choose the disk and make room", C_CARD2, C_TEXT, 60), SCR_ADD_DISK,
+        on_pick(button(mc, LV_SYMBOL_EDIT "  choose the disk and make room", C_CARD2, C_TEXT, 60), SCR_ADD_DISK,
                 &add_back, SCR_INSTALL);
     }
 
     lv_obj_t *c = card(s);
-    text(c, "What the zip writes", &lv_font_montserrat_28, C_TEXT);
+    text(c, "what the zip writes", F_BIG, C_TEXT);
     zip_writes_load();
     if (!nzw) {
-        if (live) wrap_text(c, "Choose a zip first.", &lv_font_montserrat_20, C_MUTED);
+        if (live) wrap_text(c, "Choose a zip first.", F_SMALL, C_MUTED);
         return;
     }
     int nlog = 0;
@@ -203,7 +203,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
     for (int i = 0; i < nzw; i++) off += ZW[i].logical && zw_off[i];
     if (nlog > 1 && off && !multiboot)
         wrap_text(c, LV_SYMBOL_WARNING "  The zip builds the whole system layout anew: what you leave out is copied aside first and put "
-                  "back after. Parts of two ROMs seldom start together.", &lv_font_montserrat_20, C_AMBER);
+                  "back after. Parts of two ROMs seldom start together.", F_SMALL, C_AMBER);
     int sys_slot = -1;
     for (int i = 0; i < nsl; i++) if (SL[i].role == R_SYSTEM || SL[i].role == R_ROOT) sys_slot = i;
     char lab[40], *q = lab;
@@ -212,10 +212,8 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
     *q = 0;
     for (int i = 0; i < nzw; i++) {
         const zip_write *w = &ZW[i];
-        lv_obj_t *r = row_box(c, C_CARD2, 12, 12);
-        lv_obj_set_style_pad_all(r, 12, 0);
-        lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-        lv_obj_t *cb = lv_checkbox_create(r);
+        lv_obj_t *r = list_row(row(c, 18));
+        lv_obj_t *cb = tick_box(r);
         row_taps(r, cb);
         lv_checkbox_set_text(cb, "");
         if (w->logical && multiboot) zw_off[i] = false;   /* a new super of its own: there is no old one to keep */
@@ -228,22 +226,22 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         lv_obj_set_flex_grow(col, 1);
         lv_obj_set_width(col, 1);
         lv_obj_t *hr = row(col, 8);
-        text(hr, w->name, &lv_font_montserrat_24, zw_off[i] ? C_MUTED : C_TEXT);
+        text(hr, w->name, F_ROW, zw_off[i] ? C_MUTED : C_TEXT);
         spacer(hr);
         rb_human_size(w->bytes, a, sizeof a);
-        text(hr, w->bytes ? a : "", &lv_font_montserrat_20, C_MUTED);
+        text(hr, w->bytes ? a : "", F_SMALL, C_MUTED);
         bool is_boot = !w->logical && !strcmp(w->part, "boot");
-        if (w->never) snprintf(t, sizeof t, "Never written: RobustBoot stays the recovery");
-        else if (zw_off[i]) snprintf(t, sizeof t, w->logical ? "The one there now is kept" : "Skipped");
+        if (w->never) snprintf(t, sizeof t, "never written: RobustBoot stays the recovery");
+        else if (zw_off[i]) snprintf(t, sizeof t, w->logical ? "the one there now is kept" : "skipped");
         else if (multiboot && w->logical)
-            snprintf(t, sizeof t, sys_slot >= 0 ? "Inside rb-%s-system, its own super (%s)" :
-                     "No system partition planned yet", lab, sys_slot >= 0 ? DK.disk[SL[sys_slot].disk].label : "");
-        else if (multiboot && is_boot) snprintf(t, sizeof t, "Kept as a file for the boot menu (the boot partition is "
+            snprintf(t, sizeof t, sys_slot >= 0 ? "inside rb-%s-system, its own super (%s)" :
+                     "no system partition planned yet", lab, sys_slot >= 0 ? DK.disk[SL[sys_slot].disk].label : "");
+        else if (multiboot && is_boot) snprintf(t, sizeof t, "kept as a file for the boot menu (the boot partition is "
                                                 "not touched)");
-        else if (multiboot) snprintf(t, sizeof t, "Not written: %s belongs to the system in boot", w->part);
-        else if (w->logical) snprintf(t, sizeof t, "Inside super, replacing %s%s %s", target ? target->name : "its",
+        else if (multiboot) snprintf(t, sizeof t, "not written: %s belongs to the system in boot", w->part);
+        else if (w->logical) snprintf(t, sizeof t, "inside super, replacing %s%s %s", target ? target->name : "its",
                                       target ? "'s" : "", w->name);
-        else if (is_boot && rb_in_boot()) snprintf(t, sizeof t, "Into the boot menu as %s%s boot image; RobustBoot "
+        else if (is_boot && rb_in_boot()) snprintf(t, sizeof t, "into the boot menu as %s%s boot image; RobustBoot "
                                                    "stays in boot", target ? target->name : "its", target ? "'s" : "");
         else {
             const char *to = w->part;   /* the overlay onto the target's own partitions (fit card) */
@@ -252,22 +250,22 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
             if (!to[0]) to = "a new";
             bool um = false;
             for (int m = 0; m < IP.nunm; m++) um |= !strcmp(IP.unm[m], w->part);
-            if (IP.repart && !is_boot) snprintf(t, sizeof t, "Into %s%s remade partitions", target ? target->name : "its",
+            if (IP.repart && !is_boot) snprintf(t, sizeof t, "into %s%s remade partitions", target ? target->name : "its",
                                                     target ? "'s" : "");
-            else if (um) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Unmatched: %s has no %s partition",
+            else if (um) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  unmatched: %s has no %s partition",
                                   target ? target->name : "it", w->part);
             else if (is_boot && target && item_own_parts(target->id))
-                snprintf(t, sizeof t, "Kept as %s's boot image for the boot menu", target->name);
-            else snprintf(t, sizeof t, "Written to the %s partition", to);
+                snprintf(t, sizeof t, "kept as %s's boot image for the boot menu", target->name);
+            else snprintf(t, sizeof t, "written to the %s partition", to);
         }
-        wrap_text(col, t, &lv_font_montserrat_20, zw_off[i] ? C_MUTED : multiboot ? C_ACCENT :
-                  strstr(t, "Unmatched") ? C_AMBER : C_TEXT);
+        wrap_text(col, t, F_SMALL, zw_off[i] ? C_MUTED : multiboot ? C_ACCENT :
+                  strstr(t, "unmatched") ? C_AMBER : C_TEXT);
     }
     if (multiboot && !zw_no_where) {
         for (int i = 0; i < nsl; i++) if (SL[i].role == R_DATA || SL[i].role == R_HOME) {
             rb_human_size(slot_bytes(&SL[i]), a, sizeof a);
-            snprintf(t, sizeof t, "Also made: its %s, %s, empty", ROLE[SL[i].role], a);
-            wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
+            snprintf(t, sizeof t, "also made: its %s, %s, empty", ROLE[SL[i].role], a);
+            wrap_text(c, t, F_SMALL, C_MUTED);
         }
     }
     /* what unticking costs */
@@ -282,6 +280,6 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         else
             snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Without %s: the old %s stays; mixing versions can stop the "
                      "system from starting.", w->name, w->name);
-        wrap_text(c, t, &lv_font_montserrat_20, C_AMBER);
+        wrap_text(c, t, F_SMALL, C_AMBER);
     }
 }

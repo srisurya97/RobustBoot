@@ -1,6 +1,6 @@
 /* rb_font_mono_18: roboto-mono-latin-400-normal.ttf at 18 px, 4 bpp, 96 characters. Made by tools/ui/make-assets.py */
 #include "lvgl.h"
-
+extern const lv_font_t rb_font_reg_22;
 static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     0x00, 0x00, 0x7c, 0x10, 0x00, 0x00, 0x00, 0x08, 0xf1, 0x00, 0x00, 0x00, 0x00, 0x8f, 0x10, 0x00,
     0x00, 0x00, 0x08, 0xf1, 0x00, 0x00, 0x00, 0x00, 0x8f, 0x10, 0x00, 0x00, 0x00, 0x08, 0xf1, 0x00,
@@ -556,6 +556,6 @@ const lv_font_t rb_font_mono_18 = {
     .underline_thickness = 1,
     .static_bitmap = 1,
     .dsc = &font_dsc,
-    .fallback = NULL,
+    .fallback = &rb_font_reg_22,
     .user_data = NULL,
 };

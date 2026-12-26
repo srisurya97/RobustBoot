@@ -1,7 +1,7 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Install: one screen (TWRP's flash screen, plus where it goes) ----------
  * The zip, then Into: update or replace a system, the phone's own partitions, or a new system (its disk and room
- * worked out, changed behind "Change"). What the zip writes, the name, the queue, the options, and the slide. */
+ * worked out, changed behind "change"). What the zip writes, the name, the queue, the options, and the slide. */
 static void into_cb(lv_event_t *e) {
     inst_into = (int)(intptr_t)lv_event_get_user_data(e);
     inst_phone = inst_into == INTO_PHONE;
@@ -27,21 +27,14 @@ static void queue_add_cb(lv_event_t *e) {
 static lv_obj_t *into_row(lv_obj_t *c, int val, uint32_t strip, const char *title, const char *sub, uint32_t subc,
                           bool usable) {
     bool on = inst_into == val;
-    lv_obj_t *r = row_box(c, C_CARD2, 12, 12);
-    lv_obj_set_style_pad_all(r, 14, 0);
-    lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
-    lv_obj_set_style_border_color(r, lv_color_hex(C_ACCENT), 0);
-    text(r, on ? LV_SYMBOL_OK : LV_SYMBOL_DUMMY, &lv_font_montserrat_24, usable ? C_ACCENT : C_MUTED);
-    if (strip) {
-        lv_obj_t *st = box(r, strip, 3);
-        lv_obj_set_size(st, 8, 44);
-    }
-    lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
-    lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_t *r = list_row(row(c, 18));
+    if (strip) dot(r, strip);
+    lv_obj_t *col = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(col, 1, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(col, 1);
-    lv_obj_set_width(col, 1);
-    text(col, title, &lv_font_montserrat_24, usable ? C_TEXT : C_MUTED);
-    if (sub) wrap_text(col, sub, &lv_font_montserrat_16, subc);
+    text(col, title, F_ROW, usable ? C_TEXT : C_MUTED);
+    if (sub) wrap_text(col, sub, F_SMALL, subc);
+    if (usable) radio(r, on);
     if (usable && !on) {
         lv_obj_set_clickable(r, true);
         lv_obj_add_event_cb(r, into_cb, LV_EVENT_CLICKED, (void *)(intptr_t)val);
@@ -57,7 +50,7 @@ static void new_plan_anywhere(void) {
 }
 static lv_obj_t *build_install_one(void) {
     add_from_chosen();
-    lv_obj_t *s = scroll_screen("Install", add_back);
+    lv_obj_t *s = scroll_screen("install", add_back);
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     load_boots();
     rb_disks_load(&DK, live);
@@ -89,24 +82,24 @@ static lv_obj_t *build_install_one(void) {
     /* the zip */
     lv_obj_t *h = card(s);
     lv_obj_t *zr = row(h, 10);
-    text(zr, LV_SYMBOL_FILE, &lv_font_montserrat_28, C_GREEN);
-    lv_obj_t *zn = text(zr, ze ? ze->name : "?", &lv_font_montserrat_24, C_TEXT);
+    text(zr, LV_SYMBOL_FILE, F_BIG, C_GREEN);
+    lv_obj_t *zn = text(zr, ze ? ze->name : "?", F_ROW, C_TEXT);
     lv_label_set_long_mode(zn, LV_LABEL_LONG_DOT);
     lv_obj_set_flex_grow(zn, 1);
     lv_obj_set_width(zn, 1);
-    on_tap(small_button(zr, "Change", C_ACCENT), SCR_ADD);
-    if (zk != ZK_OTHER) text(h, zip_os(zk), &lv_font_montserrat_28, C_TEXT);   /* which system it is */
-    wrap_text(h, need ? how : "RobustBoot cannot tell what this zip installs.", &lv_font_montserrat_20, C_MUTED);
+    on_tap(small_button(zr, "change", C_ACCENT), SCR_ADD);
+    if (zk != ZK_OTHER) text(h, zip_os(zk), F_BIG, C_TEXT);   /* which system it is */
+    wrap_text(h, need ? how : "RobustBoot cannot tell what this zip installs.", F_SMALL, C_MUTED);
 
     /* Into */
     lv_obj_t *ic = card(s);
-    text(ic, "Install into", &lv_font_montserrat_28, C_TEXT);
+    text(ic, "install into", F_BIG, C_TEXT);
     for (int i = 0; i < nboots; i++) {
         if (!strcmp(BOOTS[i].id, "new")) continue;
         bool same = zk_updates(zk, i);
         inst_plan_make(&IP, i);
-        snprintf(t, sizeof t, "%s %s", same ? "Update" : "Replace", BOOTS[i].name);
-        snprintf(how, sizeof how, "%.70s  " LV_SYMBOL_BULLET "  %s", BOOTS[i].where,
+        snprintf(t, sizeof t, "%s %s", same ? "update" : "replace", BOOTS[i].name);
+        snprintf(how, sizeof how, "%.70s, %s", BOOTS[i].where,
                  !IP.ok ? "does not fit" : same ? "apps and files kept" : "it is erased");
         into_row(ic, i, item_color(i), t, how, !IP.ok ? C_MUTED : same ? C_MUTED : C_RED, IP.ok);
     }
@@ -115,26 +108,26 @@ static lv_obj_t *build_install_one(void) {
         rb_human_size(pdata, b, sizeof b);
         snprintf(how, sizeof how, phone_fits ? "system + cust (%s), userdata (%s)"
                                              : "system + cust (%s) is too small for this zip", a, b);
-        into_row(ic, INTO_PHONE, 0, "The phone's own partitions", how, phone_fits ? C_MUTED : C_RED, phone_fits);
+        into_row(ic, INTO_PHONE, 0, "the phone's own partitions", how, phone_fits ? C_MUTED : C_RED, phone_fits);
     }
     {
         bool on = inst_into == INTO_NEW;
         if (on && nsl) {
             char w[200];
             bi_where(w, sizeof w);
-            snprintf(how, sizeof how, "On the %s: %s%s", DK.disk[bi_disk].label, w,
+            snprintf(how, sizeof how, "on the %s: %s%s", DK.disk[bi_disk].label, w,
                      shrink_part >= 0 ? " (space taken from a partition)" : "");
-        } else snprintf(how, sizeof how, on ? "No disk has room for it" : "On partitions of its own");
-        lv_obj_t *col = into_row(ic, INTO_NEW, 0, "A new system", how, on && !nsl ? C_RED : C_MUTED, need > 0);
+        } else snprintf(how, sizeof how, on ? "no disk has room for it" : "on partitions of its own");
+        lv_obj_t *col = into_row(ic, INTO_NEW, 0, "a new system", how, on && !nsl ? C_RED : C_MUTED, need > 0);
         (void)col;
         const char *lock = on ? android_lock() : NULL;
         if (lock) {
             char lw[240];
             snprintf(lw, sizeof lw, LV_SYMBOL_WARNING "  Your Android has a %s. A second Android makes the security chip forget it at "
                      "its first start: take it off first, or you are locked out.", lock);
-            wrap_text(ic, lw, &lv_font_montserrat_20, C_AMBER);
+            wrap_text(ic, lw, F_SMALL, C_AMBER);
         }
-        if (on) on_tap(button(ic, LV_SYMBOL_EDIT "  Set partitions for the system", C_ACCENT, 0xffffff, 72), SCR_ADD_DISK);
+        if (on) on_tap(button(ic, LV_SYMBOL_EDIT "  set partitions for the system", C_ACCENT, 0xffffff, 72), SCR_ADD_DISK);
     }
     (void)nold;
 
@@ -163,26 +156,26 @@ static lv_obj_t *build_install_one(void) {
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
         lv_obj_set_width(col, 1);
-        text(col, "Name in the boot menu", &lv_font_montserrat_20, C_MUTED);
-        wrap_text(col, bi_name, &lv_font_montserrat_28, C_TEXT);
-        on_tap(small_button(nr, LV_SYMBOL_EDIT " Rename", C_ACCENT), SCR_BI_NAME);
+        text(col, "name in the boot menu", F_SMALL, C_MUTED);
+        wrap_text(col, bi_name, F_BIG, C_TEXT);
+        on_tap(small_button(nr, LV_SYMBOL_EDIT " rename", C_ACCENT), SCR_BI_NAME);
         if (inst_into == INTO_NEW)
-            flag_switch(nc, "Start it by default", NULL, &bi_default);
+            flag_switch(nc, "start it by default", NULL, &bi_default);
     }
 
     /* the queue (not for Ubuntu Touch: its files are not zips) */
     if (zk != ZK_UT) {
         lv_obj_t *qc = card(s);
-        text(qc, "Zips, in order", &lv_font_montserrat_24, C_TEXT);
+        text(qc, "zips, in order", F_ROW, C_TEXT);
         snprintf(t, sizeof t, "1  %s", ze ? ze->name : "?");
-        lv_obj_t *l1 = text(qc, t, &lv_font_montserrat_20, C_TEXT);
+        lv_obj_t *l1 = text(qc, t, F_SMALL, C_TEXT);
         lv_label_set_long_mode(l1, LV_LABEL_LONG_DOT);
         lv_obj_set_width(l1, LV_PCT(100));
         for (int i = 0; i < nq; i++) {
             lv_obj_t *r = row(qc, 10);
             const char *bn = strrchr(QZ[i], '/');
             snprintf(t, sizeof t, "%d  %s", i + 2, bn ? bn + 1 : QZ[i]);
-            lv_obj_t *l = text(r, t, &lv_font_montserrat_20, C_TEXT);
+            lv_obj_t *l = text(r, t, F_SMALL, C_TEXT);
             lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
             lv_obj_set_flex_grow(l, 1);
             lv_obj_set_width(l, 1);
@@ -190,25 +183,25 @@ static lv_obj_t *build_install_one(void) {
             lv_obj_add_event_cb(x, queue_del_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         }
         if (nq < QMAX) {
-            lv_obj_t *ab = small_button(qc, LV_SYMBOL_PLUS " Add a zip (GApps, Magisk...)", C_ACCENT);
+            lv_obj_t *ab = small_button(qc, LV_SYMBOL_PLUS " add a zip (GApps, Magisk...)", C_ACCENT);
             lv_obj_add_event_cb(ab, queue_add_cb, LV_EVENT_CLICKED, NULL);
         }
     }
 
     /* options, as TWRP's */
     lv_obj_t *o = card(s);
-    text(o, "Options", &lv_font_montserrat_24, C_TEXT);
+    text(o, "options", F_ROW, C_TEXT);
     if (inst_into == INTO_PHONE)
-        flag_switch(o, "Erase userdata first", NULL, &inst_fmt_data);
-    flag_switch(o, "Wipe caches afterwards", NULL, &inst_wipe);
-    flag_switch(o, "Restart when done", NULL, &inst_reboot);
+        flag_switch(o, "erase userdata first", NULL, &inst_fmt_data);
+    flag_switch(o, "wipe caches afterwards", NULL, &inst_wipe);
+    flag_switch(o, "restart when done", NULL, &inst_reboot);
 
-    if (inst_into == INTO_NEW) rev_err = wrap_text(s, "", &lv_font_montserrat_20, C_RED);
+    if (inst_into == INTO_NEW) rev_err = wrap_text(s, "", F_SMALL, C_RED);
     if (!ok) {
-        lv_obj_t *nb = button(s, LV_SYMBOL_CLOSE "  It does not fit there", C_CARD, C_MUTED, 84);
+        lv_obj_t *nb = button(s, LV_SYMBOL_CLOSE "  it does not fit there", C_CARD, C_MUTED, 84);
         lv_obj_add_state(nb, LV_STATE_DISABLED);
     } else
-        slide_do(slide_to(s, inst_into >= 0 && IP.replace ? "Slide to replace" : "Slide to install"),
+        slide_do(slide_to(s, inst_into >= 0 && IP.replace ? "slide to replace" : "slide to install", inst_into >= 0 && IP.replace ? C_RED : C_ACCENT),
                  inst_into >= 0 ? install_go : inst_into == INTO_PHONE ? install_phone_go : rev_go);
     return s;
 }
@@ -226,15 +219,15 @@ static void rev_ack(lv_event_t *e) {
 static void checkpoint(lv_obj_t *parent, int state, const char *what, const char *detail) {
     lv_obj_t *r = row(parent, 14);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    text(r, state > 0 ? LV_SYMBOL_OK : state < 0 ? LV_SYMBOL_CLOSE : LV_SYMBOL_WARNING, &lv_font_montserrat_24,
+    text(r, state > 0 ? LV_SYMBOL_OK : state < 0 ? LV_SYMBOL_CLOSE : LV_SYMBOL_WARNING, F_ROW,
          state > 0 ? C_GREEN : state < 0 ? C_RED : C_AMBER);
     lv_obj_t *col = column(box(r, C_CARD, 0), 2);
     lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);
     lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_width(col, 1);
-    text(col, what, &lv_font_montserrat_24, C_TEXT);
-    wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
+    text(col, what, F_ROW, C_TEXT);
+    wrap_text(col, detail, F_SMALL, C_MUTED);
 }
 
 
@@ -244,7 +237,7 @@ static int role_slot(int r) {
 }
 
 static lv_obj_t *build_inst_review(void) {
-    lv_obj_t *s = scroll_screen("Check before installing", SCR_INSTALL);
+    lv_obj_t *s = scroll_screen("check the plan", SCR_INSTALL);
     rev_slide = NULL;
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     load_boots();
@@ -253,22 +246,22 @@ static lv_obj_t *build_inst_review(void) {
     const rb_entry *e = chosen("zip");
     char t[400], how[200], a[32], b[32];
     if (!nsl || !e) {
-        wrap_text(card(s), "Choose a zip and plan the partitions first.", &lv_font_montserrat_24,
+        wrap_text(card(s), "Choose a zip and plan the partitions first.", F_ROW,
                   C_MUTED);
-        if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  Partitions (sized from the zip)", C_CARD2, C_TEXT, 76),
+        if (e) on_tap(button(s, LV_SYMBOL_DRIVE "  partitions (sized from the zip)", C_CARD2, C_TEXT, 76),
                       SCR_BI_DISK);
         return s;
     }
     if (bi_kind != 0) {
         wrap_text(card(s), "A zip installs an Android system. A Linux system (root, home) is installed from its "
-                  "image in Boot > Add a system.", &lv_font_montserrat_24, C_MUTED);
+                  "image in Boot > Add a system.", F_ROW, C_MUTED);
         return s;
     }
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
     lv_obj_t *c = card(s);
-    snprintf(t, sizeof t, "Into \"%s\"", bi_name);
-    text(c, t, &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, e->name, &lv_font_montserrat_20, C_MUTED);
+    snprintf(t, sizeof t, "into \"%s\"", bi_name);
+    text(c, t, F_BIG, C_TEXT);
+    wrap_text(c, e->name, F_SMALL, C_MUTED);
 
     /* 1. sizes, per role */
     bool ok = true;
@@ -279,18 +272,18 @@ static lv_obj_t *build_inst_review(void) {
         rb_human_size(mb, b, sizeof b);
         snprintf(t, sizeof t, "%s. Its %s partition: %s.", how, sys ? "system" : "root", main >= 0 ? b : "none");
         bool fit = main >= 0 && mb >= want;
-        checkpoint(c, fit ? 1 : -1, fit ? "Size: it fits" : "Size: too small", t);
+        checkpoint(c, fit ? 1 : -1, fit ? "size: it fits" : "size: too small", t);
         ok &= fit;
         if (sys) {
             int d = role_slot(R_DATA);
             uint64_t db = d >= 0 ? slot_bytes(&SL[d]) : 0;
             rb_human_size(db, b, sizeof b);
             snprintf(t, sizeof t, "userdata: %s (at least 2 GiB)", d >= 0 ? b : "none");
-            checkpoint(c, db >= (2ull << 30) ? 1 : -1, "Data partition", t);
+            checkpoint(c, db >= (2ull << 30) ? 1 : -1, "data partition", t);
             ok &= db >= (2ull << 30);
         }
     } else {
-        checkpoint(c, 0, "Size: checked first", "Read from the zip on the phone before anything is written.");
+        checkpoint(c, 0, "size: checked first", "Read from the zip on the phone before anything is written.");
     }
     /* 2. every partition touched */
     for (int i = 0; i < nsl; i++) {
@@ -298,7 +291,7 @@ static lv_obj_t *build_inst_review(void) {
         size_t l = strlen(t);
         snprintf(t + l, sizeof t - l, ". Not a critical or do-not-touch partition.");
         char w[64];
-        snprintf(w, sizeof w, "Partition: %s", ROLE[SL[i].role]);
+        snprintf(w, sizeof w, "partition: %s", ROLE[SL[i].role]);
         checkpoint(c, SL[i].src >= 0 && SL[i].act == 0 ? 0 : 1, w, t);
     }
     /* 3. the shrink */
@@ -323,17 +316,17 @@ static lv_obj_t *build_inst_review(void) {
                 snprintf(t + l, sizeof t - l, kp ? " %s keeps its files." : " %s starts like new.", BOOTS[k].name);
             }
         }
-        checkpoint(c, 0, kp ? "Shrink, files kept" : "Shrink", t);
+        checkpoint(c, 0, kp ? "shrink, files kept" : "shrink", t);
     }
     uint64_t left = 0;
     for (int k = 0; k < DK.ndisks; k++) left += disk_left(k, -1);
     rb_human_size(left, a, sizeof a);
-    snprintf(t, sizeof t, "%s stays unallocated for later.", left ? a : "Nothing");
-    checkpoint(c, 1, "Left unallocated", t);
-    checkpoint(c, 1, "Snapshot first", "The partition table and the systems are saved before any change, so the "
+    snprintf(t, sizeof t, "%s stays unallocated for later.", left ? a : "nothing");
+    checkpoint(c, 1, "left unallocated", t);
+    checkpoint(c, 1, "snapshot first", "The partition table and the systems are saved before any change, so the "
                                        "layout can be put back.");
     if (!ok) {
-        on_tap(button(s, LV_SYMBOL_DRIVE "  Change the plan", C_CARD2, C_TEXT, 76), SCR_BI_DISK);
+        on_tap(button(s, LV_SYMBOL_DRIVE "  change the plan", C_CARD2, C_TEXT, 76), SCR_BI_DISK);
         return s;
     }
     /* the acknowledgement names every partition that loses data */
@@ -356,27 +349,25 @@ static lv_obj_t *build_inst_review(void) {
     }
     /* a checkbox label does not wrap: the details go in a line above it, the box gets a short label */
     lv_obj_t *ack = card(s);
-    const char *label = "I checked the plan";
+    const char *label = "i checked the plan";
     if (lose[0]) {
         char lt[500];
         snprintf(lt, sizeof lt, LV_SYMBOL_WARNING "  Everything in %s is erased.", lose);
-        wrap_text(ack, lt, &lv_font_montserrat_24, C_RED);
-        label = "I copied off what I need";
+        wrap_text(ack, lt, F_ROW, C_RED);
+        label = "i copied off what I need";
     } else if (shrink_keeps()) {
         snprintf(t, sizeof t, "Files in %s are moved: keep the charger in.",
                  pname(&DK.part[shrink_part]));
-        wrap_text(ack, t, &lv_font_montserrat_20, C_TEXT);
-        label = "Charger in, copy made";
+        wrap_text(ack, t, F_SMALL, C_TEXT);
+        label = "charger in, copy made";
     }
-    lv_obj_t *cb = lv_checkbox_create(ack);
+    lv_obj_t *cb = tick_box(ack);
     snprintf(t, sizeof t, "%s", label);
     lv_checkbox_set_text(cb, t);
-    lv_obj_set_style_text_font(cb, &lv_font_montserrat_24, 0);
-    lv_obj_set_style_text_color(cb, lv_color_hex(C_TEXT), 0);
     lv_obj_add_event_cb(cb, rev_ack, LV_EVENT_VALUE_CHANGED, NULL);
-    rev_slide = slide_to(s, "Slide to install");
+    rev_slide = slide_to(s, "slide to install", C_ACCENT);
     slide_do(rev_slide, rev_go);
-    rev_err = wrap_text(s, "", &lv_font_montserrat_20, C_RED);
+    rev_err = wrap_text(s, "", F_SMALL, C_RED);
     lv_obj_add_state(rev_slide, LV_STATE_DISABLED);
     lv_obj_set_style_opa(rev_slide, LV_OPA_40, 0);
     return s;

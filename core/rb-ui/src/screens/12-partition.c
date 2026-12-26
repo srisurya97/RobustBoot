@@ -87,7 +87,7 @@ static void pn_label(const rb_dpart *g) {
     rb_human_size(pn_all(g) ? g->bytes : (uint64_t)pn_steps * PN_STEP, a, sizeof a);
     rb_human_size(pn_all(g) ? 0 : g->bytes - (uint64_t)pn_steps * PN_STEP, b, sizeof b);
     if (pn_all(g)) snprintf(t, sizeof t, "%s: all of the free space", a);
-    else snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s stays free", a, b);
+    else snprintf(t, sizeof t, "%s, %s stays free", a, b);
     if (pn_lbl) lv_label_set_text(pn_lbl, t);
 }
 static void pn_slide(lv_event_t *e) {
@@ -121,12 +121,12 @@ static void pn_go(lv_event_t *e) {
 }
 static lv_obj_t *build_part_new(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "New partition", SCR_PARTS);
+    status_bar(s, "new partition", SCR_PARTS);
     rb_disks_load(&DK, live);
     pn_ta = pn_err = NULL;
     if (pn_gap < 0 || pn_gap >= DK.nparts || !DK.part[pn_gap].gap) {
         for (int i = 0; i < DK.nparts && pn_gap < 0; i++) if (DK.part[i].gap) pn_gap = i;   /* previews */
-        if (pn_gap < 0) { wrap_text(card(s), "No free space.", &lv_font_montserrat_24, C_MUTED); return s; }
+        if (pn_gap < 0) { wrap_text(card(s), "No free space.", F_ROW, C_MUTED); return s; }
     }
     static int last = -2;   /* another free space chosen: start from all of it again */
     if (pn_gap != last) { pn_steps = -1; last = pn_gap; }
@@ -134,36 +134,30 @@ static lv_obj_t *build_part_new(void) {
     char t[160], a[32];
     lv_obj_t *c = card(s);
     rb_human_size(g->bytes, a, sizeof a);
-    snprintf(t, sizeof t, "In %s of free space on the %s", a, DK.disk[g->disk].label);
-    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
-    pn_lbl = text(c, "", &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "in %s of free space on the %s", a, DK.disk[g->disk].label);
+    wrap_text(c, t, F_SMALL, C_MUTED);
+    pn_lbl = text(c, "", F_BIG, C_TEXT);
     if (pn_max(g) >= 2) {   /* the size: 64 MiB steps, up to all of it */
-        lv_obj_t *sl = lv_slider_create(c);
-        lv_obj_set_width(sl, LV_PCT(94));
-        lv_obj_set_height(sl, 18);
+        lv_obj_t *sl = slider(c);
+        lv_obj_set_width(sl, LV_PCT(96));
         lv_slider_set_range(sl, 1, pn_max(g));
         lv_slider_set_value(sl, pn_all(g) ? pn_max(g) : pn_steps, LV_ANIM_OFF);
         lv_obj_add_event_cb(sl, pn_slide, LV_EVENT_VALUE_CHANGED, NULL);
     } else pn_steps = -1;
     pn_label(g);
     static const char *const FSL[4] = {"FAT32", "exFAT", "ext4", "f2fs"};
-    lv_obj_t *fr = row(c, 10);
-    for (int i = 0; i < 4; i++) {
-        lv_obj_t *b = button(fr, FSL[i], i == pn_fs ? C_ACCENT : C_CARD2, i == pn_fs ? 0xffffff : C_TEXT, 56);
-        lv_obj_set_flex_grow(b, 1);
-        on_pick(b, SCR_PART_NEW, &pn_fs, i);
-    }
+    lv_obj_t *fr = seg_box(c);
+    for (int i = 0; i < 4; i++) on_pick(seg_item_as_is(fr, FSL[i], i == pn_fs), SCR_PART_NEW, &pn_fs, i);
     wrap_text(c, pn_fs < 2 ? "Readable by phones and computers: for files and install packages."
-                           : "Linux filesystems: for a system's own partitions.", &lv_font_montserrat_16, C_MUTED);
+                           : "Linux filesystems: for a system's own partitions.", F_TINY, C_MUTED);
     if (!pn_name[0]) snprintf(pn_name, sizeof pn_name, "storage");
-    pn_ta = lv_textarea_create(c);
-    lv_obj_set_size(pn_ta, LV_PCT(100), 64);
+    pn_ta = field(c);
+    lv_obj_set_size(pn_ta, LV_PCT(100), 96);
     lv_textarea_set_one_line(pn_ta, true);
     lv_textarea_set_max_length(pn_ta, sizeof pn_name - 1);
     lv_textarea_set_text(pn_ta, pn_name);
-    lv_obj_set_style_text_font(pn_ta, &lv_font_montserrat_24, 0);
-    pn_err = text(c, "Its name in the partition table", &lv_font_montserrat_16, C_MUTED);
-    lv_obj_t *ok = button(s, LV_SYMBOL_PLUS "  Make it", C_ACCENT, 0xffffff, 72);
+    pn_err = text(c, "its name in the partition table", F_TINY, C_MUTED);
+    lv_obj_t *ok = button(s, LV_SYMBOL_PLUS "  make it", C_ACCENT, 0xffffff, 72);
     lv_obj_add_event_cb(ok, pn_go, LV_EVENT_CLICKED, NULL);
     keyboard(s, pn_ta);
     return s;
@@ -208,56 +202,60 @@ static lv_obj_t *build_part_sheet(void) {
     if (sel_part != last) { pdel_open = 0; pself = 0; last = sel_part; }
     const rb_part *p = &M->parts[sel_part];
     rb_part_info pi;
+    memset(&pi, 0, sizeof pi);
     bool known = live && rb_part_probe(rb_get("byname", "/dev/block/by-name"), p->name, &pi) == 0;
     if (!live) {   /* previews: what the phone reported for this partition, if the model has it */
-        memset(&pi, 0, sizeof pi);
         char k[64];
         snprintf(k, sizeof k, "fs_%s", p->name);
         const char *v = rb_get(k, NULL);
         if (v) { sscanf(v, "%63[^|]|%11[^|]|%127[^|]", pi.dev, pi.fs, pi.mnt); known = true; }
     }
     lv_obj_t *d = sheet_over(s, SCR_PARTS);
-    lv_obj_t *h = row(d, 14);
-    text(h, LV_SYMBOL_DRIVE, &lv_font_montserrat_36, C_ACCENT);
-    text(h, p->name, &lv_font_montserrat_36, C_TEXT);
+    lv_obj_t *h = row(d, 20);
+    lv_obj_set_size(box(h, dot_color(p->name), R_IN), 56, 56);
+    text(h, p->name, F_HEAD, C_TEXT);
     uint32_t col;
     const char *cn = class_name(p->cls, &col);
     if (cn) chip(h, cn, col);
     char t[256], sz[32];
     rb_human_size(p->bytes, sz, sizeof sz);
     if (known)
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", sz, pi.dev,
+        snprintf(t, sizeof t, "%s, %s, %s, %s", sz, pi.dev,
                  pi.fs[0] ? pi.fs : "raw data", pi.mnt[0] ? pi.mnt : "not mounted");
     else snprintf(t, sizeof t, "%s", sz);
-    wrap_text(d, t, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(d, t, F_SMALL, C_MUTED);
+    struct statvfs vf;
+    if (live && pi.mnt[0] && !statvfs(pi.mnt, &vf) && vf.f_blocks) {
+        char fr[32];
+        bar(d, (int)(100 - vf.f_bfree * 100 / vf.f_blocks), dot_color(p->name), 10);
+        rb_human_size((uint64_t)(vf.f_blocks - vf.f_bfree) * vf.f_frsize, sz, sizeof sz);
+        rb_human_size((uint64_t)vf.f_bavail * vf.f_frsize, fr, sizeof fr);
+        snprintf(t, sizeof t, "%s used, %s free", sz, fr);
+        text(d, t, F_SMALL, C_MUTED);
+    }
 
     bool self = !strcmp(p->name, "boot") || !strcmp(p->name, "recovery");
     if (self) {   /* what starts the phone: the same jobs as any other, but a wipe or format says what it means and takes a slide */
         lv_obj_t *r1 = row(d, 12);
-        lv_obj_t *bb = button(r1, LV_SYMBOL_SAVE " Back up", C_CARD, C_TEXT, 68);
+        lv_obj_t *bb = button(r1, LV_SYMBOL_SAVE " back up", C_CARD, C_TEXT, 68);
         lv_obj_add_event_cb(bb, part_backup_cb, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *fl = button(r1, LV_SYMBOL_DRIVE " Flash", C_CARD, C_TEXT, 68);
+        lv_obj_t *fl = button(r1, LV_SYMBOL_DRIVE " flash", C_CARD, C_TEXT, 68);
         on_tap(fl, SCR_FILES);
         lv_obj_t *r2 = row(d, 12);
-        lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " Format as", C_CARD, C_TEXT, 68);
+        lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " format as", C_CARD, C_TEXT, 68);
         on_pick(fb, SCR_PART_SHEET, &pself, pself >= PSELF_FMT ? 0 : PSELF_FMT);
-        lv_obj_t *wb = button(r2, LV_SYMBOL_TRASH " Wipe", C_CARD, C_RED, 68);
+        lv_obj_t *wb = button(r2, LV_SYMBOL_TRASH " wipe", C_CARD, C_RED, 68);
         on_pick(wb, SCR_PART_SHEET, &pself, pself == PSELF_WIPE ? 0 : PSELF_WIPE);
         lv_obj_t *all[4] = {bb, fl, fb, wb};
         for (int i = 0; i < 4; i++) { lv_obj_set_flex_grow(all[i], 1); lv_obj_set_width(all[i], 1); }
         if (pself >= PSELF_FMT) {
-            lv_obj_t *r3 = row(d, 10);
-            for (int k = 0; k < 4; k++) {
-                bool on = pself == PSELF_FMT + 1 + k;
-                lv_obj_t *b = small_button(r3, SELF_FS[k], on ? C_TEXT : C_ACCENT);
-                if (on) { lv_obj_set_style_border_width(b, 3, 0); lv_obj_set_style_border_color(b, lv_color_hex(C_ACCENT), 0); }
-                lv_obj_set_flex_grow(b, 1);
-                on_pick(b, SCR_PART_SHEET, &pself, PSELF_FMT + 1 + k);
-            }
+            lv_obj_t *r3 = seg_box(d);
+            for (int k = 0; k < 4; k++)
+                on_pick(seg_item_as_is(r3, SELF_FS[k], pself == PSELF_FMT + 1 + k), SCR_PART_SHEET, &pself, PSELF_FMT + 1 + k);
         }
         bool boot = !strcmp(p->name, "boot"), ours = boot ? rb_in_boot() : rb_get("recovery_label", NULL) != NULL;
         if (ours) wrap_text(d, boot ? LV_SYMBOL_WARNING "  RobustBoot is installed here."
-                                    : LV_SYMBOL_WARNING "  RobustBoot's recovery is here.", &lv_font_montserrat_24, C_AMBER);
+                                    : LV_SYMBOL_WARNING "  RobustBoot's recovery is here.", F_ROW, C_AMBER);
         if (pself == PSELF_WIPE || pself > PSELF_FMT) {
             if (boot && rb_get("recovery_label", NULL))
                 snprintf(t, sizeof t, "Afterwards the phone does not start by itself: no boot menu, no %s. Hold Volume Up + Power for "
@@ -266,69 +264,70 @@ static lv_obj_t *build_part_sheet(void) {
             else if (rb_in_boot()) snprintf(t, sizeof t, "Afterwards Volume Up + Power starts nothing. RobustBoot stays in boot and puts itself back "
                                             "here at the next power-up.");
             else snprintf(t, sizeof t, "Afterwards RobustBoot is gone from the phone. Only fastboot can put it back.");
-            wrap_text(d, t, &lv_font_montserrat_20, C_RED);
+            wrap_text(d, t, F_SMALL, C_RED);
             char sl[64];
-            if (pself == PSELF_WIPE) snprintf(sl, sizeof sl, "Slide to wipe %s", p->name);
-            else snprintf(sl, sizeof sl, "Slide to format %s as %s", p->name, SELF_FS[pself - PSELF_FMT - 1]);
-            slide_do(slide_to(d, sl), pself_go);
+            if (pself == PSELF_WIPE) snprintf(sl, sizeof sl, "slide to wipe %s", p->name);
+            else snprintf(sl, sizeof sl, "slide to format %s as %s", p->name, SELF_FS[pself - PSELF_FMT - 1]);
+            slide_do(slide_to(d, sl, C_RED), pself_go);
         }
     } else if (p->cls == RB_PART_PROTECTED) {
-        wrap_text(d, "Never written (write guard).", &lv_font_montserrat_20, C_RED);
+        wrap_text(d, "Never written (write guard).", F_SMALL, C_RED);
     } else if (p->cls == RB_PART_IDENTITY) {
-        wrap_text(d, "This phone's identity: only in Backup " LV_SYMBOL_RIGHT " Advanced.", &lv_font_montserrat_20, C_AMBER);
+        wrap_text(d, "This phone's identity: only in Backup " LV_SYMBOL_RIGHT " Advanced.", F_SMALL, C_AMBER);
     } else {
         bool fs = known && pi.fs[0];
         if (fs) {
             lv_obj_t *r1 = row(d, 12);
-            part_action(r1, pi.mnt[0] ? LV_SYMBOL_EJECT " Unmount" : LV_SYMBOL_DOWNLOAD " Mount", C_TEXT,
+            part_action(r1, pi.mnt[0] ? LV_SYMBOL_EJECT " unmount" : LV_SYMBOL_DOWNLOAD " mount", C_TEXT,
                         pi.mnt[0] ? "unmount" : "mount");
-            part_action(r1, LV_SYMBOL_REFRESH " Repair", C_TEXT, "repair");
-            part_action(r1, LV_SYMBOL_SHUFFLE " Fill", C_TEXT, "grow");
+            part_action(r1, LV_SYMBOL_REFRESH " repair", C_TEXT, "repair");
+            part_action(r1, LV_SYMBOL_SHUFFLE " fill", C_TEXT, "grow");
         }
         lv_obj_t *r2 = row(d, 12);
-        lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " Format as", C_CARD, C_TEXT, 68);
+        lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " format as", C_CARD, C_TEXT, 68);
         lv_obj_set_flex_grow(fb, 1);
         lv_obj_set_width(fb, 1);
         on_pick(fb, SCR_PART_SHEET, &pfmt_open, !pfmt_open);
-        lv_obj_t *bb = button(r2, LV_SYMBOL_SAVE " Back up", C_CARD, C_TEXT, 68);
+        lv_obj_t *bb = button(r2, LV_SYMBOL_SAVE " back up", C_CARD, C_TEXT, 68);
         lv_obj_set_flex_grow(bb, 1);
         lv_obj_set_width(bb, 1);
         lv_obj_add_event_cb(bb, part_backup_cb, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *fl = button(r2, LV_SYMBOL_DRIVE " Flash", C_CARD, C_TEXT, 68);
+        lv_obj_t *fl = button(r2, LV_SYMBOL_DRIVE " flash", C_CARD, C_TEXT, 68);
         lv_obj_set_flex_grow(fl, 1);
         lv_obj_set_width(fl, 1);
         on_tap(fl, SCR_FILES);
         if (pfmt_open) {   /* a quick format: only the filesystem's own structures are written */
-            lv_obj_t *r3 = row(d, 10);
+            lv_obj_t *r3 = seg_box(d);
             static const char *const FS[4] = {"ext4", "f2fs", "vfat", "exfat"};
             for (int k = 0; k < 4; k++) {
-                lv_obj_t *b = small_button(r3, FS[k], C_ACCENT);
-                lv_obj_set_flex_grow(b, 1);
+                lv_obj_t *b = seg_item_as_is(r3, FS[k], false);
                 lv_obj_add_event_cb(b, part_format_cb, LV_EVENT_CLICKED, (void *)FS[k]);
             }
         }
-        lv_obj_t *rz = button(d, LV_SYMBOL_SHUFFLE "  Resize", C_CARD, C_TEXT, 68);   /* smaller, or into free space */
-        lv_obj_add_event_cb(rz, rs_open_cb, LV_EVENT_CLICKED, (void *)p->name);
         lv_obj_t *r4 = row(d, 12);
-        lv_obj_t *wb = button(r4, LV_SYMBOL_TRASH "  Wipe", C_CARD, C_RED, 68);
+        lv_obj_t *rz = button(r4, LV_SYMBOL_SHUFFLE " resize", C_CARD, C_TEXT, 68);   /* smaller, or into free space */
+        lv_obj_set_flex_grow(rz, 1);
+        lv_obj_set_width(rz, 1);
+        lv_obj_add_event_cb(rz, rs_open_cb, LV_EVENT_CLICKED, (void *)p->name);
+        lv_obj_t *wb = button(r4, LV_SYMBOL_TRASH " wipe", C_CARD, C_RED, 68);
         lv_obj_set_flex_grow(wb, 1);
         lv_obj_set_width(wb, 1);
         lv_obj_add_event_cb(wb, part_action_cb, LV_EVENT_CLICKED, (void *)"wipe-part");
         const char *why = part_delete_why(p->name);
         if (!why) {
-            lv_obj_t *db = button(r4, LV_SYMBOL_CLOSE "  Delete", C_CARD, C_RED, 68);
+            lv_obj_t *db = button(r4, LV_SYMBOL_BACKSPACE " delete", C_CARD, C_RED, 68);
             lv_obj_set_flex_grow(db, 1);
             lv_obj_set_width(db, 1);
             on_pick(db, SCR_PART_SHEET, &pdel_open, !pdel_open);
             if (pdel_open) {   /* armed: what it breaks, then a slide */
-                wrap_text(d, part_delete_warn(p->name), &lv_font_montserrat_20, C_AMBER);
-                slide_do(slide_to(d, "Slide to delete it"), part_delete_go);
+                wrap_text(d, part_delete_warn(p->name), F_SMALL, C_AMBER);
+                slide_do(slide_to(d, "slide to delete it", C_RED), part_delete_go);
             }
         } else {
-            snprintf(t, sizeof t, "Not deletable: %s", why);
-            wrap_text(d, t, &lv_font_montserrat_16, C_MUTED);
+            snprintf(t, sizeof t, "not deletable: %s", why);
+            wrap_text(d, t, F_TINY, C_MUTED);
         }
     }
-    on_tap(button(d, "Close", C_CARD, C_MUTED, 68), SCR_PARTS);
+    on_tap(button(d, "close", C_CARD2, C_TEXT, 88), SCR_PARTS);
     return s;
 }

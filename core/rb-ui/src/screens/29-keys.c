@@ -74,10 +74,11 @@ lv_obj_t *rb_ui_build(int i) {
         lock_mode = 0;
         current = i = SCR_LOCK;
     }
-    pinned_bar = NULL;
+    pinned_bar = title_lbl = NULL;
     lv_obj_t *scr = SCREENS[i].build();
-    if (pinned_bar) lv_obj_move_foreground(pinned_bar);
+    if (pinned_bar && !sheet_dim) lv_obj_move_foreground(pinned_bar);
     pinned_bar = NULL;
     add_nav_bar(scr, i);
+    title_fit();
     return scr;
 }

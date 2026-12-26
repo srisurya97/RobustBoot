@@ -3,42 +3,57 @@
 /* The normal screens handle ordinary partitions only. Identity partitions (this phone's IMEI, calibration, MACs)
  * and protected ones (boot chain, firmware) are reached only through Advanced. */
 
+/* A choice of a few, side by side: the chosen one is raised in the accent */
+static lv_obj_t *seg_box(lv_obj_t *parent) {
+    lv_obj_t *seg = row_box(parent, C_CARD, R_TILE, 6);
+    lv_obj_set_style_pad_all(seg, 4, 0);
+    return seg;
+}
+static lv_obj_t *seg_item_as_is(lv_obj_t *seg, const char *name, bool on) {
+    lv_obj_t *o = box(seg, on ? C_ACCENT : C_CARD, 20);
+    lv_obj_set_style_border_width(o, 0, 0);
+    lv_obj_set_size(o, 1, 84);
+    lv_obj_set_flex_grow(o, 1);
+    lv_obj_set_clickable(o, true);
+    mark_control(o);
+    lv_obj_center(text_as_is(o, name, F_ROW, on ? th_on(C_ACCENT) : C_TEXT));
+    return o;
+}
+#define seg_item(seg, name, on) seg_item_as_is(seg, th_lower(name), on)
+
 /* Two-way switch at the top of the screen: the inactive half takes you to the other mode */
 static void switch2(lv_obj_t *parent, const char *a, const char *b, int active, int ta, int tb) {
-    lv_obj_t *seg = row_box(parent, C_CARD, R_IN, 6);
-    lv_obj_set_style_pad_all(seg, 6, 0);
+    lv_obj_t *seg = seg_box(parent);
     const char *names[2] = {a, b};
     for (int k = 0; k < 2; k++) {
-        bool on = k == active;
-        lv_obj_t *o = button(seg, names[k], on ? C_ACCENT : C_CARD, on ? 0xffffff : C_MUTED, 68);
-        lv_obj_set_flex_grow(o, 1);
-        lv_obj_set_width(o, 1);
-        if (!on) on_tap(o, k ? tb : ta);
+        lv_obj_t *o = seg_item(seg, names[k], k == active);
+        if (k != active) on_tap(o, k ? tb : ta);
         else lv_obj_set_clickable(o, false);
     }
 }
 
 static void segmented(lv_obj_t *parent, bool restore) {
-    switch2(parent, LV_SYMBOL_SAVE "  Backup", LV_SYMBOL_UPLOAD "  Restore", restore, SCR_BACKUP, SCR_RESTORE);
+    switch2(parent, "backup", "restore", restore, SCR_BACKUP, SCR_RESTORE);
 }
 
 /* check: -1 no box, 0 unticked, 1 ticked, 2 locked (cannot be chosen) */
+static uint32_t dot_color(const char *name);
 static lv_obj_t *part_row(lv_obj_t *list, const rb_part *p, int check, const char *right_override,
                           uint32_t right_color) {
-    lv_obj_t *r = row(list, 12), *cb = NULL;
-    lv_obj_set_style_pad_ver(r, 8, 0);
+    lv_obj_t *r = list_row(row(list, 16)), *cb = NULL;
+    dot(r, check == 2 ? C_LINE : dot_color(p->name));
     if (check >= 0) {
-        cb = lv_checkbox_create(r);
+        cb = tick_box(r);
         lv_checkbox_set_text(cb, "");
         if (check == 1) lv_obj_set_checked(cb, true);
         if (check == 2) lv_obj_add_state(cb, LV_STATE_DISABLED);
     }
-    text(r, p->name, &lv_font_montserrat_24, check == 2 || p->cls == RB_PART_SKIP ? C_MUTED : C_TEXT);
+    text(r, p->name, F_ROW, check == 2 || p->cls == RB_PART_SKIP ? C_MUTED : C_TEXT);
     spacer(r);
     char sz[32];
     rb_human_size(p->bytes, sz, sizeof sz);
-    text(r, right_override ? right_override : sz, &lv_font_montserrat_20, right_override ? right_color : C_MUTED);
-    if (cb) row_taps(r, cb);
+    text(r, right_override ? right_override : sz, F_SMALL, right_override ? right_color : C_MUTED);
+    if (cb) { lv_obj_move_to_index(cb, -1); row_taps(r, cb); }
     return cb;
 }
 
@@ -75,25 +90,30 @@ static lv_obj_t *grow_card(lv_obj_t *s) {
     lv_obj_t *c = card(s);
     lv_obj_set_flex_grow(c, 1);
     lv_obj_set_height(c, 1);
+    if (W > H) {   /* turned there is little height: the screen scrolls */
+        lv_obj_set_style_min_height(c, 400, 0);
+        scrolls_here(s);
+        lv_obj_set_scroll_dir(s, LV_DIR_VER);
+    }
     return c;
 }
 
 /* The way into identity and protected partitions */
 static void advanced_link(lv_obj_t *s, int target) {
-    lv_obj_t *a = row_box(s, C_CARD, 20, R_IN);
-    lv_obj_set_style_pad_all(a, 20, 0);
-    text(a, LV_SYMBOL_WARNING, &lv_font_montserrat_28, C_AMBER);
+    lv_obj_t *a = row_box(s, C_CARD, R_CARD, 22);
+    lv_obj_set_style_pad_all(a, 24, 0);
+    text(a, LV_SYMBOL_WARNING, F_BIG, C_AMBER);
     lv_obj_t *c = column(box(a, C_CARD, 0), 2);
     lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(c, 1);
-    text(c, "Advanced", &lv_font_montserrat_28, C_TEXT);
+    text(c, "advanced", F_BIG, C_TEXT);
     int ni, np;
     class_total(RB_PART_IDENTITY, &ni);
     class_total(RB_PART_PROTECTED, &np);
     char t[96];
-    snprintf(t, sizeof t, "%d critical  " LV_SYMBOL_BULLET "  %d do-not-touch partitions", ni, np);
-    text(c, t, &lv_font_montserrat_20, C_MUTED);
-    text(a, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+    snprintf(t, sizeof t, "%d critical, %d do-not-touch partitions", ni, np);
+    text(c, t, F_SMALL, C_MUTED);
+    text(a, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
     on_tap(a, target);
 }
 
@@ -160,7 +180,7 @@ static void bk_sum_now(void) {
     }
     char sz[32], b[200];
     rb_human_size(t, sz, sizeof sz);
-    snprintf(b, sizeof b, "%d + %d critical  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", n, ni, sz,
+    snprintf(b, sizeof b, "%d + %d critical, %s, %s", n, ni, sz,
              data ? "with your files and apps" : "without your files and apps");
     lv_label_set_text(bk_sum, b);
     if (bk_lock) lv_obj_set_hidden(bk_lock, !data);
@@ -196,46 +216,42 @@ static void adv_backup_cb(lv_event_t *e) {
 
 static lv_obj_t *build_backup(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Backup & Restore", SCR_HOME);
+    status_bar(s, "backup & Restore", SCR_HOME);
     segmented(s, false);
 
-    lv_obj_t *dest = card(s);
-    text(dest, "Save the new snapshot to", &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *opts = row(dest, 10);
+    text(s, "save the new snapshot to", F_SMALL, C_MUTED);
+    lv_obj_t *opts = seg_box(s);
     int dk = backup_storage();
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
         if (!strcmp(st->kind, "pc") || !strcmp(st->kind, "data")) continue;
-        char nm[48];
-        snprintf(nm, sizeof nm, "%s %s", storage_symbol(st->kind), !strcmp(st->kind, "internal") ? "Internal" : st->name);
         bool on = k == dk;
-        lv_obj_t *b = button(opts, nm, on ? C_ACCENT : C_CARD2, !st->mounted ? C_MUTED : on ? 0xffffff : C_TEXT, 72);
-        lv_obj_set_flex_grow(b, 1);
-        lv_obj_set_width(b, 1);
+        lv_obj_t *b = seg_item(opts, !strcmp(st->kind, "internal") ? "internal" : st->name, on);
+        if (!st->mounted) lv_obj_set_style_opa(b, LV_OPA_40, 0);
         if (!st->mounted || on) lv_obj_set_clickable(b, false);
         else on_pick(b, SCR_BACKUP, &bk_dest, k);
     }
     char di[160], fr[32];
     if (dk >= 0) {
         rb_human_size(STOR[dk].avail, fr, sizeof fr);
-        snprintf(di, sizeof di, "%s: %s free. Compressed: empty space takes no room.", STOR[dk].name, fr);
+        snprintf(di, sizeof di, "%s free. Compressed: empty space takes no room.", fr);
     } else snprintf(di, sizeof di, "No storage mounted.");
-    wrap_text(dest, di, dk >= 0 ? &lv_font_montserrat_20 : &lv_font_montserrat_24, dk >= 0 ? C_MUTED : C_AMBER);
+    wrap_text(s, di, dk >= 0 ? F_SMALL : F_ROW, dk >= 0 ? C_MUTED : C_AMBER);
 
     char t[160];
     lv_obj_t *lc = grow_card(s);
     char day[16];
     time_t now = time(NULL);
     strftime(day, sizeof day, "%Y-%m-%d", localtime(&now));
-    snprintf(t, sizeof t, "New snapshot  %s", live ? day : rb_get("today", ""));
-    text(lc, t, &lv_font_montserrat_28, C_TEXT);
-    bk_sum = text(lc, "", &lv_font_montserrat_20, C_MUTED);
+    snprintf(t, sizeof t, "new snapshot  %s", live ? day : rb_get("today", ""));
+    text(lc, t, F_BIG, C_TEXT);
+    bk_sum = text(lc, "", F_SMALL, C_MUTED);
     const char *lock = android_lock();
     bk_lock = NULL;
     if (lock) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Better take Android's %s off first: after a reset the security chip refuses "
                  "it, and a restore stays locked.", lock);
-        bk_lock = wrap_text(lc, t, &lv_font_montserrat_20, C_AMBER);
+        bk_lock = wrap_text(lc, t, F_SMALL, C_AMBER);
     }
     lv_obj_t *list = scroll_list(lc);
     for (int i = 0; i < M->nparts; i++) {
@@ -248,7 +264,7 @@ static lv_obj_t *build_backup(void) {
 
     advanced_link(s, SCR_ADV_BACKUP);
     if (dk >= 0)
-        lv_obj_add_event_cb(button(s, LV_SYMBOL_SAVE "  Start backup", C_ACCENT, 0xffffff, 96), backup_cb,
+        lv_obj_add_event_cb(button(s, "start backup", C_ACCENT, 0xffffff, 96), backup_cb,
                             LV_EVENT_CLICKED, NULL);
     return s;
 }
@@ -256,32 +272,30 @@ static lv_obj_t *build_backup(void) {
 /* Restore: first choose a snapshot */
 static lv_obj_t *build_restore(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Backup & Restore", SCR_HOME);
+    status_bar(s, "backup & Restore", SCR_HOME);
     segmented(s, true);
 
     lv_obj_t *c = grow_card(s);
     char t[160];
-    snprintf(t, sizeof t, "Snapshots  (%d)", nsnaps);
-    text(c, t, &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "snapshots  (%d)", nsnaps);
+    text(c, t, F_BIG, C_TEXT);
     lv_obj_t *list = scroll_list(c);
-    lv_obj_set_style_pad_row(list, 12, 0);
-    if (!nsnaps) wrap_text(list, "No snapshots yet: make one with Backup.", &lv_font_montserrat_24, C_MUTED);
+    if (!nsnaps) wrap_text(list, "No snapshots yet: make one with Backup.", F_ROW, C_MUTED);
     for (int k = 0; k < nsnaps; k++) {
         const snapshot *p = &SNAPS[k];
-        lv_obj_t *r = row_box(list, C_CARD2, 16, R_IN);
-        lv_obj_set_style_pad_all(r, 18, 0);
-        text(r, where_symbol(p->where), &lv_font_montserrat_28, C_ACCENT);
+        lv_obj_t *r = list_row(row(list, 20));
+        text(r, where_symbol(p->where), F_BIG, C_ACCENT);
         lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
-        text(col, p->id, &lv_font_montserrat_28, C_TEXT);
+        text(col, p->id, F_ROW, C_TEXT);
         char sz[32];
         rb_human_size(p->bytes, sz, sizeof sz);
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", p->where, sz);
-        text(col, t, &lv_font_montserrat_20, C_MUTED);
+        snprintf(t, sizeof t, "%s, %s", p->where, sz);
+        text(col, t, F_SMALL, C_MUTED);
         bool ok = !strcmp(p->state, "verified");
-        chip(r, ok ? LV_SYMBOL_OK " verified" : p->state, ok ? C_GREEN : C_AMBER);
-        text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_24, C_MUTED);
+        chip(r, ok ? "verified" : p->state, ok ? C_GREEN : C_AMBER);
+        text(r, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
         on_pick(r, SCR_SNAPSHOT, &sel_snap, k);
     }
     advanced_link(s, SCR_ADV_RESTORE);
@@ -290,14 +304,14 @@ static lv_obj_t *build_restore(void) {
 
 static void snapshot_header(lv_obj_t *parent, const snapshot *p) {
     lv_obj_t *r = row(parent, 14);
-    text(r, where_symbol(p->where), &lv_font_montserrat_36, C_ACCENT);
+    text(r, where_symbol(p->where), F_HEAD, C_ACCENT);
     lv_obj_t *col = column(box(r, C_CARD, 0), 2);
     lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(col, 1);
-    text(col, p->id, &lv_font_montserrat_36, C_TEXT);
+    text(col, p->id, F_HEAD, C_TEXT);
     char t[96];
-    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  made on this phone", p->where);
-    text(col, t, &lv_font_montserrat_20, C_MUTED);
+    snprintf(t, sizeof t, "%s, made on this phone", p->where);
+    text(col, t, F_SMALL, C_MUTED);
 }
 
 /* One snapshot: its partitions, ready to restore */
@@ -337,7 +351,7 @@ static void rs_load(const snapshot *p) {   /* another snapshot was opened: its p
 }
 static lv_obj_t *build_snapshot(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Snapshot", SCR_RESTORE);
+    status_bar(s, "snapshot", SCR_RESTORE);
     if (!nsnaps) return s;
     const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
 
@@ -346,7 +360,7 @@ static lv_obj_t *build_snapshot(void) {
     snapshot_header(h, p);
     lv_obj_t *chips = row(h, 10);
     bool ok = !strcmp(p->state, "verified");
-    chip(chips, ok ? LV_SYMBOL_OK " verified" : p->state, ok ? C_GREEN : C_AMBER);
+    chip(chips, ok ? "verified" : p->state, ok ? C_GREEN : C_AMBER);
     char t[160], sz[32];
     snprintf(t, sizeof t, "%d partitions", p->nparts);
     chip(chips, t, C_ACCENT);
@@ -354,20 +368,26 @@ static lv_obj_t *build_snapshot(void) {
     chip(chips, sz, C_ACCENT);
     if (p->nadv) {
         snprintf(t, sizeof t, "+ %d critical images (Advanced)", p->nadv);
-        wrap_text(h, t, &lv_font_montserrat_20, C_MUTED);
+        wrap_text(h, t, F_SMALL, C_MUTED);
     }
 
     lv_obj_t *lc = grow_card(s);
-    text(lc, "Partitions in this snapshot", &lv_font_montserrat_28, C_TEXT);
+    text(lc, "partitions in this snapshot", F_BIG, C_TEXT);
     lv_obj_t *list = scroll_list(lc);
     for (int i = 0; i < M->nparts; i++)
         if (M->parts[i].cls == RB_PART_NORMAL && rs_in[i])
             tick_bind(part_row(list, &M->parts[i], !rs_off[i], NULL, 0), &rs_off[i], true);
 
-    lv_obj_t *dl = button(s, del_armed == sel_snap ? LV_SYMBOL_TRASH "  Tap again to delete it" : LV_SYMBOL_TRASH "  Delete",
-                          del_armed == sel_snap ? C_RED : C_CARD, del_armed == sel_snap ? 0xffffff : C_RED, 72);
+    lv_obj_t *br = row(s, 16);
+    lv_obj_t *dl = button(br, del_armed == sel_snap ? LV_SYMBOL_TRASH "  tap again" : LV_SYMBOL_TRASH "  delete",
+                          del_armed == sel_snap ? C_RED : C_CARD, del_armed == sel_snap ? 0xffffff : C_RED, 96);
+    lv_obj_set_flex_grow(dl, 1);
+    lv_obj_set_width(dl, 1);
     lv_obj_add_event_cb(dl, snap_delete_cb, LV_EVENT_CLICKED, NULL);
-    on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore", C_ACCENT, 0xffffff, 96), SCR_RESTORE_CONFIRM);
+    lv_obj_t *go = button(br, "restore", C_ACCENT, 0xffffff, 96);
+    lv_obj_set_flex_grow(go, 1);
+    lv_obj_set_width(go, 1);
+    on_tap(go, SCR_RESTORE_CONFIRM);
     return s;
 }
 
@@ -377,8 +397,8 @@ static void adv_section(lv_obj_t *list, rb_part_class cls, bool restore) {
     bool idn = cls == RB_PART_IDENTITY;
     lv_obj_t *h = row(list, 10);
     lv_obj_set_style_pad_top(h, 10, 0);
-    text(h, idn ? LV_SYMBOL_WARNING : LV_SYMBOL_CLOSE, &lv_font_montserrat_24, idn ? C_AMBER : C_RED);
-    text(h, idn ? "Critical" : "Do not touch", &lv_font_montserrat_28, idn ? C_AMBER : C_RED);
+    text(h, idn ? LV_SYMBOL_WARNING : LV_SYMBOL_CLOSE, F_ROW, idn ? C_AMBER : C_RED);
+    text(h, idn ? "critical" : "do not touch", F_BIG, idn ? C_AMBER : C_RED);
     wrap_text(list, idn ? (restore ? "This phone's IMEI, radio calibration, MAC addresses and keys. Written only from this "
                                      "phone's own snapshot, one at a time, after a slide to confirm."
                                    : "This phone's IMEI, radio calibration, MAC addresses and keys. Back them up once and "
@@ -386,7 +406,7 @@ static void adv_section(lv_obj_t *list, rb_part_class cls, bool restore) {
                         : (restore ? "Bootloaders and firmware. The write guard never writes them: a copy is for "
                                      "unbricking with the phone maker's tools."
                                    : "Bootloaders and firmware. Reading them is safe; a copy helps with unbricking."),
-              &lv_font_montserrat_20, C_MUTED);
+              F_SMALL, C_MUTED);
     for (int i = 0; i < M->nparts; i++) {
         if (M->parts[i].cls != cls) continue;
         if (!idn && restore) part_row(list, &M->parts[i], 2, LV_SYMBOL_CLOSE " write guard", C_MUTED);
@@ -397,23 +417,23 @@ static void adv_section(lv_obj_t *list, rb_part_class cls, bool restore) {
 
 static lv_obj_t *build_advanced(bool restore) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Advanced", restore ? SCR_RESTORE : SCR_BACKUP);
+    status_bar(s, "advanced", restore ? SCR_RESTORE : SCR_BACKUP);
     lv_obj_t *w = card(s);
     lv_obj_set_style_border_width(w, 2, 0);
     lv_obj_set_style_border_color(w, lv_color_hex(C_AMBER), 0);
     lv_obj_t *wr = row(w, 12);
-    text(wr, LV_SYMBOL_WARNING, &lv_font_montserrat_28, C_AMBER);
-    text(wr, restore ? "Advanced restore" : "Advanced backup", &lv_font_montserrat_28, C_TEXT);
+    text(wr, LV_SYMBOL_WARNING, F_BIG, C_AMBER);
+    text(wr, restore ? "advanced restore" : "advanced backup", F_BIG, C_TEXT);
     char t[160];
     if (restore && nsnaps) {
         const snapshot *p = &SNAPS[sel_snap < nsnaps ? sel_snap : 0];
-        snprintf(t, sizeof t, "From snapshot %s on %s", p->id, p->where);
+        snprintf(t, sizeof t, "from snapshot %s on %s", p->id, p->where);
     } else {
-        snprintf(t, sizeof t, restore ? "No snapshot to restore from" : "A snapshot of their own (-advanced)");
+        snprintf(t, sizeof t, restore ? "no snapshot to restore from" : "a snapshot of their own (-advanced)");
     }
-    text(w, t, &lv_font_montserrat_20, C_MUTED);
+    text(w, t, F_SMALL, C_MUTED);
     wrap_text(w, "A wrong image can lose the IMEI or stop the phone starting.",
-              &lv_font_montserrat_20, C_AMBER);
+              F_SMALL, C_AMBER);
 
     lv_obj_t *lc = grow_card(s);
     lv_obj_t *list = scroll_list(lc);
@@ -423,9 +443,9 @@ static lv_obj_t *build_advanced(bool restore) {
     int chosen_n = 0;
     for (int i = 0; i < M->nparts; i++) chosen_n += M->parts[i].cls == RB_PART_IDENTITY && adv_on[i];
     if (restore && !chosen_n)   /* ticks are read when the button is built: redraw on each tick */
-        wrap_text(s, "Tick what to restore.", &lv_font_montserrat_20, C_MUTED);
-    if (restore) on_tap(button(s, LV_SYMBOL_UPLOAD "  Restore selected", C_AMBER, 0x000000, 96), SCR_ADV_CONFIRM);
-    else lv_obj_add_event_cb(button(s, LV_SYMBOL_SAVE "  Back up selected", C_ACCENT, 0xffffff, 96), adv_backup_cb,
+        wrap_text(s, "Tick what to restore.", F_SMALL, C_MUTED);
+    if (restore) on_tap(button(s, LV_SYMBOL_UPLOAD "  restore selected", C_AMBER, 0x000000, 96), SCR_ADV_CONFIRM);
+    else lv_obj_add_event_cb(button(s, LV_SYMBOL_SAVE "  back up selected", C_ACCENT, 0xffffff, 96), adv_backup_cb,
                              LV_EVENT_CLICKED, NULL);
     return s;
 }

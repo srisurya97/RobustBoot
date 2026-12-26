@@ -44,7 +44,7 @@ A system in the menu is a folder: no system and no partition is assumed.
 | Ubuntu Touch | the file name, `device-*.tar.xz` | Ubuntu Touch | system, data |
 | Linux | `rootfs.img` in the zip | the name in the zip's own `os-release` | one |
 
-**A Linux zip** (since 0.6.3) needs no change in RobustBoot for a new distribution. It holds:
+**A Linux zip** (since 0.7) needs no change in RobustBoot for a new distribution. It holds:
 - `META-INF/com/google/android/update-binary`: writes `by-name/<its partition>` and `by-name/boot`; RobustBoot points both at the item's own places
 - `rootfs.img`: shows that it is a Linux
 - `os-release`: the distribution's file of that name; `PRETTY_NAME` becomes the name on the install screen and in the menu

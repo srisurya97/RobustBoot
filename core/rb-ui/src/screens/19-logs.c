@@ -43,17 +43,17 @@ static void logs_save_cb(lv_event_t *e) {
 }
 
 static lv_obj_t *build_logs(void) {
-    lv_obj_t *s = scroll_screen("Logs", SCR_HOME);
+    lv_obj_t *s = scroll_screen("logs", SCR_HOME);
     lv_obj_t *p = card(s);
     lv_obj_t *pr = row(p, 12);
     const char *ps = live ? pstore_file() : "demo";
-    text(pr, LV_SYMBOL_WARNING, &lv_font_montserrat_28, ps ? C_AMBER : C_MUTED);
+    text(pr, LV_SYMBOL_WARNING, F_BIG, ps ? C_AMBER : C_MUTED);
     lv_obj_t *pc = column(box(pr, C_CARD, 0), 2);
     lv_obj_set_size(pc, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(pc, 1);
-    text(pc, "Last boot", &lv_font_montserrat_28, C_TEXT);
-    text(pc, ps ? (live ? "Its console was saved (pstore)" : rb_get("pstore", "Nothing saved")) : "Nothing saved",
-         &lv_font_montserrat_20, C_MUTED);
+    text(pc, "last boot", F_BIG, C_TEXT);
+    text(pc, ps ? (live ? "its console was saved (pstore)" : rb_get("pstore", "nothing saved")) : "nothing saved",
+         F_SMALL, C_MUTED);
     {   /* rb-crashlog.sh keeps the logs of the kernels that ran before, over restarts */
         int crashed = 0, ended = 0;
         DIR *kd = live ? opendir("/cache/robustboot/kernel-logs") : NULL;
@@ -64,14 +64,14 @@ static lv_obj_t *build_logs(void) {
         if (kd) closedir(kd);
         char kt[120];
         snprintf(kt, sizeof kt, "kernel logs kept: %d failed, %d restarted normally", crashed, ended);
-        if (crashed + ended) wrap_text(p, kt, &lv_font_montserrat_20, crashed ? C_AMBER : C_MUTED);
+        if (crashed + ended) wrap_text(p, kt, F_SMALL, crashed ? C_AMBER : C_MUTED);
     }
-    if (ps) on_pick(small_button(pr, log_pstore_i ? "Kernel log" : "View", C_ACCENT), SCR_LOGS, &log_pstore_i,
+    if (ps) on_pick(small_button(pr, log_pstore_i ? "kernel log" : "view", C_ACCENT), SCR_LOGS, &log_pstore_i,
                     !log_pstore_i);
 
     lv_obj_t *k = card(s);
     lv_obj_t *kr = row(k, 12);
-    text(kr, log_pstore_i ? "Last boot's console" : "Kernel log", &lv_font_montserrat_28, C_TEXT);
+    text(kr, log_pstore_i ? "last boot's console" : "kernel log", F_BIG, C_TEXT);
     spacer(kr);
     if (live && !log_pstore_i) chip(kr, LV_SYMBOL_REFRESH " live", C_GREEN);
     /* A fixed-height pane that scrolls on its own: an LV_SIZE_CONTENT box grew one enormous label the page could
@@ -88,21 +88,21 @@ static lv_obj_t *build_logs(void) {
                                        : rb_kernel_log_tail(klog, sizeof klog, 80);
     if (got <= 0)
         snprintf(klog, sizeof klog, "%s", live ? "(it cannot be read)" : rb_get("demo_klog", "(on the phone: the newest kernel messages)"));
-    lv_obj_t *kl = wrap_text(code, klog, &lv_font_montserrat_20, C_TEXT);
+    lv_obj_t *kl = wrap_text(code, klog, F_SMALL, C_TEXT);
     lv_label_set_long_mode(kl, LV_LABEL_LONG_WRAP);
 
     lv_obj_t *c = card(s);
     int dk = backup_storage();
     char t[96];
-    snprintf(t, sizeof t, "Save to the %s", dk >= 0 ? STOR[dk].name : "SD card");
-    text(c, t, &lv_font_montserrat_28, C_TEXT);
+    snprintf(t, sizeof t, "save to the %s", dk >= 0 ? STOR[dk].name : "SD card");
+    text(c, t, F_BIG, C_TEXT);
     flag_switch(c, "RobustBoot log", NULL, &lg_rb);
-    flag_switch(c, "Kernel log", NULL, &lg_kernel);
+    flag_switch(c, "kernel log", NULL, &lg_kernel);
     flag_switch(c, "Android log (logcat)", NULL, &lg_logcat);
-    flag_switch(c, "Last boot and kept kernel logs", NULL, &lg_pstore);
+    flag_switch(c, "last boot and kept kernel logs", NULL, &lg_pstore);
     if (dk >= 0) {
-        lv_obj_add_event_cb(button(c, LV_SYMBOL_SAVE "  Save logs", C_ACCENT, 0xffffff, 76), logs_save_cb,
+        lv_obj_add_event_cb(button(c, LV_SYMBOL_SAVE "  save logs", C_ACCENT, 0xffffff, 76), logs_save_cb,
                             LV_EVENT_CLICKED, NULL);
-    } else wrap_text(c, "No storage mounted.", &lv_font_montserrat_20, C_AMBER);
+    } else wrap_text(c, "No storage mounted.", F_SMALL, C_AMBER);
     return s;
 }

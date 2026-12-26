@@ -252,7 +252,8 @@ static lv_obj_t *build_terminal(void) {
     lv_obj_set_style_pad_row(s, 10, 0);
     lv_obj_set_style_pad_bottom(s, NAVBAR_H + 8, 0);   /* the Back and Home bar, under the keyboard */
     lv_obj_set_scrollable(s, false);
-    status_bar(s, "Terminal", SCR_HOME);
+    status_row(s, "terminal", SCR_HOME);
+    lv_obj_set_style_pad_hor(lv_obj_get_child(s, 0), PAD - 8, 0);   /* the text goes nearly to the edges, the title does not */
 
     lv_obj_t *o = term_obj = lv_obj_create(s);
     lv_obj_remove_style_all(o);
@@ -260,8 +261,8 @@ static lv_obj_t *build_terminal(void) {
     lv_obj_set_flex_grow(o, 1);
     lv_obj_set_style_bg_color(o, lv_color_hex(TERM_BG), 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(o, 10, 0);
-    lv_obj_set_style_pad_all(o, 8, 0);
+    lv_obj_set_style_radius(o, R_TILE, 0);
+    lv_obj_set_style_pad_all(o, 14, 0);
     lv_obj_set_style_border_width(o, 1, 0);
     lv_obj_set_style_border_color(o, lv_color_hex(C_LINE), 0);
     lv_obj_set_scrollable(o, false);
@@ -275,15 +276,21 @@ static lv_obj_t *build_terminal(void) {
     lv_obj_set_size(k, LV_PCT(100), 72);
     lv_obj_set_style_pad_all(k, 4, 0);
     lv_obj_set_style_pad_column(k, 6, 0);
-    lv_obj_set_style_radius(k, 10, LV_PART_ITEMS);
-    lv_obj_set_style_text_font(k, &lv_font_montserrat_24, 0);
+    lv_obj_set_style_radius(k, R_IN, LV_PART_ITEMS);
+    lv_obj_set_style_bg_color(k, lv_color_hex(C_BG), 0);
+    lv_obj_set_style_border_width(k, 0, 0);
+    lv_obj_set_style_bg_color(k, lv_color_hex(C_CARD2), LV_PART_ITEMS);
+    lv_obj_set_style_shadow_width(k, 0, LV_PART_ITEMS);
+    lv_obj_set_style_text_color(k, lv_color_hex(th_ink(C_ACCENT)), LV_PART_ITEMS);
+    lv_obj_set_style_text_color(k, lv_color_hex(th_on(C_ACCENT)), LV_PART_ITEMS | LV_STATE_CHECKED);
+    lv_obj_set_style_text_font(k, F_ROW, 0);
     lv_obj_set_style_bg_color(k, lv_color_hex(C_ACCENT), LV_PART_ITEMS | LV_STATE_CHECKED);
     if (term_ctrl) lv_buttonmatrix_set_button_ctrl(k, 2, LV_BUTTONMATRIX_CTRL_CHECKED);
     lv_obj_add_event_cb(k, term_keys_cb, LV_EVENT_VALUE_CHANGED, NULL);
     lv_obj_add_event_cb(k, term_keys_gone, LV_EVENT_DELETE, NULL);
 
     if (term_kb) {
-        lv_obj_t *kb = keyboard_bare(s, 470, 4, 8);
+        lv_obj_t *kb = keyboard_bare(s, W > H ? 270 : 470, 4, W > H ? 4 : 8);
         lv_obj_add_event_cb(kb, term_kb_cb, LV_EVENT_VALUE_CHANGED, NULL);
     }
 

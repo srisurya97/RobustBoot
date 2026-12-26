@@ -40,18 +40,14 @@ static bool inst_phone;   /* Install into the phone's own partitions (Where step
 static int add_back = SCR_BOOT;  /* where "Add a system" returns to (Boot, or Install's "New system") */
 static int add_force = -2;      /* the room the plan uses: -2 the suggestion's, -1 free space only, >= 0 shrink that */
 
-static void choice_row(lv_obj_t *parent, bool on, const char *title, const char *sub, int *dst, int val, int target) {
-    lv_obj_t *r = row_box(parent, C_CARD2, 16, R_IN);
-    lv_obj_set_style_pad_all(r, 16, 0);
-    lv_obj_set_style_border_width(r, on ? 3 : 0, 0);
-    lv_obj_set_style_border_color(r, lv_color_hex(C_ACCENT), 0);
-    text(r, on ? LV_SYMBOL_OK : " ", &lv_font_montserrat_24, C_ACCENT);
-    lv_obj_t *c = column(box(r, C_CARD2, 0), 2);
-    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+static void choice_row_as_is(lv_obj_t *parent, bool on, const char *title, const char *sub, int *dst, int val, int target) {
+    lv_obj_t *r = list_row(row(parent, 16));
+    lv_obj_t *c = column(box(r, C_CARD, 0), 2);
+    lv_obj_set_size(c, 1, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(c, 1);
-    lv_obj_set_width(c, 1);
-    text(c, title, &lv_font_montserrat_24, C_TEXT);
-    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    wrap_text_as_is(c, title, F_ROW, C_TEXT);
+    if (sub) wrap_text_as_is(c, sub, F_SMALL, C_MUTED);
+    radio(r, on);
     on_pick(r, target, dst, val);
 }
 

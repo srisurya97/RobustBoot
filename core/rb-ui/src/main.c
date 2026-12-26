@@ -314,6 +314,24 @@ static void keys_read(lv_indev_t *in, lv_indev_data_t *d) {
     d->key = k_last;
 }
 
+/* RB_UI_CONTROLS=1 with --snapshot: every control and its words, one a line, to compare two versions of the screens */
+static void words(lv_obj_t *o, char *out, size_t len) {
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        size_t n = strlen(out);
+        snprintf(out + n, len - n, " %s", lv_label_get_text(o));
+        for (char *c = out + n; *c; c++) if (*c == '\n') *c = ' ';
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) words(lv_obj_get_child(o, i), out, len);
+}
+static void controls(lv_obj_t *o, const char *screen) {
+    if (lv_obj_is_clickable(o) && lv_obj_get_event_count(o)) {
+        char t[600] = "";
+        words(o, t, sizeof t);
+        if (!t[0] && lv_obj_get_parent(o)) words(lv_obj_get_parent(o), t, sizeof t);
+        printf("CTL %s|%s\n", screen, t);
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_count(o); i++) controls(lv_obj_get_child(o, i), screen);
+}
 /* --audit (previews): every button, switch, slider or checkbox that nothing listens to is a control that does nothing */
 static const char *first_label(lv_obj_t *o) {
     if (lv_obj_check_type(o, &lv_label_class)) return lv_label_get_text(o);
@@ -404,7 +422,7 @@ static void run_fast(void) {
 int main(int argc, char **argv) {
     run_fast();
     const char *model = NULL, *snap = NULL, *fb = "/dev/graphics/fb0", *touch = NULL, *fbfmt = "BGRX_8888";
-    const char *settings = "/cache/robustboot/settings.conf";
+    const char *settings = NULL;   /* the phone's own file; with --snapshot only one that is named */
     bool power_up = false, splash = false;   /* started from the boot partition at power-up: the boot menu (or the default system) */
     int w = 720, h = 1280;
     for (int i = 1; i < argc; i++) {
@@ -426,7 +444,7 @@ int main(int argc, char **argv) {
 
     lv_init();
     lv_tick_set_cb(tick_ms);
-    rb_settings_open(snap ? NULL : settings);
+    rb_settings_open(settings || snap ? settings : "/cache/robustboot/settings.conf");
     rb_tz_apply();
     rb_ui_init(&m, !snap);
 
@@ -438,7 +456,7 @@ int main(int argc, char **argv) {
         lv_display_set_buffers(d, snap_buf, NULL, sz, LV_DISPLAY_RENDER_MODE_FULL);
         lv_display_set_flush_cb(d, snap_flush);
         lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(0x3b82f6), lv_color_hex(0x22c55e), true,
-                                                      &lv_font_montserrat_24));
+                                                      LV_FONT_DEFAULT));
         for (int i = 0; i < rb_ui_count(); i++) {
             lv_obj_t *old = lv_screen_active();
             lv_screen_load(rb_ui_build(i));
@@ -450,6 +468,7 @@ int main(int argc, char **argv) {
             if (rb_write_png(path, snap_buf, w, h)) { fprintf(stderr, "rb-ui: cannot write %s\n", path); return 1; }
             printf("%s\n", path);
             audit(lv_screen_active(), rb_ui_name(i));
+            if (getenv("RB_UI_CONTROLS")) controls(lv_screen_active(), rb_ui_name(i));
         }
         return 0;
     }
@@ -464,7 +483,7 @@ int main(int argc, char **argv) {
     /* msm MDSS framebuffers only show new pixels after a display update request */
     lv_linux_fbdev_set_force_refresh(d, true);
     lv_display_set_theme(d, lv_theme_default_init(d, lv_color_hex(0x3b82f6), lv_color_hex(0x22c55e), true,
-                                                  &lv_font_montserrat_24));
+                                                  LV_FONT_DEFAULT));
     if (splash) {   /* no input: it only shows /tmp/rb-start.status, and rb-ui-start.sh stops it */
         lv_screen_load(rb_ui_build_bare(rb_ui_splash_screen()));   /* never the lock: settings are readable by now */
         for (;;) usleep(lv_timer_handler() * 1000);

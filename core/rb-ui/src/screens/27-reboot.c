@@ -12,20 +12,16 @@ static void reboot_cb(lv_event_t *e) {
 }
 
 static lv_obj_t *reboot_item(lv_obj_t *parent, const char *sym, const char *title, const char *sub, uint32_t color) {
-    lv_obj_t *b = box(parent, C_CARD, R_TILE);
-    lv_obj_set_size(b, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(b, 22, 0);
+    lv_obj_t *b = list_row(row(parent, 24));
     lv_obj_set_clickable(b, true);
     mark_control(b);
-    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(b, 20, 0);
-    text(b, sym, &lv_font_montserrat_36, color);
-    lv_obj_t *c = column(box(b, C_CARD, 0), 4);
-    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    text(b, sym, F_BIG, color);
+    lv_obj_t *c = column(box(b, C_CARD, 0), 2);
+    lv_obj_set_size(c, 1, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(c, 1);
-    text(c, title, &lv_font_montserrat_28, color == C_RED ? C_RED : C_TEXT);
-    wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    text(c, title, F_BIG, color == C_RED ? C_RED : C_TEXT);
+    wrap_text(c, sub, F_SMALL, C_MUTED);
+    text(b, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
     return b;
 }
 static void reboot_to(lv_obj_t *b, const char *how) { lv_obj_add_event_cb(b, reboot_cb, LV_EVENT_CLICKED, (void *)how); }
@@ -55,23 +51,21 @@ static void fb_switch_cb(lv_event_t *e) {
     op_quick = true;
 }
 static lv_obj_t *build_fastboot(void) {
-    lv_obj_t *s = scroll_screen("Fastbootd", SCR_REBOOT);
+    lv_obj_t *s = scroll_screen("fastbootd", SCR_REBOOT);
     bool on = !live || access(FB_ON, F_OK) == 0;
     lv_obj_t *c = card(s), *r = row(c, 12);
-    text(r, LV_SYMBOL_USB, &lv_font_montserrat_28, on ? C_GREEN : C_MUTED);
-    text(r, on ? "fastboot is on" : "fastboot is off", &lv_font_montserrat_28, C_TEXT);
+    text(r, LV_SYMBOL_USB, F_BIG, on ? C_GREEN : C_MUTED);
+    text(r, on ? "fastboot is on" : "fastboot is off", F_BIG, C_TEXT);
     spacer(r);
-    if (on) chip(r, ADB.usb_cable || !live ? LV_SYMBOL_OK " Computer connected" : "No cable", ADB.usb_cable || !live ? C_GREEN : C_MUTED);
+    if (on) chip(r, ADB.usb_cable || !live ? LV_SYMBOL_OK " computer connected" : "no cable", ADB.usb_cable || !live ? C_GREEN : C_MUTED);
     if (on) {
-        lv_obj_t *k = box(c, C_BG, 12);
-        lv_obj_set_size(k, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_all(k, 16, 0);
-        wrap_text_as_is(k, "fastboot devices\nfastboot flash system system.img\nfastboot getvar all", &lv_font_montserrat_24, C_ACCENT);
+        lv_obj_t *k = code_box(c);
+        wrap_text_as_is(k, "fastboot devices\nfastboot flash system system.img\nfastboot getvar all", F_CODE, C_ACCENT);
     }
     wrap_text(c, "For any computer with fastboot, over the cable; adb stays on. What a computer flashes is checked like everything "
               "here: the bootloader and this phone's identity are refused, and recovery takes only RobustBoot.",
-              &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *b = button(s, on ? LV_SYMBOL_CLOSE "  Switch off" : LV_SYMBOL_PLAY "  Switch on", on ? C_CARD : C_ACCENT, on ? C_TEXT : 0xffffff, 80);
+              F_SMALL, C_MUTED);
+    lv_obj_t *b = button(s, on ? LV_SYMBOL_CLOSE "  switch off" : LV_SYMBOL_PLAY "  switch on", on ? C_CARD : C_ACCENT, on ? C_TEXT : 0xffffff, 80);
     lv_obj_add_event_cb(b, fb_switch_cb, LV_EVENT_CLICKED, on ? NULL : (void *)1);
     if (live) {
         fb_seen = fb_state();
@@ -82,40 +76,41 @@ static lv_obj_t *build_fastboot(void) {
 }
 
 static lv_obj_t *build_reboot(void) {
-    lv_obj_t *s = scroll_screen("Reboot", SCR_HOME);
+    lv_obj_t *s = scroll_screen("reboot", SCR_HOME);
     char t[160];
+    lv_obj_t *c = card(s);
     if (rb_in_boot()) {
         /* the systems are boot items: name the default, start it directly */
         int d = load_boots() > 0 ? default_boot() : -1;
         if (d >= 0) {
-            snprintf(t, sizeof t, "Start %s now (the default)", BOOTS[d].name);
-            lv_obj_t *b = reboot_item(s, LV_SYMBOL_HOME, "System", t, C_ACCENT);
+            snprintf(t, sizeof t, "start %s now (the default)", BOOTS[d].name);
+            lv_obj_t *b = reboot_item(c, RB_SYMBOL_SYSTEMS, "system", t, C_ACCENT);
             lv_obj_add_event_cb(b, start_default_cb, LV_EVENT_CLICKED, NULL);
         }
     } else {
         /* boot holds an OS: a plain restart starts it; its name as rb-model.sh read it from its build.prop */
         char held[48] = "";
         if (sscanf(rb_get("boot_holds", ""), "os|%47[^|]", held) != 1) snprintf(held, sizeof held, "the system in boot");
-        snprintf(t, sizeof t, "Restart into %s", held);
-        reboot_to(reboot_item(s, LV_SYMBOL_HOME, "System", t, C_ACCENT), "reboot,");
+        snprintf(t, sizeof t, "restart into %s", held);
+        reboot_to(reboot_item(c, RB_SYMBOL_SYSTEMS, "system", t, C_ACCENT), "reboot,");
     }
     /* RobustBoot in boot: a plain restart reaches it */
-    reboot_to(reboot_item(s, LV_SYMBOL_REFRESH, "RobustBoot", "Restart this environment", C_ACCENT),
+    reboot_to(reboot_item(c, LV_SYMBOL_REFRESH, "RobustBoot", "restart this environment", C_ACCENT),
               rb_in_boot() ? "reboot" : "reboot,recovery");
     if (rb_in_boot())   /* the recovery partition: its own RobustBoot */
-        reboot_to(reboot_item(s, LV_SYMBOL_SETTINGS, "Recovery", "RobustBoot from the recovery partition",
+        reboot_to(reboot_item(c, LV_SYMBOL_SETTINGS, "recovery", "RobustBoot from the recovery partition",
                               C_ACCENT), "reboot,recovery");
-    reboot_to(reboot_item(s, LV_SYMBOL_DOWNLOAD, "Bootloader", "The bootloader's own fastboot", C_ACCENT), "reboot,bootloader");
-    on_tap(reboot_item(s, LV_SYMBOL_USB, "Fastbootd", "fastboot in RobustBoot, no restart: also the partitions inside super",
+    reboot_to(reboot_item(c, LV_SYMBOL_DOWNLOAD, "bootloader", "the bootloader's own fastboot", C_ACCENT), "reboot,bootloader");
+    on_tap(reboot_item(c, LV_SYMBOL_USB, "fastbootd", "fastboot in RobustBoot, no restart: also the partitions inside super",
                        C_ACCENT), SCR_FASTBOOT);
-    reboot_to(reboot_item(s, LV_SYMBOL_POWER, "Power off", "Shut the phone down", C_ACCENT), "shutdown,");
-    reboot_to(reboot_item(s, LV_SYMBOL_WARNING, "Emergency download (EDL)",
+    reboot_to(reboot_item(c, LV_SYMBOL_POWER, "power off", "shut the phone down", C_ACCENT), "shutdown,");
+    reboot_to(reboot_item(card(s), LV_SYMBOL_WARNING, "emergency download (EDL)",
                           "Qualcomm 9008, for unbricking", C_RED), "reboot,edl");
     const char *slot = rb_get("slot", NULL);   /* A/B phones only (BOOT_AB in the device profile) */
     if (slot) {
         char t[64];
-        snprintf(t, sizeof t, "Active slot: %s", slot);
-        lv_obj_t *sb = reboot_item(s, LV_SYMBOL_SHUFFLE, t, "Switch with: bootctl set-active-boot-slot (Terminal)",
+        snprintf(t, sizeof t, "active slot: %s", slot);
+        lv_obj_t *sb = reboot_item(c, LV_SYMBOL_SHUFFLE, t, "switch with: bootctl set-active-boot-slot (Terminal)",
                                    C_ACCENT);
         on_tap(sb, SCR_TERMINAL);
     }

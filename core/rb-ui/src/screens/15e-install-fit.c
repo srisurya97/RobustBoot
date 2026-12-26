@@ -13,13 +13,13 @@ static uint64_t item_role_bytes(const char *id, const char *role) {   /* its par
 static void fit_bar(lv_obj_t *c, const char *what, uint64_t need, uint64_t room, uint32_t col) {
     char a[32], b[32], t[200];
     lv_obj_t *hr = row(c, 8);
-    text(hr, what, &lv_font_montserrat_20, C_TEXT);
+    text(hr, what, F_SMALL, C_TEXT);
     spacer(hr);
     rb_human_size(need, a, sizeof a);
     rb_human_size(room, b, sizeof b);
     bool fits = need <= room;
     snprintf(t, sizeof t, room ? "%s of %s" : "%s", a, b);
-    text(hr, t, &lv_font_montserrat_20, fits ? C_MUTED : C_RED);
+    text(hr, t, F_SMALL, fits ? C_MUTED : C_RED);
     lv_obj_t *bg = box(c, C_BG, 6);
     lv_obj_set_size(bg, LV_PCT(100), 22);
     lv_obj_set_style_pad_all(bg, 0, 0);
@@ -329,23 +329,23 @@ static void fit_card(lv_obj_t *s) {
     char t[400];
     bool isnew = inst_target >= nboots || !strcmp(BOOTS[inst_target].id, "new");
     if (isnew) {
-        text(c, "How it fits", &lv_font_montserrat_28, C_TEXT);
+        text(c, "how it fits", F_BIG, C_TEXT);
         wrap_text(c, "The new system gets its own partitions, planned below; nothing of the others is written.",
-                  &lv_font_montserrat_20, C_MUTED);
+                  F_SMALL, C_MUTED);
         return;
     }
     const boot_entry *b = &BOOTS[inst_target];
     inst_plan_make(&IP, inst_target);
-    snprintf(t, sizeof t, IP.replace ? "Replace %s" : "Install over %s", b->name);
-    text(c, t, &lv_font_montserrat_28, IP.replace ? C_AMBER : C_TEXT);
+    snprintf(t, sizeof t, IP.replace ? "replace %s" : "install over %s", b->name);
+    text(c, t, F_BIG, IP.replace ? C_AMBER : C_TEXT);
     uint32_t col = item_color(inst_target);
     if (!IP.repart) {
-        if (IP.need_sys) { snprintf(t, sizeof t, "System into %s", IP.sys[0] ? IP.sys : "-");
+        if (IP.need_sys) { snprintf(t, sizeof t, "system into %s", IP.sys[0] ? IP.sys : "-");
                            fit_bar(c, t, IP.need_sys, IP.room_sys, col); }
-        if (IP.need_data) { snprintf(t, sizeof t, "%s into %s", IP.zk == ZK_HYBRIS ? "Its files" : "Data",
+        if (IP.need_data) { snprintf(t, sizeof t, "%s into %s", IP.zk == ZK_HYBRIS ? "its files" : "data",
                                      IP.data[0] ? IP.data : "-");
                             fit_bar(c, t, IP.need_data, IP.room_data, col); }
-        if (IP.need_meta) { snprintf(t, sizeof t, "Metadata into %s", IP.meta[0] ? IP.meta : "-");
+        if (IP.need_meta) { snprintf(t, sizeof t, "metadata into %s", IP.meta[0] ? IP.meta : "-");
                             fit_bar(c, t, IP.need_meta, IP.room_meta, col); }
     } else {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Repartitioning: %s's partitions do not fit the zip. Removed:", b->name);
@@ -353,20 +353,20 @@ static void fit_card(lv_obj_t *s) {
         for (int i = 0; i < IP.ndels; i++) l += snprintf(t + l, sizeof t - l, " %s", IP.dels[i]);
         snprintf(t + l, sizeof t - l, ". Made in their space: system %llu MiB%s, data the rest.",
                  (unsigned long long)(IP.new_sys >> 20), IP.new_meta ? ", metadata 64 MiB" : "");
-        wrap_text(c, t, &lv_font_montserrat_20, C_AMBER);
-        fit_bar(c, "All of it", IP.need_tot, IP.room_tot, col);
+        wrap_text(c, t, F_SMALL, C_AMBER);
+        fit_bar(c, "all of it", IP.need_tot, IP.room_tot, col);
     }
     if (IP.zk == ZK_UT) {
         if (!IP.repart) {
             snprintf(t, sizeof t, "%s is made fresh (ext4) and Ubuntu Touch unpacked into it. Its recovery image is "
                      "never written: RobustBoot stays the recovery.", IP.sys);
-            wrap_text(c, t, &lv_font_montserrat_16, C_MUTED);
+            wrap_text(c, t, F_TINY, C_MUTED);
         }
-        flag_switch(c, "ADB (developer mode)", "On from the first start, also when locked: for a computer to reach it",
+        flag_switch(c, "ADB (developer mode)", "on from the first start, also when locked: for a computer to reach it",
                     &inst_adb);
     }
     if (IP.data[0] && !IP.repart) {   /* TWRP's wipe before installing, offered here */
-        snprintf(t, sizeof t, "Format %s first", IP.data);
+        snprintf(t, sizeof t, "format %s first", IP.data);
         char sub[160];
         const char *now = part_fs_of(IP.data);
         if (IP.zk == ZK_UT && strcmp(now, "ext4"))
@@ -385,15 +385,15 @@ static void fit_card(lv_obj_t *s) {
         flag_switch(c, t, sub[0] ? sub : NULL, &inst_fmt_data);
     }
     if (IP.own) {   /* TWRP's way, for this system alone: its partitions removed and made again for the zip */
-        snprintf(t, sizeof t, "Remake %s's partitions for this zip", b->name);
-        lv_obj_t *r = flag_switch(c, t, "All of its partitions are erased; the other systems are not touched",
+        snprintf(t, sizeof t, "remake %s's partitions for this zip", b->name);
+        lv_obj_t *r = flag_switch(c, t, "all of its partitions are erased; the other systems are not touched",
                                   &inst_remake);
         lv_obj_add_event_cb(lv_obj_get_child(r, -1), zw_toggle_redraw, LV_EVENT_VALUE_CHANGED, NULL);
     }
     if (IP.replace && IP.ok)
-        wrap_text(c, "Kept: firmware, shared partitions and this phone's identity.", &lv_font_montserrat_20, C_GREEN);
-    if (IP.warn[0]) wrap_text(c, IP.warn, &lv_font_montserrat_20, C_AMBER);
-    if (!IP.ok) wrap_text(c, IP.why, &lv_font_montserrat_20, C_RED);
+        wrap_text(c, "Kept: firmware, shared partitions and this phone's identity.", F_SMALL, C_GREEN);
+    if (IP.warn[0]) wrap_text(c, IP.warn, F_SMALL, C_AMBER);
+    if (!IP.ok) wrap_text(c, IP.why, F_SMALL, C_RED);
 }
 
 /* Multi-boot needs RobustBoot to start first: say so, and that installing it breaks nothing */
@@ -401,18 +401,18 @@ static void multiboot_gate(lv_obj_t *s) {
     lv_obj_t *g = card(s);
     lv_obj_set_style_border_width(g, 2, 0);
     lv_obj_set_style_border_color(g, lv_color_hex(C_ACCENT), 0);
-    text(g, "Multi-boot needs RobustBoot in boot", &lv_font_montserrat_28, C_TEXT);
+    text(g, "multi-boot needs RobustBoot in boot", F_BIG, C_TEXT);
     char t[400];
     snprintf(t, sizeof t, "Needed for the boot menu. Now %s starts directly.", data_os());
-    wrap_text(g, t, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(g, t, F_SMALL, C_MUTED);
     lv_obj_t *r = row(g, 12);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    text(r, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
+    text(r, LV_SYMBOL_OK, F_ROW, C_GREEN);
     snprintf(t, sizeof t, "%s's boot image is kept and starts from the menu. Uninstall any time.", data_os());
-    lv_obj_t *w = wrap_text(r, t, &lv_font_montserrat_20, C_TEXT);
+    lv_obj_t *w = wrap_text(r, t, F_SMALL, C_TEXT);
     lv_obj_set_flex_grow(w, 1);
     lv_obj_set_width(w, 1);
-    on_tap(button(g, LV_SYMBOL_DOWNLOAD "  Install RobustBoot to boot", C_ACCENT, 0xffffff, 76), SCR_RB_INSTALL);
+    on_tap(button(g, LV_SYMBOL_DOWNLOAD "  install RobustBoot to boot", C_ACCENT, 0xffffff, 76), SCR_RB_INSTALL);
 }
 
 

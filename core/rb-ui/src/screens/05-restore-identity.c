@@ -4,45 +4,48 @@
 static void check_row(lv_obj_t *parent, const char *what, const char *detail) {
     lv_obj_t *r = row(parent, 14);
     lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    text(r, LV_SYMBOL_OK, &lv_font_montserrat_24, C_GREEN);
+    text(r, LV_SYMBOL_OK, F_ROW, C_GREEN);
     lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
     lv_obj_set_style_bg_opa(col, LV_OPA_TRANSP, 0);   /* sits on a card or a dialog alike */
     lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(col, 1);
     lv_obj_set_width(col, 1);
-    text(col, what, &lv_font_montserrat_24, C_TEXT);
-    wrap_text(col, detail, &lv_font_montserrat_20, C_MUTED);
+    text(col, what, F_ROW, C_TEXT);
+    wrap_text(col, detail, F_SMALL, C_MUTED);
 }
 
 static lv_obj_t *small_button(lv_obj_t *parent, const char *s, uint32_t fg);
 
-/* Dangerous actions take a slide, not a tap */
-static lv_obj_t *slide_to(lv_obj_t *parent, const char *label) {
+/* Dangerous actions take a slide, not a tap. The knob says how much is at stake: red erases, amber writes where a wrong
+ * image does harm, the accent for the rest */
+static lv_obj_t *slide_to_as_is(lv_obj_t *parent, const char *label, uint32_t color) {
     lv_obj_t *sl = lv_slider_create(parent);
-    lv_obj_set_size(sl, LV_PCT(100), 76);
+    lv_obj_set_size(sl, LV_PCT(100), 112);
     lv_slider_set_range(sl, 0, 100);
-    lv_slider_set_value(sl, 8, LV_ANIM_OFF);
-    /* the track must differ from what is behind it: dark inside a dialog, card-coloured on a screen */
-    bool on_screen = lv_obj_get_screen(parent) == parent;
-    lv_obj_set_style_bg_color(sl, lv_color_hex(on_screen ? C_CARD2 : C_BG), LV_PART_MAIN);
+    lv_slider_set_value(sl, 0, LV_ANIM_OFF);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(lies_on(parent) ? C_BG : C_CARD2), LV_PART_MAIN);
     lv_obj_set_style_bg_opa(sl, LV_OPA_COVER, LV_PART_MAIN);
-    lv_obj_set_style_bg_color(sl, lv_color_hex(C_AMBER), LV_PART_INDICATOR);
-    lv_obj_set_style_bg_color(sl, lv_color_hex(0xffffff), LV_PART_KNOB);
-    lv_obj_set_style_radius(sl, 38, LV_PART_MAIN);
-    lv_obj_set_style_radius(sl, 38, LV_PART_INDICATOR);
-    lv_obj_set_style_pad_all(sl, -6, LV_PART_KNOB);   /* knob inside the track, not larger than it */
-    char t[96];
-    snprintf(t, sizeof t, "%s  " LV_SYMBOL_RIGHT, label);
-    lv_obj_center(text(sl, t, &lv_font_montserrat_24, C_MUTED));
+    lv_obj_set_style_radius(sl, R_TILE, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(sl, 64, LV_PART_MAIN);   /* half the knob and the edge: it stays inside at both ends */
+    lv_obj_set_style_bg_opa(sl, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(sl, 20, LV_PART_KNOB);
+    lv_obj_set_style_pad_ver(sl, -8, LV_PART_KNOB);
+    lv_obj_set_style_pad_hor(sl, 2, LV_PART_KNOB);
+    lv_obj_set_style_bg_color(sl, lv_color_hex(color), LV_PART_KNOB);
+    lv_obj_set_style_bg_image_src(sl, LV_SYMBOL_RIGHT, LV_PART_KNOB);
+    lv_obj_set_style_text_font(sl, F_BIG, LV_PART_KNOB);
+    lv_obj_set_style_text_color(sl, lv_color_hex(th_on(color)), LV_PART_KNOB);
+    lv_obj_align(text_as_is(sl, label, F_BIG, C_TEXT), LV_ALIGN_CENTER, 50, 0);
     return sl;
 }
+#define slide_to(parent, label, color) slide_to_as_is(parent, OWN(label), color)
 
 /* A slide pushed to the end runs fn; let go earlier and it springs back */
 static void slide_released(lv_event_t *e) {
     lv_obj_t *sl = lv_event_get_target(e);
     void (*fn)(void) = (void (*)(void))lv_event_get_user_data(e);
     if (lv_slider_get_value(sl) >= 92) fn();
-    else lv_slider_set_value(sl, 8, LV_ANIM_ON);
+    else lv_slider_set_value(sl, 0, LV_ANIM_ON);
 }
 static void slide_do(lv_obj_t *sl, void (*fn)(void)) {
     lv_obj_add_event_cb(sl, slide_released, LV_EVENT_RELEASED, (void *)fn);
@@ -70,13 +73,12 @@ static void log_tail(const char *path, long from, int lines, char *buf, size_t l
 static lv_obj_t *log_card(lv_obj_t *parent, const char *path, long from, int lines, lv_event_cb_t hide) {
     static char buf[6000];
     lv_obj_t *c = card(parent);
-    lv_obj_set_style_bg_color(c, lv_color_hex(0x0b0e13), 0);
-    lv_obj_t *h = row(c, 12);
-    text(h, LV_SYMBOL_LIST "  Log", &lv_font_montserrat_24, C_TEXT);
+        lv_obj_t *h = row(c, 12);
+    text(h, LV_SYMBOL_LIST "  log", F_ROW, C_TEXT);
     spacer(h);
-    if (hide) lv_obj_add_event_cb(small_button(h, "Hide", C_MUTED), hide, LV_EVENT_CLICKED, NULL);
+    if (hide) lv_obj_add_event_cb(small_button(h, "hide", C_MUTED), hide, LV_EVENT_CLICKED, NULL);
     log_tail(path, from, lines, buf, sizeof buf);
-    wrap_text(c, buf[0] ? buf : "(nothing yet)", &lv_font_montserrat_16, C_MUTED);
+    wrap_text(c, buf[0] ? buf : "(nothing yet)", F_LOG, C_MUTED);
     return c;
 }
 
@@ -188,31 +190,23 @@ static void restore_parts(bool adv) {
 static void restore_go(void) { restore_parts(false); }
 static void adv_restore_go(void) { restore_parts(true); }
 
-/* A dialog over the screen it came from (dimmed): checks, then a slide instead of a tap */
+static lv_obj_t *sheet_over(lv_obj_t *s, int close_to);
+/* A sheet over the screen it came from (dimmed): checks, then a slide instead of a tap */
 static lv_obj_t *confirm_dialog(lv_obj_t *s, const char *title, const char *body, const char *geometry, int cancel,
                                 void (*go)(void)) {
-    lv_obj_t *dim = box(s, 0x000000, 0);
-    lv_obj_set_ignore_layout(dim, true);
-    lv_obj_set_style_bg_opa(dim, LV_OPA_70, 0);
-    lv_obj_set_size(dim, W, H);
-    lv_obj_set_pos(dim, -PAD, -lv_obj_get_style_pad_top(s, 0));   /* a scrolling screen has more room at its top */
-
-    lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
-    lv_obj_set_size(d, W - 2 * PAD, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(d, 26, 0);
-    lv_obj_align(d, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_t *d = sheet_over(s, cancel);
 
     lv_obj_t *h = row(d, 14);
-    text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_AMBER);
-    text(h, title, &lv_font_montserrat_36, C_TEXT);
-    wrap_text(d, body, &lv_font_montserrat_20, C_MUTED);
-    text(d, "Checked while restoring:", &lv_font_montserrat_20, C_MUTED);
-    check_row(d, "Images intact", "sha256 checked before writing");
-    check_row(d, "Fits", geometry);
-    check_row(d, "Read-back", "Each partition read back and compared");
+    text(h, LV_SYMBOL_WARNING, F_HEAD, C_AMBER);
+    text(h, title, F_HEAD, C_TEXT);
+    wrap_text(d, body, F_SMALL, C_MUTED);
+    text(d, "checked while restoring:", F_SMALL, C_MUTED);
+    check_row(d, "images intact", "sha256 checked before writing");
+    check_row(d, "fits", geometry);
+    check_row(d, "read-back", "each partition read back and compared");
 
-    if (go) slide_do(slide_to(d, "Slide to restore"), go);
-    on_tap(button(d, "Cancel", C_CARD, C_TEXT, 76), cancel);
+    if (go) slide_do(slide_to(d, "slide to restore", C_AMBER), go);
+    on_tap(button(d, "cancel", C_CARD2, C_TEXT, 88), cancel);
     return s;
 }
 
@@ -222,7 +216,7 @@ static lv_obj_t *build_restore_confirm(void) {
     char t[96], b[460];
     int n = 0;
     for (int i = 0; i < M->nparts; i++) n += M->parts[i].cls == RB_PART_NORMAL && !rs_off[i];
-    snprintf(t, sizeof t, "Restore %d partitions?", n);
+    snprintf(t, sizeof t, "restore %d partitions?", n);
     const snapshot *p = nsnaps ? &SNAPS[sel_snap < nsnaps ? sel_snap : 0] : NULL;
     int o = snprintf(b, sizeof b, "Replaced with snapshot %s (%s).", p ? p->id : "-", p ? p->where : "-");
     char f[300], lock[24] = "";   /* rb-do.sh backup notes the screen lock userdata had */
@@ -232,7 +226,7 @@ static lv_obj_t *build_restore_confirm(void) {
     if (data && !rb_read_line(f, lock, sizeof lock))
         snprintf(b + o, sizeof b - (size_t)o, "\nIts Android has a %s. If the phone was reset, or another Android was started for "
                  "the first time since, the security chip refuses it and you cannot unlock.", lock);
-    return confirm_dialog(s, t, b, "Each image is no bigger than its partition", SCR_SNAPSHOT, n ? restore_go : NULL);
+    return confirm_dialog(s, t, b, "each image is no bigger than its partition", SCR_SNAPSHOT, n ? restore_go : NULL);
 }
 
 static lv_obj_t *build_adv_confirm(void) {
@@ -244,11 +238,11 @@ static lv_obj_t *build_adv_confirm(void) {
             snprintf(names + l, sizeof names - l, "%s%s", n ? ", " : "", M->parts[i].name);
             n++;
         }
-    if (n == 1) snprintf(t, sizeof t, "Restore %s?", names);
-    else if (n > 1) snprintf(t, sizeof t, "Restore %d critical partitions?", n);
-    else snprintf(t, sizeof t, "Nothing chosen");
+    if (n == 1) snprintf(t, sizeof t, "restore %s?", names);
+    else if (n > 1) snprintf(t, sizeof t, "restore %d critical partitions?", n);
+    else snprintf(t, sizeof t, "nothing chosen");
     snprintf(b, sizeof b, n ? "%s: this phone's IMEI, calibration and keys. Only from its own snapshot."
                             : "Tick the critical partitions to restore first.%s", names);
-    return confirm_dialog(build_adv_restore(), t, b, "Each image is no bigger than its partition", SCR_ADV_RESTORE,
+    return confirm_dialog(build_adv_restore(), t, b, "each image is no bigger than its partition", SCR_ADV_RESTORE,
                           n ? adv_restore_go : NULL);
 }
