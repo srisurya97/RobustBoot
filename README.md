@@ -8,7 +8,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 | Phone | RobustBoot with Linux 7.4 | with Android's 4.19 kernel |
 |---|---|---|
 | Xiaomi Redmi 4X (`xiaomi/santoni`) | tested on one phone | tested on one phone |
-| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | touch fix since 0.6.2, not tried on the phone yet | tried by testers; 0.6.2 and later not yet |
+| Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | tested up to 0.7.1: screen and touch work | tested by testers |
 | the family's other phones: rolex, riva, ugglite, land, prada (`xiaomi/msm89x7`) | no | general profile since 0.7.1, not tried on a phone yet |
 
 **It is a test version, for unlocked phones, at your own risk.** Back up first.
@@ -42,7 +42,7 @@ phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from it
 | SD card | the card slot (Qualcomm kernels add it after `/sys/kernel/sdhci_msm/add_host`) | `STORAGE_SD` | ✅ | 📄 |
 | Display | a framebuffer (`/dev/fb0`, double buffered), its pixel format; blank/unblank | `DISPLAY_BACKEND`, `DISPLAY_DEVICE`, `DISPLAY_PIXEL_FORMAT` | ✅ 720×1280 RGBX | ✅ (tester) |
 | Brightness | an LED class device for the backlight; optionally the LED that really drives the panel | `DISPLAY_BRIGHTNESS_PATH`, `DISPLAY_MAX_BRIGHTNESS`, `DISPLAY_BACKLIGHT_LED` | ✅ lcd-backlight + wled | 📄 lcd-backlight (DSI commands) |
-| Touchscreen | an evdev multitouch device (ABS_MT_POSITION_X/Y, INPUT_PROP_DIRECT); found by name, else any direct-touch device | `INPUT_TOUCH_NAME`, `INPUT_IGNORE` | ✅ fts_ts-mi8937 | goodix-ts or fts: ✅ on 4.19 (tester); 7.4: fix in 0.6.2, to confirm |
+| Touchscreen | an evdev multitouch device (ABS_MT_POSITION_X/Y, INPUT_PROP_DIRECT); found by name, else any direct-touch device | `INPUT_TOUCH_NAME`, `INPUT_IGNORE` | ✅ fts_ts-mi8937 | goodix-ts or fts: ✅ on 4.19 (tester); ✅ on 7.4 (tester, 0.7.1) |
 | Keys | Volume Up/Down and Power as input devices (menu without touch, power-up keys) | `INPUT_KEYS_NAMES` | ✅ qpnp_pon, gpio_keys | 📄 |
 | USB to a computer | a USB device controller (UDC) with configfs gadgets and FunctionFS: adb | kernel: `USB_CONFIGFS_F_FS` | ✅ msm_hsusb | 📄 |
 | USB host (OTG) | USB keyboard and mouse, USB drives | kernel: `USB_HID`, `HIDRAW`, `USB_STORAGE`; `STORAGE_USB` | ✅ USB stick (7.4) | 📄 |

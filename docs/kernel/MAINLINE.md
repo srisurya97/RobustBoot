@@ -13,7 +13,7 @@ docs/workflow/GIT-FLOW.md.
 | Phone | State, 2026-12-25 |
 |---|---|
 | Redmi 4X (santoni) | everything RobustBoot offers works, tried on one phone |
-| Redmi Note 5A Prime / Y1 (ugg) | a tester reported touch not working. 0.6.2 finds out which of the two touch chips is fitted; **not tried on that phone yet** |
+| Redmi Note 5A Prime / Y1 (ugg) | tested up to 0.7.1 by a tester: screen and touch work. Since 0.6.2 it finds out which of the two touch chips is fitted |
 
 What the whole phone can do on this kernel, beyond RobustBoot: docs/kernel/WORK-LIST.md.
 
