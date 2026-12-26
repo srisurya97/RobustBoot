@@ -134,14 +134,6 @@ static lv_obj_t *build_accent(void) {
         text(b, ACCENTS[i].name, F_TINY, i == now ? C_TEXT : C_MUTED);
         lv_obj_add_event_cb(b, accent_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    lv_obj_t *p = card(s), *r = row(p, 14);   /* how it looks at work; these only show */
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *b = button(r, i ? "other" : "chosen", i ? C_CARD2 : C_ACCENT, i ? C_TEXT : 0xffffff, 88);
-        lv_obj_set_width(b, 1);
-        lv_obj_set_flex_grow(b, 1);
-        lv_obj_set_clickable(b, false);
-    }
-    bar(p, 60, C_ACCENT, 10);
     return s;
 }
 
