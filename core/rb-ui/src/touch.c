@@ -83,6 +83,7 @@ report:;
     d->point.y = scale(t->y, t->min_y, t->max_y, lv_display_get_original_vertical_resolution(disp));
     if (t->down) { t->px = t->x; t->py = t->y; }
     d->state = t->down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (lv_indev_get_read_timer(in)) lv_timer_set_period(lv_indev_get_read_timer(in), t->down || lv_indev_get_scroll_obj(in) ? 16 : 33);   /* idle: 30 looks a second */
 }
 
 lv_indev_t *rb_touch_create(const char *dev) {

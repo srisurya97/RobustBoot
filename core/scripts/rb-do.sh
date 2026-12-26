@@ -23,7 +23,7 @@
 #                                                      format with the filesystem it has (raw: zeros, small ones only)
 #   rb-do.sh wipe dalvik                               the ART cache (/data/dalvik-cache, /cache/dalvik-cache)
 #   rb-do.sh save-logs <folder> [rb] [kernel] [logcat] [pstore]
-#   rb-do.sh module <folder> on|off|remove | modules-off <modules folder>   Magisk's own flag files
+#   rb-do.sh addon-add <zip> <place> | addon <folder> on|off|remove    add-ons of RobustBoot itself (docs/design/ADDONS.md)
 #   rb-do.sh extract <archive> | zip <file or folder> | checksum <file>     on a storage, beside the original
 #   rb-do.sh delete-file <path>                        a file or folder on a storage (SD card, USB, internal)
 # install reads: RB_ITEM_ID (the boot item it goes over), RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's
@@ -202,7 +202,7 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
 sha_of_dev() { sha_first "$1" "$2"; }
 
 # The operations, by topic (rb-do.d/<topic>.sh; they share the helpers above and each other's)
-for part_ in wipe-flash backup install boot partitions install-item install-zip ubuntu-touch delete mount resize logs-modules unlock files archives; do
+for part_ in wipe-flash backup install boot partitions install-item install-zip ubuntu-touch delete mount resize logs-modules unlock files archives addons; do
     . /system/bin/rb-do.d/$part_.sh || { fail "RobustBoot is damaged: rb-do.d/$part_.sh is missing"; }
 done
 
@@ -256,7 +256,7 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|extract|zip|checksum|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|extract|zip|checksum|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd|addon-add|addon) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
     flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
@@ -303,8 +303,8 @@ grow) op_grow "$1" ;;
 resize-part) [ $# = 3 ] || fail "usage: resize-part <partition> <bytes> <keep|filesystem>"; op_resize_part "$@" ;;
 wipe-part) op_wipe_part "$1" ;;
 save-logs) op_save_logs "$@" ;;
-module) op_module "$1" "$2" ;;
-modules-off) op_modules_off "$1" ;;
+addon-add) [ $# = 2 ] || fail "usage: addon-add <zip> <place>"; op_addon_add "$1" "$2" ;;
+addon) [ $# = 2 ] || fail "usage: addon <folder> on|off|remove"; op_addon "$1" "$2" ;;
 delete-file) op_delete_file "$1" ;;
 delete-list) op_delete_list ;;
 rb-uninstall-boot) op_rb_uninstall_boot "$1" ;;

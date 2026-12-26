@@ -2,10 +2,10 @@
 # RobustBoot's operations on a simulated phone: a finished image's own ramdisk in a container, a loop disk with the phone's
 # partitions. It finds script mistakes without a phone; the screens, touch, Wi-Fi and the unlock it cannot test. Run it
 # before every image goes to a phone.
-#   tools/sim/run.sh <image> <vendor/codename> [ops|fastboot]      both without a name; the whole output in ../build/sim-<name>.txt
+#   tools/sim/run.sh <image> <vendor/codename> [ops|fastboot|addons]      all without a name; the whole output in ../build/sim-<name>.txt
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-IMG=${1:?image} DEV=${2:?vendor/codename}; WHAT=${3:-ops fastboot}
+IMG=${1:?image} DEV=${2:?vendor/codename}; WHAT=${3:-ops fastboot addons}
 [ -f "devices/$DEV/device.env" ] || { echo "no device $DEV"; exit 1; }
 B=$(cd ../build && pwd); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; bad=0
 python3 -I - "$IMG" "$T/ramdisk.cpio" <<'P'
@@ -14,9 +14,10 @@ d = open(sys.argv[1], 'rb').read()
 ks, _, rs = struct.unpack('<III', d[8:20]); p = struct.unpack('<I', d[36:40])[0]; k = (ks + p - 1) // p
 open(sys.argv[2], 'wb').write(gzip.decompress(d[p * (1 + k):p * (1 + k) + rs]))
 P
+[ -z "${SIM_ADDON:-}" ] || cp "$SIM_ADDON" "$T/addon.zip"
 for w in $WHAT; do
     # its volume keeps loop disks off the container's overlay; everything in it is made anew
-    docker run --rm --privileged -v rb-sim:/v -v "$T:/s:ro" -v "$PWD/tools/sim:/sim:ro" -e SIM_DEVICE="${DEV##*/}" robustboot-kernel:1 bash -c '
+    docker run --rm --privileged --cgroupns=host -v rb-sim:/v -v "$T:/s:ro" -v "$PWD/tools/sim:/sim:ro" -e SIM_DEVICE="${DEV##*/}" robustboot-kernel:1 bash -c '
         rm -rf /v/root.* /v/sim.*; d=$(mktemp -d /v/root.XXXX); (cd $d; cpio -idm --quiet < /s/ramdisk.cpio); echo $d > /v/current
         apt-get update -qq && apt-get install -y -qq gdisk e2fsprogs fastboot android-sdk-libsparse-utils >/dev/null 2>&1; bash /sim/'$w'.sh' > "$B/sim-$w.txt" 2>&1 || true
     ok=$(grep -c '^ok ' "$B/sim-$w.txt" || true); no=$(grep -c '^FAIL' "$B/sim-$w.txt" || true)

@@ -159,7 +159,7 @@ static lv_obj_t *build_add(void) {
     if (!rb_in_boot()) { multiboot_gate(s); return s; }
     lv_obj_t *c = card(s);
     text(c, q ? "which zip after it?" : "which system?", F_BIG, C_TEXT);
-    wrap_text(c, q ? "It runs after the system's zip, into the same partitions: GApps, Magisk, add-ons."
+    wrap_text(c, q ? "It runs after the system's zip, into the same partitions: GApps and other additions."
                    : "Its install package: an Android or Sailfish OS zip, or Ubuntu Touch's files (all in one folder).",
               F_SMALL, C_MUTED);
     add_scan();

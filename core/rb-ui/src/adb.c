@@ -104,6 +104,17 @@ static void fw_clear(void) {
     IPT("::", "-F", "rb_adb");
 }
 
+/* while an add-on that may use the network runs: nothing on the phone itself reaches adb, which would let it be root */
+void rb_adb_guard(bool on) {
+    static const char *const A[2] = {"0.0.0.0", "::"};
+    char p[8];
+    snprintf(p, sizeof p, "%d", listen_port ? listen_port : 5555);
+    for (int i = 0; i < 2; i++) {
+        if (IPT(A[i], "-F", "rb_addon") && on && (IPT(A[i], "-N", "rb_addon") || IPT(A[i], "-I", "INPUT", "-j", "rb_addon"))) { fprintf(stderr, "rb-adb: no guard\n"); continue; }
+        if (on && IPT(A[i], "-A", "rb_addon", "-i", "lo", "-p", "tcp", "--dport", p, "-j", "DROP")) fprintf(stderr, "rb-adb: no guard\n");
+    }
+}
+
 /* localhost has two addresses; a computer coming through `adb forward` uses either, so they are one entry */
 static bool is_loop(const char *a) { return !strcmp(a, "127.0.0.1") || !strcmp(a, "::1"); }
 

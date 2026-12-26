@@ -20,6 +20,7 @@ Web page: https://srisurya97.github.io/RobustBoot
 - **Unlock** Android's encrypted storage with its PIN, pattern or password
 - **Files**: copy, move, rename, delete; SD card, USB drives, NTFS; view text, look into archives,
   extract, zip
+- **Add-ons**, installed from a zip and run in a sandbox: a browser with downloads is the first; see docs/design/ADDONS.md
 - **adb** over USB and Wi-Fi with a root shell: push and pull, sideload, a list of connected computers with blocking
 - **From a computer**: fastbootd (partitions inside super too), the phone's screen in a browser, the SD card as a USB drive
 - **A write guard**: bootloader, TrustZone and the phone's identity (IMEI, calibration) are read-only in the kernel, for

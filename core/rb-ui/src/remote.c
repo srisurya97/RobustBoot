@@ -71,7 +71,6 @@ static void key(int k) {
     if (k == 27 || (!rb_ui_type((uint32_t)k) && k == 8)) rb_ui_back();
 }
 static void read_cb(lv_indev_t *in, lv_indev_data_t *d) {
-    (void)in;
     static int x, y, down;
     int keys[QN], nk = 0;
     pthread_mutex_lock(&q_lock);
@@ -86,6 +85,7 @@ static void read_cb(lv_indev_t *in, lv_indev_data_t *d) {
     d->point.x = x;
     d->point.y = y;
     d->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+    if (lv_indev_get_read_timer(in)) lv_timer_set_period(lv_indev_get_read_timer(in), down || lv_indev_get_scroll_obj(in) ? 16 : 33);   /* idle: 30 looks a second */
 }
 static void drawn_cb(lv_event_t *e) { (void)e; atomic_fetch_add(&drawn, 1); }
 
@@ -226,6 +226,22 @@ bye:
     close(s);
     return NULL;
 }
+/* an add-on (its own user ids, core/rb-addon) is not to press RobustBoot's buttons: whose connection is it? */
+static bool from_addon(int s) {
+    struct sockaddr_in6 a;
+    socklen_t n = sizeof a;
+    if (getpeername(s, (struct sockaddr *)&a, &n)) return true;
+    unsigned port = ntohs(a.sin6_family == AF_INET6 ? a.sin6_port : ((struct sockaddr_in *)&a)->sin_port), at, uid;
+    bool found = false;
+    for (int i = 0; i < 2; i++) {
+        char l[300];
+        FILE *f = fopen(i ? "/proc/net/tcp6" : "/proc/net/tcp", "re");
+        while (f && fgets(l, sizeof l, f))
+            if (sscanf(l, "%*d: %*[0-9A-Fa-f]:%x %*s %*s %*s %*s %*s %u", &at, &uid) == 2 && at == port && uid >= 0x10000000u && uid < 0x20000000u) found = true;
+        if (f) fclose(f);
+    }
+    return found;
+}
 static void *listener(void *arg) {
     int l = (int)(intptr_t)arg;
     pthread_attr_t at;
@@ -235,6 +251,7 @@ static void *listener(void *arg) {
     for (;;) {
         int s = accept4(l, NULL, NULL, SOCK_CLOEXEC);
         if (s < 0) { usleep(200000); continue; }
+        if (from_addon(s)) { close(s); continue; }
         int one = 1;
         struct timeval tv = {.tv_sec = 60};
         setsockopt(s, IPPROTO_TCP, 1 /* TCP_NODELAY */, &one, sizeof one);

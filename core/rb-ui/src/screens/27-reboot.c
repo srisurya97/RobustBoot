@@ -1,10 +1,13 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Reboot ---------- */
 
+static void addon_release(bool end);
+static bool addon_loading(void);
 /* Reboot targets go to init's sys.powerctl. Previews do nothing. */
 static void reboot_cb(lv_event_t *e) {
     const char *how = lv_event_get_user_data(e);
     if (!live) return;
+    addon_release(true);
     sync();
     char cmd[96];
     snprintf(cmd, sizeof cmd, "setprop sys.powerctl '%s'", how);
@@ -78,6 +81,7 @@ static lv_obj_t *build_fastboot(void) {
 static lv_obj_t *build_reboot(void) {
     lv_obj_t *s = scroll_screen("reboot", SCR_HOME);
     char t[160];
+    if (addon_loading()) boot_note(s, C_AMBER, "a download is running", "a restart stops it; it can go on later", "show", SCR_ADDON);
     lv_obj_t *c = card(s);
     if (rb_in_boot()) {
         /* the systems are boot items: name the default, start it directly */

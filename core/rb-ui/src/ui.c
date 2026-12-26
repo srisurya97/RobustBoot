@@ -3,6 +3,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE   /* nftw */
 #endif
+#include "lines.h"
 #include "ui.h"
 #include "ostypes.h"
 #include <signal.h>
@@ -13,6 +14,10 @@
 #include <sys/statvfs.h>
 #include <sys/xattr.h>
 #include <ftw.h>
+#include <errno.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include "src/misc/cache/instance/lv_image_cache.h"
 #include <sys/wait.h>
 #include <dirent.h>
 #include "touch.h"
@@ -23,7 +28,6 @@
 #include "adb.h"
 #include "model.h"
 #include "storage.h"
-#include "modules.h"
 #include "disks.h"
 #include <fcntl.h>
 #include <stdlib.h>
@@ -77,8 +81,8 @@ static int nstor;
 #include "screens/22-wifi.c"
 #include "screens/23-about.c"
 #include "screens/24-install-from.c"
-#include "screens/25-modules.c"
 #include "screens/26-adb.c"
 #include "screens/27-reboot.c"
+#include "screens/27b-addon.c"
 #include "screens/28-registry.c"
 #include "screens/29-keys.c"

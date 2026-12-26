@@ -34,9 +34,9 @@ static lv_obj_t *build_install_from(void) {
                C_ACCENT, SCR_SIDELOAD);
     lv_obj_t *k = card(s);
     text(k, "what can be installed", F_BIG, C_TEXT);
-    const char *kinds[][2] = {
+    const char *kinds[3][2] = {
         {LV_SYMBOL_DOWNLOAD, "ROMs, GApps and other installer zips"},
-        {LV_SYMBOL_GPS, "Magisk, and Magisk modules (recognised inside the zip)"},
+        {RB_SYMBOL_ADDON, "add-ons for RobustBoot, such as a browser (recognised inside the zip)"},
         {LV_SYMBOL_DRIVE, ".img files, flashed to a partition you choose"},
     };
     for (int i = 0; i < 3; i++) {
