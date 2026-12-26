@@ -76,6 +76,20 @@ c "  the boot item" 'grep -qx "kind=linux" $IT/small-linux/item && grep -qx "use
 lin touch /tmp/lr/mine; sed -i '/^new=\|^disk=/d; s/^name=.*/name=Again/' /tmp/planl
 WANT=no t "the same item without being asked to replace it: refused" $D install-zip /tmp/planl
 RB_REPLACE=1 t "install it over the old one" $D install-zip /tmp/planl; c "  the old files are gone, the new name is there" 'lin [ ! -e /tmp/lr/mine ] && grep -qx "name=Again" $IT/small-linux/item'
+# /sdcard: the internal storage, mounted there as long as /data is
+UD=$(readlink -f $BY/userdata); umount /data 2>/dev/null; mount -t tmpfs -o ro tmpfs /sdcard; mkdir -p /data
+c "/sdcard: closed, nothing can be written there" '! touch /sdcard/x'
+mkfs.ext4 -qF $UD 2>/dev/null || mke2fs -qF -t ext4 $UD; mount -t ext4 $UD /data
+t "  an operation with /data open, no Android has made its folder yet" $D can-write cust; c "  /sdcard is /data's top" 'touch /sdcard/top && [ -e /data/top ]'
+mkdir -p /data/media/0; t "  now with Android's folder" $D can-write cust
+c "  /sdcard is the internal storage, mounted once" 'echo hi > /sdcard/a.txt && [ "$(cat /data/media/0/a.txt)" = hi ] && [ ! -e /sdcard/top ] && [ $(grep -c " /sdcard " /proc/mounts) = 2 ]'
+t "  checksum of /sdcard/a.txt" $D checksum /sdcard/a.txt
+WANT=no t "  backup of userdata onto itself by /sdcard: refused" $D backup /sdcard/bk userdata
+t "  backup of cust to /sdcard" $D backup /sdcard/bk cust; c "  it is there" '[ -s /data/media/0/bk/SHA256SUMS ]'; WANT=no t "  restore of userdata from itself: refused" $D restore /sdcard/bk userdata
+rm -rf /data/media/0/bk; t "  backup of userdata, with both mounts" $D backup $SD/bkud userdata; rm -rf $SD/bkud; c "  still writable" 'timeout 5 touch /sdcard/b'
+cp /tmp/lx.zip /sdcard/lx.zip; sed 's#^zip=.*#zip=/sdcard/lx.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "  install a system from /sdcard" $D install-zip /tmp/pland
+[ -f /tmp/t.zip ] && cp /tmp/t.zip /sdcard/t.zip && t "  install a zip from /sdcard" $D install /sdcard/t.zip
+t "  unmount userdata" $D unmount userdata; c "  both are gone" '! grep -q " /data " /proc/mounts && ! touch /sdcard/x && [ $(grep -c " /sdcard " /proc/mounts) = 1 ]'
 mkdir -p /data; grep -q " /data " /proc/mounts || { mount -t tmpfs none /data; dm=1; }; mkdir -p /data/media/0; cp /tmp/lx.zip "/data/media/0/my linux.zip"
 sed 's#^zip=.*#zip=/data/media/0/my linux.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "install it from the internal storage (/data is hidden from the installer)" $D install-zip /tmp/pland
 c "  the zip is still there" 'cmp -s /tmp/lx.zip "/data/media/0/my linux.zip"'; rm -f "/data/media/0/my linux.zip"; [ -n "$dm" ] && umount /data

@@ -160,6 +160,7 @@ done
 q=""
 for a in $p; do
     m=$a; [ -b "$a" ] && { m=$($BB awk -v d="$($BB readlink -f "$a")" '$1 == d {print $2; exit}' /proc/mounts); m=${m:-$a}; }
+    [ "$m" = /data ] && ! kept /data && $BB umount /sdcard 2>/dev/null   # /data's file system once more: it would stay in use
     if kept "$($BB readlink -f "$m" || echo "$m")"; then no=1; echo "umount: $a stays (RobustBoot runs on it)" >&2; else q="$q $a"; fi
 done
 [ -n "$q" ] || exit $no
@@ -348,7 +349,7 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         # what it never needs is detached: cgroups, apex, linkerconfig, pstore, binder, firmware, two /mnt tmpfs,
         # and /data (the phone's userdata: a zip that finds /data mounted would use it instead of its own).
         trim="/dev/blkio /dev/cg2_bpf /dev/cpuctl /acct /dev/cpuset /dev/memcg /dev/stune /apex /linkerconfig"
-        trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /data"
+        trim="$trim /mnt/installer /mnt/androidwritable /config /sys/fs/pstore /dev/binderfs /firmware /sdcard /data"
         # A zip on the internal storage lies in /data: the installer gets that one file, read-only, at another place
         case "$(readlink -f "$1")" in
         /data/*)

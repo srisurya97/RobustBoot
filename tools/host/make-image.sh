@@ -105,9 +105,8 @@ ln -sf /rb/bin/busybox "$R/sbin/sh"
 # 2. init: busybox init as PID 1, with RobustBoot's inittab and start scripts (core/init)
 ln -sf /rb/bin/busybox "$R/init"
 ln -sf /system/etc "$R/etc"
-# /sdcard: the internal storage, as on Android (adb push file /sdcard/). While it is locked the link leads nowhere, and a
-# push fails instead of landing in memory
-[ -z "${STORAGE_INTERNAL:-}" ] || ln -s "$STORAGE_INTERNAL" "$R/sdcard"
+# /sdcard: the internal storage is mounted there while /data is open (rb-do.sh sdcard_follow)
+[ -z "${STORAGE_INTERNAL:-}" ] || mkdir -p "$R/sdcard"
 cp core/init/inittab "$R/system/etc/inittab"
 cp core/init/rb-init.sh core/init/rb-hotplug.sh core/init/rb-adbd.sh "$R/rb/init/"
 chmod 755 "$R"/rb/init/*.sh

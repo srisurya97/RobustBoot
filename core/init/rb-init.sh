@@ -14,6 +14,9 @@ $B mount -t tmpfs -o mode=0755 tmpfs /mnt
 $B mount -t configfs configfs /config 2>/dev/null
 $B mount -t pstore pstore /sys/fs/pstore 2>/dev/null
 $B mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+# Under the internal storage's mount (rb-do.sh sdcard_follow): while /data is closed, a push there fails instead of
+# landing in memory
+[ -d /sdcard ] && $B mount -t tmpfs -o ro,mode=0755 tmpfs /sdcard
 echo "[$($B cut -d' ' -f1 /proc/uptime)] RobustBoot init" > /tmp/rb-init.log
 exec >> /tmp/rb-init.log 2>&1
 # Android paths the scripts, the device's fstab and zip installers use
