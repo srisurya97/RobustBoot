@@ -88,6 +88,8 @@ WANT=no t "  backup of userdata onto itself by /sdcard: refused" $D backup /sdca
 t "  backup of cust to /sdcard" $D backup /sdcard/bk cust; c "  it is there" '[ -s /data/media/0/bk/SHA256SUMS ]'; WANT=no t "  restore of userdata from itself: refused" $D restore /sdcard/bk userdata
 rm -rf /data/media/0/bk; t "  backup of userdata, with both mounts" $D backup $SD/bkud userdata; rm -rf $SD/bkud; c "  still writable" 'timeout 5 touch /sdcard/b'
 cp /tmp/lx.zip /sdcard/lx.zip; sed 's#^zip=.*#zip=/sdcard/lx.zip#' /tmp/planl > /tmp/pland; RB_REPLACE=1 t "  install a system from /sdcard" $D install-zip /tmp/pland
+mkdir /data/app; touch /data/app/x; t "  a file elsewhere in /data can be deleted too" $D delete-file /data/app/x; c "  gone" '[ ! -e /data/app/x ]'; WANT=no t "  one outside of any storage: refused" $D delete-file /rb/device.env
+c "  the model lists all of /data" 'sh /system/bin/rb-model.sh 2>/dev/null | grep -qx "storage=Data|/data|data"'
 [ -f /tmp/t.zip ] && cp /tmp/t.zip /sdcard/t.zip && t "  install a zip from /sdcard" $D install /sdcard/t.zip
 t "  unmount userdata" $D unmount userdata; c "  both are gone" '! grep -q " /data " /proc/mounts && ! touch /sdcard/x && [ $(grep -c " /sdcard " /proc/mounts) = 1 ]'
 mkdir -p /data; grep -q " /data " /proc/mounts || { mount -t tmpfs none /data; dm=1; }; mkdir -p /data/media/0; cp /tmp/lx.zip "/data/media/0/my linux.zip"

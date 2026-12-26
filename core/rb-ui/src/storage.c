@@ -44,6 +44,8 @@ int rb_storage_load(rb_storage *out, int max) {
         memset(s, 0, sizeof *s);
         if (sscanf(v, "%31[^|]|%255[^|]|%11[^|]|%15[^|]", s->name, s->path, s->kind, fs_shown) < 3) continue;
         struct stat st;
+        /* "data": all of userdata. Before a system has made its folder there, internal storage is just that */
+        if (!strcmp(s->kind, "data") && (stat("/data/media/0", &st) || (find_mount(s), !s->mounted))) continue;
         /* internal: /data/media/0 is made by a system at its first start; before that, /data itself (its top
          * folder is safe to use: only the folders that system makes are encrypted) */
         if (!strcmp(s->kind, "internal") && stat(s->path, &st) != 0 && !strncmp(s->path, "/data/", 6)) {

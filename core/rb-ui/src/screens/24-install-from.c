@@ -9,7 +9,7 @@ static lv_obj_t *build_install_from(void) {
     char t[160], fr[32];
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
-        if (!strcmp(st->kind, "pc")) continue;   /* below: From a computer */
+        if (!strcmp(st->kind, "pc") || !strcmp(st->kind, "data")) continue;   /* below: From a computer */
         lv_obj_t *r = row(c, 14);
         lv_obj_set_style_pad_ver(r, 8, 0);
         text(r, storage_symbol(st->kind), &lv_font_montserrat_28, st->mounted ? C_ACCENT : C_MUTED);

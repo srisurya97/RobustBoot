@@ -87,6 +87,7 @@ static lv_obj_t *build_storage(void) {
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
         if (!strcmp(st->kind, "pc")) continue;   /* the folder a computer sends zips to (Install > From a computer) */
+        if (!strcmp(st->kind, "data")) continue;   /* a button of internal storage, below */
         lv_obj_t *c = card(s);
         lv_obj_t *r = row(c, 14);
         text(r, storage_symbol(st->kind), &lv_font_montserrat_36, st->mounted ? C_ACCENT : C_MUTED);
@@ -136,6 +137,12 @@ static lv_obj_t *build_storage(void) {
                 lv_obj_set_flex_grow(b, 1);
                 on_pick(b, SCR_FILES, &open_stor, k);
             }
+            for (int d = 0; d < nstor && st->mounted && !strcmp(st->kind, "internal"); d++)
+                if (!strcmp(STOR[d].kind, "data")) {
+                    lv_obj_t *b = button(br, LV_SYMBOL_DRIVE "  All of /data", C_CARD2, C_TEXT, 68);
+                    lv_obj_set_flex_grow(b, 1);
+                    on_pick(b, SCR_FILES, &open_stor, d);
+                }
             if (locked) {
                 lv_obj_t *u = button(br, LV_SYMBOL_EYE_OPEN "  Unlock", C_ACCENT, 0xffffff, 68);
                 lv_obj_set_flex_grow(u, 1);

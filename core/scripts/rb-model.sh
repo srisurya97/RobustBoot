@@ -167,6 +167,7 @@ fi
 for k in internal:$STORAGE_INTERNAL:Internal\ storage sd:$STORAGE_SD:SD\ card usb:$STORAGE_USB:USB\ drive; do
     kind=${k%%:*}; r=${k#*:}; path=${r%%:*}; name=${r#*:}
     echo "storage=$name|$path|$kind"
+    [ -n "$path" ] && [ $kind = internal ] && echo "storage=Data|/data|data"   # all of userdata, from its top
 done
 # the other installed Androids' internal storage (rb-do.sh unlock-data)
 while IFS='|' read -r od _ _ nm; do

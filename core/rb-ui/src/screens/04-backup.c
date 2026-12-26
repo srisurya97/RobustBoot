@@ -205,7 +205,7 @@ static lv_obj_t *build_backup(void) {
     int dk = backup_storage();
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
-        if (!strcmp(st->kind, "pc")) continue;
+        if (!strcmp(st->kind, "pc") || !strcmp(st->kind, "data")) continue;
         char nm[48];
         snprintf(nm, sizeof nm, "%s %s", storage_symbol(st->kind), !strcmp(st->kind, "internal") ? "Internal" : st->name);
         bool on = k == dk;

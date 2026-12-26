@@ -21,7 +21,7 @@ static void add_scan(void) {
     nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
     static rb_entry L[RB_MAX_ENTRIES], L2[RB_MAX_ENTRIES];
     for (int k = 0; k < nstor; k++) {
-        if (!STOR[k].mounted) continue;
+        if (!STOR[k].mounted || !strcmp(STOR[k].kind, "data")) continue;
         int n = rb_dir_list(STOR[k].path, L, RB_MAX_ENTRIES);
         for (int i = 0; i < n && npk < 24; i++) {
             if (!L[i].dir) {
