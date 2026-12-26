@@ -2,8 +2,11 @@
 /* ---------- Home ---------- */
 
 static bool magisk_installed(void);
+static bool addons_there(void);
+static void addon_tiles(lv_obj_t *s, lv_obj_t **fill);
+static bool home_low;   /* more than six cards: low ones */
 /* A job: a card with its icon, its name, and under it how things stand there now */
-static void home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const char *name, const char *now, uint32_t color, int target) {
+static lv_obj_t *home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const char *name, const char *now, uint32_t color, int target) {
     lv_obj_t *r = *fill;   /* the row being filled: its cards share the width, the rows share the height there is */
     const int cols = W > H ? 4 : 2;
     if (!r || (int)lv_obj_get_child_count(r) >= cols) {
@@ -19,7 +22,7 @@ static void home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const char 
     lv_obj_set_style_pad_hor(c, 26, 0);
     lv_obj_set_style_pad_ver(c, 10, 0);
     lv_obj_t *ic = text(c, sym, F_HEAD, color);
-    if (W > H || magisk_installed()) {   /* low cards: the icon beside the name, not over it */
+    if (home_low) {   /* low cards: the icon beside the name, not over it */
         lv_obj_set_floating(ic, true);
         lv_obj_align(ic, LV_ALIGN_TOP_RIGHT, 0, 12);
     }
@@ -29,6 +32,7 @@ static void home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const char 
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
     on_tap(c, target);
     mark_control(c);
+    return c;
 }
 
 /* Tools used now and then: a slim strip under the list */
@@ -311,6 +315,7 @@ static lv_obj_t *build_home(void) {
     if (!rb_in_boot()) snprintf(boots, sizeof boots, "%s", data_os());
     else snprintf(boots, sizeof boots, "%d installed", nboots);
     lv_obj_t *fill = NULL;
+    home_low = W > H || magisk_installed() || addons_there();
     home_card(s, &fill, RB_SYMBOL_SYSTEMS, "systems", boots, C_ACCENT, SCR_BOOT);
     home_card(s, &fill, LV_SYMBOL_DOWNLOAD, "install", "zip, image, sideload", C_ACCENT, SCR_INSTALL_FROM);
     home_card(s, &fill, LV_SYMBOL_SAVE, "backup", br, C_ACCENT, SCR_BACKUP);
@@ -321,6 +326,7 @@ static lv_obj_t *build_home(void) {
     }
     home_card(s, &fill, LV_SYMBOL_USB, "ADB", adb, C_ACCENT, SCR_ADB);
     home_card(s, &fill, LV_SYMBOL_TRASH, "wipe", "reset, cache, data", C_RED, SCR_WIPE);
+    addon_tiles(s, &fill);
     lv_obj_t *strip = row(s, 14);
     tool_button(strip, LV_SYMBOL_WIFI, "Wi-Fi", SCR_WIFI);
     tool_button(strip, LV_SYMBOL_FILE, "logs", SCR_LOGS);

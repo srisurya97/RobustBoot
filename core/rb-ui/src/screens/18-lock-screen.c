@@ -308,6 +308,7 @@ static lv_obj_t *build_bootmenu(void) {
     return s;
 }
 
+static void addon_release(bool end);
 /* Handing over to the chosen system. On the phone: rb-kexec-boot.sh, from RAM; no partition is written. It reports its steps in /tmp/rb-boot.status, which this screen
  * polls. Where a boot item's image is: bootimg=<id>|<file or partition> */
 static const char *boot_image_of(const boot_entry *b) {
@@ -438,6 +439,7 @@ static lv_obj_t *build_booting(void) {
             boot_run = sel_boot;
             if (rb_setting_int("bootmenu_remember", rb_get_int("bootmenu_remember", 1)))
                 rb_setting_set_str("boot_default", b->id);   /* the one picked starts by itself next time */
+            addon_release(true);
             unlink("/tmp/rb-boot.status");
             char cmd[300];
             snprintf(cmd, sizeof cmd, "/system/bin/sh /system/bin/rb-kexec-boot.sh '%s' >/dev/null 2>&1 &", img);

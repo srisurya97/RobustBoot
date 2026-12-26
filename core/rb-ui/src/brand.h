@@ -21,4 +21,5 @@ extern const lv_font_t rb_font_mark_72;
 #define RB_SYMBOL_SYSTEMS  "\xEE\x80\x80"
 #define RB_SYMBOL_TERMINAL "\xEE\x80\x81"
 #define RB_SYMBOL_MORE     "\xEE\x80\x82"
+#define RB_SYMBOL_ADDON    "\xEE\x80\x83"
 #define RB_SYMBOL_MARK     "\xEE\x80\x90"

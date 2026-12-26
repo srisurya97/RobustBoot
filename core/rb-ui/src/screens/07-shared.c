@@ -129,8 +129,10 @@ static lv_obj_t *scroll_screen_as_is(const char *name, int back) {
 /* ---------- bottom navigation bar (Back + Home), on content screens ---------- */
 #define NAVBAR_H 116
 /* run after the current event (go_now deletes the screen the button lives on; see the note by go_now) */
+static bool addon_back(void);
 static void nav_back_do(void *u) {
     (void)u;
+    if (addon_back()) return;
     if (current == SCR_FILES && cwd_stor >= 0 && cwd_stor < nstor && strcmp(cwd, STOR[cwd_stor].path)) {   /* in a folder: up one */
         open_entry = -2;
         go_now((void *)(intptr_t)SCR_FILES);

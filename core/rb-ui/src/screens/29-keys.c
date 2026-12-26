@@ -41,6 +41,7 @@ void rb_ui_keys(lv_group_t *g) { keys = g; keys_fill(lv_screen_active()); }   /*
 /* USB keyboards (HID, main.c): Esc goes back as the screen's back button does; typed text goes into the screen's
  * text field, and Enter confirms it as the on-screen keyboard's OK does (LV_EVENT_READY) */
 void rb_ui_back(void) {
+    if (addon_back()) return;
     if (screen_back >= 0 && current != SCR_OP) lv_async_call(go_now, (void *)(intptr_t)screen_back);
 }
 static lv_obj_t *find_textarea(lv_obj_t *o) {

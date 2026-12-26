@@ -13,6 +13,10 @@
 #include <sys/statvfs.h>
 #include <sys/xattr.h>
 #include <ftw.h>
+#include <errno.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#include "src/misc/cache/instance/lv_image_cache.h"
 #include <sys/wait.h>
 #include <dirent.h>
 #include "touch.h"
@@ -80,5 +84,6 @@ static int nstor;
 #include "screens/25-modules.c"
 #include "screens/26-adb.c"
 #include "screens/27-reboot.c"
+#include "screens/27b-addon.c"
 #include "screens/28-registry.c"
 #include "screens/29-keys.c"

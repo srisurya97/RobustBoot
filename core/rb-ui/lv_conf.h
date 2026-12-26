@@ -12,6 +12,7 @@
 #define LV_USE_DRAW_SW_ASM LV_DRAW_SW_ASM_NEON   /* arm64 always has it: fills, blends and text in vector code */
 #define LV_DPI_DEF 294                         /* a 5" 720p phone; layout sizes in rb-ui are in pixels anyway */
 #define LV_USE_LOG 0
+#define LV_DEF_REFR_PERIOD 16   /* 60 pictures a second while something moves, as the panel; the touchscreen is looked at less often when idle (touch.c) */
 
 #define LV_FONT_MONTSERRAT_14 0   /* our own: Roboto and the line icons (tools/ui/make-assets.py) */
 #define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(rb_font_reg_30)

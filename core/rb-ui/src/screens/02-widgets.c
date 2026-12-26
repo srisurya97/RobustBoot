@@ -392,8 +392,12 @@ static int cpu_temp(void) {
 static lv_obj_t *sb_temp, *sb_bat, *sb_clock;
 static lv_timer_t *sb_timer;
 static void label_to(lv_obj_t *l, const char *t) { if (l && strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
+static lv_obj_t *sb_load;   /* an add-on's download, on every screen */
+static void addon_state(char *out, size_t n);
+static void addon_open_cb(lv_event_t *e);
 static void sb_gone(lv_event_t *e) {
     lv_obj_t *o = lv_event_get_target(e);
+    if (o == sb_load) sb_load = NULL;
     if (o == sb_temp) sb_temp = NULL;
     if (o == sb_bat) sb_bat = NULL;
     if (o == sb_clock) sb_clock = NULL;
@@ -401,6 +405,13 @@ static void sb_gone(lv_event_t *e) {
 static void sb_update(lv_timer_t *t) {
     (void)t;
     char b[48], cap[16];
+    if (sb_load) {
+        addon_state(b, sizeof b);
+        label_to(sb_load, b);
+        lv_obj_set_hidden(sb_load, !b[0]);
+        if (sb_temp) lv_obj_set_hidden(sb_temp, b[0] && current == SCR_HOME && W < 900);   /* beside the logo there is room for one; Home shows it below too */
+    }
+    if (!sb_bat) return;   /* (called when a download moves on, on any screen) */
     int c = cpu_temp();
     if (sb_temp) {
         snprintf(b, sizeof b, "%d\xC2\xB0", c);
@@ -464,6 +475,11 @@ static lv_obj_t *status_row(lv_obj_t *s, const char *title, int back) {
         lv_obj_set_size(tl, 1, lv_font_get_line_height(F_HEAD));
         lv_obj_set_flex_grow(tl, 1);
     } else { wordmark(r); spacer(r); }
+    sb_load = text(r, "", F_TINY, C_ACCENT);
+    lv_obj_set_ext_click_area(sb_load, 20);
+    lv_obj_set_clickable(sb_load, true);
+    lv_obj_add_event_cb(sb_load, addon_open_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(sb_load, sb_gone, LV_EVENT_DELETE, NULL);
     int ws = wifi_state(NULL, 0);
     if (ws > 0) on_tap(text(r, LV_SYMBOL_WIFI, F_TINY, ws == 3 ? C_GREEN : C_MUTED), SCR_WIFI);
     if (ADB.usb_cable && ADB.usb_adb) text(r, LV_SYMBOL_USB, F_TINY, C_GREEN);

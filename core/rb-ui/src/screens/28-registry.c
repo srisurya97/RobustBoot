@@ -371,6 +371,7 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"view-file", build_view},
     {"archive", build_archive},
     {"accent", build_accent},
+    {"add-on", build_addon},
     {"splash", build_splash},
 };
 /* SCREENS[] must follow the screen enum: a mismatch opens the wrong screen */

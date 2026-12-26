@@ -80,6 +80,7 @@ ICONS = {
     0xE000: "M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5",                                  # RB_SYMBOL_SYSTEMS
     0xE001: "M3 5h18v14H3zM7 9.5l3 2.5-3 2.5M12 15h5",                                         # RB_SYMBOL_TERMINAL
     0xE002: "M12 5.5v.1M12 12v.1M12 18.5v.1",                                                  # RB_SYMBOL_MORE
+    0xE003: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM16.5 13v7M13 16.5h7",                         # RB_SYMBOL_ADDON
 }
 
 
@@ -289,7 +290,7 @@ def main():
         o.write("/* RobustBoot's fonts, icons and mark (tools/ui/make-assets.py) */\n#pragma once\n#include \"lvgl.h\"\n" +
                 "".join(f"extern const lv_font_t rb_font_{n};\n" for n in out) +
                 '#define RB_SYMBOL_SYSTEMS  "\\xEE\\x80\\x80"\n#define RB_SYMBOL_TERMINAL "\\xEE\\x80\\x81"\n'
-                '#define RB_SYMBOL_MORE     "\\xEE\\x80\\x82"\n#define RB_SYMBOL_MARK     "\\xEE\\x80\\x90"\n')
+                '#define RB_SYMBOL_MORE     "\\xEE\\x80\\x82"\n#define RB_SYMBOL_ADDON    "\\xEE\\x80\\x83"\n#define RB_SYMBOL_MARK     "\\xEE\\x80\\x90"\n')
     print("ok:", ", ".join(out))
 
 
