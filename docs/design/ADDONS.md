@@ -1,7 +1,7 @@
 # Add-ons: the standard, version 1
 
 **What RobustBoot 0.7.1 has of it:** `type=app` with the rights `screen`, `network`, `downloads` and `background`: packing, signature,
-install, tile, list, switching off, removing, and the sandbox it runs in. Everything marked *reserved* belongs to the standard but is
+install, list, switching off, removing, and the sandbox it runs in. Everything marked *reserved* belongs to the standard but is
 not built: an add-on that asks for it is told "it needs a newer RobustBoot" and is not installed. The browser is the first add-on; the
 standard is made for any.
 
@@ -10,13 +10,13 @@ standard is made for any.
 |---|---|
 | get it in | copy the zip to the SD card, send it from a computer, or download it with the browser |
 | add it | **install**, choose the zip. RobustBoot sees that it is an add-on and shows what it is, who signed it, what it may do and where it will be kept; one button adds it |
-| open it | its tile on Home, which came by itself |
-| its page | hold the tile, or Settings, **add-ons**: open, on or off, where its downloads go, remove |
+| open it | Home, **add-ons**: its button says open, or stop while it runs |
+| its page | tap its name in that list: open or stop, on or off, where its downloads go, remove |
 | update it | add the newer zip the same way; it stays where it is, and so does the chosen folder |
 | remove it | its page, **remove**, tapped twice. What was downloaded stays |
 
 An add-on gives RobustBoot itself something it does not have, such as a browser. It is one zip, installed like any other.
-A Magisk module changes the installed Android ([MODULES.md](MODULES.md)); an add-on never does.
+It never changes an installed system.
 
 ## Three rules
 1. **No partition is changed.** An add-on is files in a folder. Deleting the folder removes it completely.
@@ -26,7 +26,7 @@ A Magisk module changes the installed Android ([MODULES.md](MODULES.md)); an add
 ## Kinds
 | `type` | What it is | How it is used | Examples |
 |---|---|---|---|
-| `app` | a program with a screen | a tile on Home; may also open kinds of files | browser, PDF or video viewer |
+| `app` | a program with a screen | a line in add-ons on Home; may also open kinds of files | browser, PDF or video viewer |
 | `service` (*reserved*) | a program without a screen | a switch in "add-ons"; off after every restart unless the user says otherwise | SSH server, sharing files with a computer |
 | `tools` (*reserved*) | commands | in the Terminal, by name; not in RobustBoot's own scripts | `nano`, `rsync`, `htop` |
 | `data` (*reserved*) | files, no program | RobustBoot reads them in the one form it knows for each `provides` | languages, keyboard layouts, fonts |
@@ -156,8 +156,8 @@ places: the first in this order counts.
 - **Install**: `addon.prop`, signature, room, check value; into a folder beside it, then renamed: a failed update leaves the old one.
 - **Start**: signature and check value again, from the copy in memory, then the program. Nothing starts by itself at power-up.
 - **It ends or hangs**: RobustBoot takes the screen back.
-- **Screens**: installing an `app` puts its tile on Home, removing it or switching it off takes it away. RobustBoot has no list of
-  known add-ons and no kept place for one: tiles stand after its own, by name, with the add-on's `name` and `description`; Without any add-on nothing of this is on Home.
+- **Screens**: Home has one tile, "add-ons", for all of them. RobustBoot has no list of known ones: a line there comes with an add-on's
+  folder and goes with it, with the `name`, `version` and `description` from its `addon.prop`.
 
 ## The screen
 The same for every `app`, drawn by RobustBoot, so that all of them look and work alike and none can pass for RobustBoot:

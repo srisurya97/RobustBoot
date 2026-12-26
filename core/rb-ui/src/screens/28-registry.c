@@ -339,7 +339,6 @@ static const screen_def SCREENS[] = {   /* same order as the SCR_ enum */
     {"terminal", build_terminal},
     {"settings", build_settings},
     {"install-from", build_install_from},
-    {"modules", build_modules},
     {"boot-menu", build_bootmenu},
     {"booting", build_booting},
     {"install-robustboot", build_rb_install},

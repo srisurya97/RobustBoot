@@ -1,9 +1,7 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Home ---------- */
 
-static bool magisk_installed(void);
-static bool addons_there(void);
-static void addon_tiles(lv_obj_t *s, lv_obj_t **fill);
+static void addons_word(char *out, size_t n);   /* 27b-addon.c */
 static bool home_low;   /* more than six cards: low ones */
 /* A job: a card with its icon, its name, and under it how things stand there now */
 static lv_obj_t *home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const char *name, const char *now, uint32_t color, int target) {
@@ -26,16 +24,7 @@ static lv_obj_t *home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const 
         lv_obj_set_floating(ic, true);
         lv_obj_align(ic, LV_ALIGN_TOP_RIGHT, 0, 12);
     }
-    lv_obj_t *nl = text(c, name, F_HEAD, C_TEXT);
-    lv_point_t sz;
-    const int room = (W - 2 * PAD - 14 * (cols - 1)) / cols - 2 * 26 - (home_low ? 50 : 0);
-    lv_text_get_size(&sz, name, F_HEAD, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-    if (sz.x > room) {   /* a long name (an add-on's own): smaller and below the icon; dots when even that is too long */
-        lv_obj_set_style_text_font(nl, F_ROW, 0);
-        if (home_low) lv_obj_set_style_pad_top(nl, 46, 0);
-        lv_obj_set_size(nl, LV_PCT(100), lv_font_get_line_height(F_ROW) + (home_low ? 46 : 0));
-        lv_label_set_long_mode(nl, LV_LABEL_LONG_DOT);
-    }
+    text(c, name, F_HEAD, C_TEXT);
     lv_obj_t *l = text(c, now, F_SMALL, C_MUTED);
     lv_obj_set_size(l, LV_PCT(100), lv_font_get_line_height(F_SMALL));
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
@@ -56,7 +45,6 @@ static void tool_button(lv_obj_t *strip, const char *sym, const char *label, int
     mark_control(b);
 }
 
-static void modules_summary(char *out, int len);
 static int load_boots(void);
 static int default_boot(void);
 typedef struct { char id[24], name[48], kind[24], kernel[64], where[96], flags[32]; } boot_entry;
@@ -319,23 +307,20 @@ static lv_obj_t *build_home(void) {
             break;
         }
 
-    char boots[96], mods[96];
+    char boots[96];
     load_boots();
     if (!rb_in_boot()) snprintf(boots, sizeof boots, "%s", data_os());
     else snprintf(boots, sizeof boots, "%d installed", nboots);
     lv_obj_t *fill = NULL;
-    home_low = W > H || magisk_installed() || addons_there();
+    home_low = true;
     home_card(s, &fill, RB_SYMBOL_SYSTEMS, "systems", boots, C_ACCENT, SCR_BOOT);
     home_card(s, &fill, LV_SYMBOL_DOWNLOAD, "install", "zip, image, sideload", C_ACCENT, SCR_INSTALL_FROM);
     home_card(s, &fill, LV_SYMBOL_SAVE, "backup", br, C_ACCENT, SCR_BACKUP);
     home_card(s, &fill, LV_SYMBOL_DRIVE, "storage", parts, C_ACCENT, SCR_STORAGE);
-    if (magisk_installed()) {   /* Magisk's modules, once it is installed */
-        modules_summary(mods, sizeof mods);
-        home_card(s, &fill, LV_SYMBOL_GPS, "modules", mods, C_ACCENT, SCR_MODULES);
-    }
     home_card(s, &fill, LV_SYMBOL_USB, "ADB", adb, C_ACCENT, SCR_ADB);
     home_card(s, &fill, LV_SYMBOL_TRASH, "wipe", "reset, cache, data", C_RED, SCR_WIPE);
-    addon_tiles(s, &fill);
+    char ad[64]; addons_word(ad, sizeof ad);
+    home_card(s, &fill, RB_SYMBOL_ADDON, "add-ons", ad, C_ACCENT, SCR_ADDONS);
     lv_obj_t *strip = row(s, 14);
     tool_button(strip, LV_SYMBOL_WIFI, "Wi-Fi", SCR_WIFI);
     tool_button(strip, LV_SYMBOL_FILE, "logs", SCR_LOGS);

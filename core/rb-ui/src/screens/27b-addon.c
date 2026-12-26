@@ -1,6 +1,6 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Add-ons: a program with a screen of its own (docs/design/ADDONS.md) ----------
- * There is no list of them in here: each folder with an addon.prop is one, and gets its tile on Home.
+ * There is no list of them in here: each folder with an addon.prop is one, and is listed under add-ons on Home.
  * It draws into a file in memory, this screen shows that and hands it the touches; both speak in lines through two pipes.
  * Leaving the screen only hides it: it goes on (a download), and the status row of every screen says how far it is.
  * It runs locked in (core/rb-addon) and from a copy in memory that was checked (rb-addon.sh); its folder for downloads is /downloads to it.
@@ -26,7 +26,6 @@ typedef struct {
     bool hidden, released, wrong, due, there, off;
     char field[16];
     lv_timer_t *timer;
-    lv_obj_t *tile;              /* its line on Home */
 } addon;
 #define AO_MAX 24
 static addon AO[AO_MAX];     /* a place stays its add-on's as long as that is installed or running */
@@ -103,7 +102,7 @@ static int addons_load(addon **out, bool all) {
         }
     }
     for (int i = 0; i < AO_MAX; i++) {
-        if (!AO[i].there && !AO[i].pid && !AO[i].tile && &AO[i] != ao_on && &AO[i] != ao_pick) AO[i].id[0] = 0;
+        if (!AO[i].there && !AO[i].pid && &AO[i] != ao_on && &AO[i] != ao_pick) AO[i].id[0] = 0;
         if (AO[i].id[0] && (AO[i].there || AO[i].pid) && (all || !AO[i].off)) out[n++] = &AO[i];
     }
     qsort(out, (size_t)n, sizeof *out, by_name);
@@ -182,7 +181,7 @@ static void addon_read(addon *x) {
         if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
         if (n <= 0) {   /* it ended */
             addon_gone(x);
-            if (on_screen(x)) lv_async_call(go_now, (void *)(intptr_t)SCR_ADDON);
+            if (on_screen(x) || current == SCR_ADDON_INFO || current == SCR_ADDONS) lv_async_call(go_now, (void *)(intptr_t)current);
             return;
         }
         x->have += (size_t)n;
@@ -242,7 +241,7 @@ static bool addon_loading(void) { addon *x = loading(); if (x) ao_on = x; return
 /* before a job of rb-do.sh; those that only read files or work on others beside it do not disturb it */
 static void addon_before_op(const char *cmd) {
     static const char *const beside[] = {"backup", "copy-list", "move-list", "delete-list", "delete-file", "rename-file", "extract", "zip", "checksum",
-                                         "module", "modules-off", "addon", "addon-add", "mount", "mount-storage", "unlock-data", "unlock-files", "fastbootd", "rename-item", "delete-snapshot"};
+                                         "addon", "addon-add", "mount", "mount-storage", "unlock-data", "unlock-files", "fastbootd", "rename-item", "delete-snapshot"};
     const char *a = strchr(cmd, '\'');
     if (!a) return;
     for (size_t i = 0; i < sizeof beside / sizeof *beside; i++) { size_t n = strlen(beside[i]); if (!strncmp(a + 1, beside[i], n) && a[1 + n] == '\'') return; }
@@ -290,7 +289,6 @@ static void ao_type(const char *was, bool secret) {
     lv_obj_add_state(ao_ta, LV_STATE_FOCUSED);
 }
 
-static void tile_line(addon *x) { if (x->tile) label_to(x->tile, x->pid && x->loads > 0 ? "downloading" : x->desc); }
 static void addon_word(addon *x, char *l) {
     char *a = strchr(l, ' ');
     a = a ? a + 1 : l + strlen(l);
@@ -301,7 +299,7 @@ static void addon_word(addon *x, char *l) {
     else if (!strncmp(l, "edit ", 5)) {
         int kind = 0, at = 0;
         if (on_screen(x) && sscanf(a, "%15s %d%n", x->field, &kind, &at) == 2) ao_type(a + at + (a[at] == ' '), kind == 1);
-    } else if (!strncmp(l, "loads ", 6)) { x->percent = -1; x->loads = 0; sscanf(a, "%d %d", &x->loads, &x->percent); sb_update(NULL); tile_line(x); }
+    } else if (!strncmp(l, "loads ", 6)) { x->percent = -1; x->loads = 0; sscanf(a, "%d %d", &x->loads, &x->percent); sb_update(NULL); }
     else if (!strncmp(l, "saved ", 6)) { x->saved++; if (!strncmp(a, "wrong", 5)) x->wrong = true; sb_update(NULL); }
     else if (!strncmp(l, "released", 8)) { x->released = true; x->loads = 0; }
     else if (!strcmp(l, "closed")) x->answer = 1;
@@ -454,29 +452,15 @@ static void addon_state(char *out, size_t n) {
     if (x->loads > 0 && x->percent >= 0) snprintf(out, n, LV_SYMBOL_DOWNLOAD " %d%%", x->percent);
     else snprintf(out, n, "%s", x->loads > 0 ? LV_SYMBOL_DOWNLOAD : x->wrong ? LV_SYMBOL_DOWNLOAD " " LV_SYMBOL_WARNING : LV_SYMBOL_DOWNLOAD " " LV_SYMBOL_OK);
 }
-static void addon_open_cb(lv_event_t *e) {   /* a tile, or the status row's word (no add-on named: the one that tells something) */
+static void addon_open_cb(lv_event_t *e) {   /* its open button, or the status row's word (no add-on named: the one that tells something) */
     if (stray_tap()) return;
     addon *x = lv_event_get_user_data(e);
     if (!x && !(x = telling())) return;
     ao_on = x;
     lv_async_call(go_now, (void *)(intptr_t)SCR_ADDON);
 }
-static void tile_gone(lv_event_t *e) { addon *x = lv_event_get_user_data(e); if (lv_event_get_target(e) == x->tile) x->tile = NULL; }
-static bool addons_there(void) { addon *all[AO_MAX]; return addons_load(all, false) > 0; }
 static void addon_info_cb(lv_event_t *e);
 static lv_obj_t *build_addons(void);
-/* Home: a tile for each, after RobustBoot's own */
-static void addon_tiles(lv_obj_t *s, lv_obj_t **fill) {
-    addon *all[AO_MAX];
-    for (int i = 0, n = addons_load(all, false); i < n; i++) {
-        lv_obj_t *c = home_card(s, fill, RB_SYMBOL_ADDON, all[i]->name, all[i]->pid && all[i]->loads > 0 ? "downloading" : all[i]->desc, C_ACCENT, -1);
-        lv_obj_set_clickable(c, true);
-        lv_obj_add_event_cb(c, addon_open_cb, LV_EVENT_SHORT_CLICKED, all[i]);
-        lv_obj_add_event_cb(c, addon_info_cb, LV_EVENT_LONG_PRESSED, all[i]);   /* held: its page */
-        all[i]->tile = lv_obj_get_child(c, -1);
-        lv_obj_add_event_cb(all[i]->tile, tile_gone, LV_EVENT_DELETE, all[i]);
-    }
-}
 
 /* ---- a folder for its downloads, chosen in Files ---- */
 static void folder_pick(addon *x, int back, bool once) {
@@ -602,7 +586,6 @@ static void add_go_cb(lv_event_t *e) {
     if (!x) x = addon_place(w.id);
     if (!x) return;
     ao_page = x;
-    x->tile = NULL;
     op_run(SCR_ADDON_INFO, "addon-add", add_zip, add_to, NULL);
     op_quick = true;
 }
@@ -691,6 +674,10 @@ static void addon_info_cb(lv_event_t *e) {
     rm_armed = NULL;
     lv_async_call(go_now, (void *)(intptr_t)SCR_ADDON_INFO);
 }
+static void addon_stop_cb(lv_event_t *e) {
+    addon_let_go(lv_event_get_user_data(e), true);
+    lv_async_call(go_now, (void *)(intptr_t)current);   /* the button is "open" again */
+}
 static void addon_sw_cb(lv_event_t *e) {
     addon *x = lv_event_get_user_data(e);
     bool on = lv_obj_has_state(lv_event_get_target(e), LV_STATE_CHECKED);
@@ -735,11 +722,19 @@ static lv_obj_t *build_addon_info(void) {
     signed_row(c, &w);
     if (w.no[0]) wrap_text(c, w.no, F_SMALL, C_RED);
     if (!x->off && !w.no[0]) {
-        lv_obj_t *b = button(s, x->pid ? LV_SYMBOL_RIGHT "  back to it" : LV_SYMBOL_PLAY "  open", C_ACCENT, 0xffffff, 88);
-        lv_obj_add_event_cb(b, addon_open_cb, LV_EVENT_CLICKED, x);
+        if (x->pid) {   /* it runs: to its screen, or end it */
+            lv_obj_t *two = row(s, 14);
+            for (int i = 0; i < 2; i++) {
+                lv_obj_t *b = button(two, i ? "show" : LV_SYMBOL_STOP "  stop", i ? C_ACCENT : C_CARD2, i ? 0xffffff : C_TEXT, 88);
+                lv_obj_set_width(b, 1);
+                lv_obj_set_flex_grow(b, 1);
+                lv_obj_add_event_cb(b, i ? addon_open_cb : addon_stop_cb, LV_EVENT_CLICKED, x);
+            }
+        } else lv_obj_add_event_cb(button(s, LV_SYMBOL_PLAY "  open", C_ACCENT, 0xffffff, 88), addon_open_cb, LV_EVENT_CLICKED, x);
+        if (x->pid && x->loads > 0) wrap_text(s, "A download is running. Stopping pauses it; it can continue later.", F_SMALL, C_MUTED);
     }
     lv_obj_t *o = card(s);
-    lv_obj_t *r = toggle_row(o, "switched on", x->off ? "off: no tile on Home, and it cannot be opened" : "it has a tile on Home", !x->off);
+    lv_obj_t *r = toggle_row(o, "enabled", x->off ? "Off: it cannot be opened" : "It can be opened", !x->off);
     lv_obj_add_event_cb(lv_obj_get_child(r, -1), addon_sw_cb, LV_EVENT_VALUE_CHANGED, x);
     if (may(x, "downloads")) {
         bool ok = addon_folder(x, p, sizeof p, z, sizeof z);
@@ -760,7 +755,7 @@ static lv_obj_t *build_addon_info(void) {
 
 /* ---- all of them ---- */
 static lv_obj_t *build_addons(void) {
-    lv_obj_t *s = scroll_screen("add-ons", SCR_SETTINGS);
+    lv_obj_t *s = scroll_screen("add-ons", SCR_HOME);
     addon *all[AO_MAX];
     int n = addons_load(all, true);
     char t[200];
@@ -778,9 +773,10 @@ static lv_obj_t *build_addons(void) {
         lv_obj_set_size(col, 1, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
         text_as_is(col, x->name, F_ROW, x->off ? C_MUTED : C_TEXT);
-        snprintf(t, sizeof t, "version %s%s", x->version, x->off ? ", switched off" : x->pid ? ", running" : "");
+        snprintf(t, sizeof t, "version %s%s", x->version, x->off ? ", off" : x->pid ? ", running" : "");
         wrap_text(col, t, F_SMALL, C_MUTED);
-        text(r, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
+        if (!x->off) lv_obj_add_event_cb(small_button(r, x->pid ? "stop" : "open", x->pid ? C_TEXT : C_ACCENT), x->pid ? addon_stop_cb : addon_open_cb, LV_EVENT_CLICKED, x);
+        text(r, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);   /* the rest of the row: its page */
         lv_obj_set_clickable(r, true);
         mark_control(r);
         lv_obj_add_event_cb(r, addon_info_cb, LV_EVENT_CLICKED, x);
@@ -791,5 +787,5 @@ static lv_obj_t *build_addons(void) {
 static void addons_word(char *out, size_t n) {
     addon *all[AO_MAX];
     int k = addons_load(all, true);
-    if (k) snprintf(out, n, "%d added", k); else snprintf(out, n, "none yet");
+    if (k) snprintf(out, n, "%d installed", k); else snprintf(out, n, "none yet, a browser for example");
 }

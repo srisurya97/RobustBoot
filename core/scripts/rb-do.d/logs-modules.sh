@@ -1,4 +1,4 @@
-# Part of rb-do.sh, which reads it: logs, Magisk modules, deleting files.
+# Part of rb-do.sh, which reads it: logs, deleting files.
 op_save_logs() {
     dir=$1; shift; say "title Save logs"; mkdir -p "$dir" || fail "cannot make $dir"
     for w in "$@"; do
@@ -11,20 +11,6 @@ op_save_logs() {
         esac
     done
     sync; say "done saved in $dir"
-}
-op_module() {
-    say "title Magisk module $(basename "$1")"
-    [ -f "$1/module.prop" ] || fail "not a module: $1"
-    case $2 in
-    on) rm -f "$1/disable" "$1/remove" ;; off) touch "$1/disable" ;; remove) touch "$1/remove" ;;
-    *) fail "unknown $2" ;;
-    esac
-    sync; say "done $2: takes effect at the next start"
-}
-op_modules_off() {
-    say "title Disable all modules"
-    for m in "$1"/*/module.prop; do [ -f "$m" ] && touch "$(dirname "$m")/disable"; done
-    sync; say "done all disabled: switch them on again one by one"
 }
 # a path on a storage (SD card, USB, internal): inside it, or (with a second argument) the storage itself
 on_storage() {

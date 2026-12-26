@@ -75,7 +75,7 @@ static uint32_t th_ink(uint32_t c) {
 /* The lowercase voice, for names, titles and short lines; sentences keep their capitals. Names keep their case: words with a capital or a digit inside them (RobustBoot, EvoX), short
  * all-capital ones (ADB, PIN, SD), and the ones listed. Only for our own labels, never for files, paths or networks. */
 static const char *th_lower(const char *s) {
-    static const char *const KEEP[] = {"Android", "Magisk", "Wi-Fi", "Sailfish", "Xiaomi", "Redmi", "Linux", "Keymaster", "Ubuntu", "Lineage", "Evolution",
+    static const char *const KEEP[] = {"Android", "Wi-Fi", "Sailfish", "Xiaomi", "Redmi", "Linux", "Keymaster", "Ubuntu", "Lineage", "Evolution",
                                        "Gatekeeper", "Samsung", "Google"};
     static char ring[4][1024];
     static int at;

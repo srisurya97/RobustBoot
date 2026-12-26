@@ -28,7 +28,6 @@ New here? Read [the README](../README.md), then the row that fits.
 | [RECOVERY-IMAGE.md](design/RECOVERY-IMAGE.md) | what is in the image and where it comes from |
 | [UNLOCK.md](design/UNLOCK.md) | opening an encrypted /data |
 | [BACKUP-FORMAT.md](design/BACKUP-FORMAT.md) | the files of a backup, the rules of a restore |
-| [MODULES.md](design/MODULES.md) | Magisk's modules |
 | [ADDONS.md](design/ADDONS.md) | the standard for add-ons: use, zip, rights, the sandbox |
 | [LOCK-SCREEN.md](design/LOCK-SCREEN.md) | RobustBoot's own lock |
 | [DESIGN.md](design/DESIGN.md) | the look |

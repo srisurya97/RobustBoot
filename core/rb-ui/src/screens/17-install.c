@@ -183,7 +183,7 @@ static lv_obj_t *build_install_one(void) {
             lv_obj_add_event_cb(x, queue_del_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
         }
         if (nq < QMAX) {
-            lv_obj_t *ab = small_button(qc, LV_SYMBOL_PLUS " add a zip (GApps, Magisk...)", C_ACCENT);
+            lv_obj_t *ab = small_button(qc, LV_SYMBOL_PLUS " add a zip (GApps...)", C_ACCENT);
             lv_obj_add_event_cb(ab, queue_add_cb, LV_EVENT_CLICKED, NULL);
         }
     }

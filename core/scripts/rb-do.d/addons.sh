@@ -34,7 +34,7 @@ op_addon_add() {   # zip place
     say "ok every byte is as its maker packed it"
     [ ! -e "$2/$_ai" ] || mv "$2/$_ai" "$2/.old" || { rm -rf "$2/.new"; fail "the old one could not be put aside"; }
     mv "$2/.new" "$2/$_ai" || { mv "$2/.old" "$2/$_ai" 2>/dev/null; fail "it could not get its place"; }
-    rm -rf "$2/.old"; sync; say "done $(av name) $(av version) is on Home"
+    rm -rf "$2/.old"; sync; say "done $(av name) $(av version) is installed: Home, add-ons"
 }
 op_addon() {   # folder on|off|remove
     addon_dir "$1"; _an=$(sed -n 's/^name=//p' "$1/addon.prop" | head -1)
