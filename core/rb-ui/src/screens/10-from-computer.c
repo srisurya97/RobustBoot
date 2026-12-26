@@ -62,7 +62,7 @@ static void side_stop_cb(lv_event_t *e) {
 }
 
 static lv_obj_t *build_sideload(void) {
-    lv_obj_t *s = scroll_screen("Sideload", SCR_INSTALL_FROM);
+    lv_obj_t *s = scroll_screen("sideload", SCR_INSTALL_FROM);
     int k = pc_storage();
     char t[200];
     if (side_waiting()) {
@@ -73,29 +73,25 @@ static lv_obj_t *build_sideload(void) {
         lv_obj_set_style_arc_width(sp, 6, LV_PART_INDICATOR);
         lv_obj_set_style_arc_width(sp, 6, LV_PART_MAIN);
         lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
-        lv_obj_set_style_arc_color(sp, lv_color_hex(C_CARD2), LV_PART_MAIN);
-        text(r, "Waiting for the computer", &lv_font_montserrat_28, C_TEXT);
-        lv_obj_t *code = box(c, C_BG, 12);
-        lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_all(code, 16, 0);
-        text_as_is(code, "adb sideload file.zip", &lv_font_montserrat_28, C_ACCENT);
-        wrap_text(c, "The zip installs as soon as it arrives. Keep the cable in until it is done.", &lv_font_montserrat_20, C_MUTED);
-        lv_obj_add_event_cb(button(s, LV_SYMBOL_CLOSE "  Cancel", C_CARD, C_TEXT, 76), side_stop_cb, LV_EVENT_CLICKED, NULL);
+        lv_obj_set_style_arc_color(sp, lv_color_hex(C_LINE), LV_PART_MAIN);
+        text(r, "waiting for the computer", F_BIG, C_TEXT);
+        lv_obj_t *code = code_box(c);
+        text_as_is(code, "adb sideload file.zip", F_CODE, C_ACCENT);
+        wrap_text(c, "The zip installs as soon as it arrives. Keep the cable in until it is done.", F_SMALL, C_MUTED);
+        lv_obj_add_event_cb(button(s, LV_SYMBOL_CLOSE "  cancel", C_CARD, C_TEXT, 76), side_stop_cb, LV_EVENT_CLICKED, NULL);
     } else {
         lv_obj_t *c = card(s);
-        text(c, "Install a zip from the computer", &lv_font_montserrat_28, C_TEXT);
+        text(c, "install a zip from the computer", F_BIG, C_TEXT);
         snprintf(t, sizeof t, "It is read over adb while it installs into %s: its size does not matter.", data_os());
-        wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
-        flag_switch(c, "Wipe the caches afterwards", NULL, &side_wipe);
-        lv_obj_add_event_cb(button(c, LV_SYMBOL_PLAY "  Start sideload", C_ACCENT, 0xffffff, 80), side_start_cb, LV_EVENT_CLICKED, NULL);
+        wrap_text(c, t, F_SMALL, C_MUTED);
+        flag_switch(c, "wipe the caches afterwards", NULL, &side_wipe);
+        lv_obj_add_event_cb(button(c, LV_SYMBOL_PLAY "  start sideload", C_ACCENT, 0xffffff, 80), side_start_cb, LV_EVENT_CLICKED, NULL);
         c = card(s);
-        text(c, "Or send it first, then choose", &lv_font_montserrat_24, C_TEXT);
-        lv_obj_t *code = box(c, C_BG, 12);
-        lv_obj_set_size(code, LV_PCT(100), LV_SIZE_CONTENT);
-        lv_obj_set_style_pad_all(code, 14, 0);
+        text(c, "or send it first, then choose", F_ROW, C_TEXT);
+        lv_obj_t *code = code_box(c);
         snprintf(t, sizeof t, "adb push file.zip %s/", k >= 0 ? STOR[k].path : "/tmp/rb-sideload");
-        wrap_text_as_is(code, t, &lv_font_montserrat_20, C_ACCENT);
-        wrap_text(c, "It opens in Install, where the system and the options are chosen. It has to fit in memory.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text_as_is(code, t, F_CODE, C_ACCENT);
+        wrap_text(c, "It opens in Install, where the system and the options are chosen. It has to fit in memory.", F_SMALL, C_MUTED);
     }
     if (k >= 0 && live) {
         mkdir(STOR[k].path, 0777);

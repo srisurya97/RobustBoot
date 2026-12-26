@@ -13,9 +13,9 @@ static bool bi_default;
 
 enum { R_SYSTEM, R_DATA, R_CACHE, R_META, R_ROOT, R_HOME, R_SWAP, R_OTHER, R_N };
 static const char *ROLE[R_N] = {"system", "userdata", "cache", "metadata", "root", "home", "swap", "other"};
-static const char *ROLE_HINT[R_N] = {"The OS itself (an Android super image)", "Apps, settings and files",
-                                     "Temporary files", "Encryption metadata", "The OS itself (/)",
-                                     "Your files (/home)", "Memory overflow", "Anything else"};
+static const char *ROLE_HINT[R_N] = {"the OS itself (an Android super image)", "apps, settings and files",
+                                     "temporary files", "encryption metadata", "the OS itself (/)",
+                                     "your files (/home)", "memory overflow", "anything else"};
 static const int KIND_ROLES[2][5] = {{R_SYSTEM, R_DATA, R_CACHE, R_META, R_OTHER}, {R_ROOT, R_HOME, R_SWAP, R_OTHER, -1}};
 static const char *FSN[3] = {"ext4", "f2fs", "swap"};
 
@@ -87,11 +87,25 @@ static uint64_t keep_min(const rb_dpart *p, bool keep) {
 #define RS_STEP (64ull << 20)
 static int rs_steps = -1, rs_fs;   /* rs_steps: the new size in 64 MiB steps (-1: its current size) */
 static bool rs_keep = true;
-static lv_obj_t *rs_lbl;
+static lv_obj_t *rs_lbl, *rs_note;
 static uint64_t rs_free_after(int i) {
     const rb_dpart *p = &DK.part[i];
     if (i + 1 < DK.nparts && DK.part[i + 1].gap && DK.part[i + 1].disk == p->disk) return DK.part[i + 1].bytes;
     return 0;
+}
+/* The unallocated space right before it: used when what is after it is not enough. The partition then starts there and
+ * its files are copied, which needs room for the copy beside the old one (rb-do.sh move_front): as much as it is large;
+ * ext4 is first made as small as its files allow. */
+static uint64_t rs_free_before(int i, bool keep) {
+    const rb_dpart *p = &DK.part[i];
+    if (i < 2 || !DK.part[i - 1].gap || DK.part[i - 1].disk != p->disk || DK.part[i - 2].disk != p->disk || !DK.part[i - 2].name[0]) return 0;
+    uint64_t g = DK.part[i - 1].bytes;
+    if (!keep || g >= p->bytes) return g;
+    char fs[16];
+    bool meta;
+    uint64_t used;
+    fsinfo(p, fs, sizeof fs, &meta, &used);
+    return !strcmp(fs, "ext4") && used && used + used / 8 + RS_STEP <= g ? g : 0;
 }
 static const char *rs_why(const rb_dpart *p) {
     if (!strcmp(p->name, "cache")) return "it holds RobustBoot's systems list and settings";
@@ -110,16 +124,19 @@ static void rs_text(const rb_dpart *p, uint64_t nb) {
     rb_human_size(p->bytes, a, sizeof a);
     rb_human_size(nb, b, sizeof b);
     if (nb == p->bytes) snprintf(t, sizeof t, "%s (as it is)", a);
-    else if (nb < p->bytes) { rb_human_size(p->bytes - nb, c, sizeof c); snprintf(t, sizeof t, "%s " LV_SYMBOL_RIGHT " %s  " LV_SYMBOL_BULLET "  %s freed", a, b, c); }
-    else { rb_human_size(nb - p->bytes, c, sizeof c); snprintf(t, sizeof t, "%s " LV_SYMBOL_RIGHT " %s  " LV_SYMBOL_BULLET "  %s added", a, b, c); }
+    else if (nb < p->bytes) { rb_human_size(p->bytes - nb, c, sizeof c); snprintf(t, sizeof t, "%s " LV_SYMBOL_RIGHT " %s, %s freed", a, b, c); }
+    else { rb_human_size(nb - p->bytes, c, sizeof c); snprintf(t, sizeof t, "%s " LV_SYMBOL_RIGHT " %s, %s added", a, b, c); }
     if (rs_lbl) lv_label_set_text(rs_lbl, t);
+    if (rs_note) lv_label_set_text(rs_note, nb <= p->bytes + rs_free_after(rs_part) ? "" : rs_keep ?
+        "It moves to the start of the space before it: its files are copied there and compared first, which takes some minutes. "
+        "If the phone goes off meanwhile, nothing is lost." : "It moves to the start of the space before it.");
 }
-static uint64_t rs_bytes(const rb_dpart *p) { return rs_steps < 0 ? p->bytes : (uint64_t)rs_steps * RS_STEP; }
+static uint64_t rs_max;   /* the slider at its end: all of the room, not only whole steps */
+static uint64_t rs_bytes(const rb_dpart *p) { return rs_steps < 0 ? p->bytes : (uint64_t)(rs_steps + 1) * RS_STEP > rs_max ? rs_max : (uint64_t)rs_steps * RS_STEP; }
 static void rs_slide(lv_event_t *e) {
     if (rs_part < 0) return;
     const rb_dpart *p = &DK.part[rs_part];
     rs_steps = lv_slider_get_value(lv_event_get_target(e));
-    if ((uint64_t)rs_steps * RS_STEP > p->bytes + rs_free_after(rs_part)) rs_steps = -1;
     rs_text(p, rs_bytes(p));
 }
 static void rs_redraw(lv_event_t *e) { (void)e; lv_async_call(go_now, (void *)(intptr_t)SCR_PART_RESIZE); }
@@ -138,80 +155,82 @@ static void rs_go(void) {
 }
 static lv_obj_t *build_part_resize(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Resize", SCR_PARTS);
+    status_bar(s, "resize", SCR_PARTS);
     rb_disks_load(&DK, live);
-    rs_lbl = NULL;
+    rs_lbl = rs_note = NULL;
     if (rs_part < 0 || rs_part >= DK.nparts || DK.part[rs_part].gap)   /* previews: the first named partition with room after */
         for (int i = 0; i < DK.nparts; i++)
             if (!DK.part[i].gap && !rs_why(&DK.part[i])) { rs_part = i; if (rs_free_after(i)) break; }
-    if (rs_part < 0) { wrap_text(card(s), "No partition to resize.", &lv_font_montserrat_24, C_MUTED); return s; }
+    if (rs_part < 0) { wrap_text(card(s), "No partition to resize.", F_ROW, C_MUTED); return s; }
     static int last = -2;   /* another partition: from its current size, files kept */
     if (rs_part != last) { rs_steps = -1; rs_keep = true; last = rs_part; }
     const rb_dpart *p = &DK.part[rs_part];
     char t[300], a[32];
     lv_obj_t *h = card(s);
     snprintf(t, sizeof t, "%s", p->name[0] ? p->name : p->dev);
-    text(h, t, &lv_font_montserrat_36, C_TEXT);
+    text(h, t, F_HEAD, C_TEXT);
     rb_human_size(p->bytes, a, sizeof a);
-    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", a, p->fs[0] ? p->fs : "no filesystem",
+    snprintf(t, sizeof t, "%s, %s, %s", a, p->fs[0] ? p->fs : "no filesystem",
              DK.disk[p->disk].label);
-    wrap_text(h, t, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(h, t, F_SMALL, C_MUTED);
     const char *why = rs_why(p);
     if (why) {
         snprintf(t, sizeof t, "Not resized here: %s.", why);
-        wrap_text(h, t, &lv_font_montserrat_20, C_AMBER);
+        wrap_text(h, t, F_SMALL, C_AMBER);
         return s;
     }
     int first;
     if (part_users(p->name, &first)) {
-        snprintf(t, sizeof t, "%s uses it: resize it only if that system's files fit (or after formatting it).",
+        snprintf(t, sizeof t, "%s uses it.",
                  BOOTS[first].name);
-        wrap_text(h, t, &lv_font_montserrat_16, C_AMBER);
+        wrap_text(h, t, F_TINY, C_AMBER);
     }
     char w[160];
     bool kok = keep_ok(p, w, sizeof w);
     bool keep = rs_keep && kok;
-    uint64_t fa = rs_free_after(rs_part);
-    uint64_t mx = p->bytes + fa, mn = keep ? keep_min(p, true) : RS_STEP;
+    uint64_t fa = rs_free_after(rs_part), fb = rs_free_before(rs_part, keep), fb0 = rs_free_before(rs_part, false);
+    uint64_t mx = p->bytes + fa + fb, mn = keep ? keep_min(p, true) : RS_STEP;
     if (mn > p->bytes) mn = p->bytes;
     lv_obj_t *c = card(s);
-    text(c, "New size", &lv_font_montserrat_24, C_TEXT);
-    rs_lbl = text(c, "", &lv_font_montserrat_28, C_TEXT);
+    text(c, "new size", F_ROW, C_TEXT);
+    rs_lbl = text(c, "", F_BIG, C_TEXT);
     int smin = (int)((mn + RS_STEP - 1) / RS_STEP), smax = (int)(mx / RS_STEP);
     if (smax > smin) {
-        lv_obj_t *sl = lv_slider_create(c);
-        lv_obj_set_width(sl, LV_PCT(94));
-        lv_obj_set_height(sl, 18);
+        lv_obj_t *sl = slider(c);
+        lv_obj_set_width(sl, LV_PCT(96));
         lv_slider_set_range(sl, smin, smax);
         lv_slider_set_value(sl, rs_steps < 0 ? (int)(p->bytes / RS_STEP) : rs_steps, LV_ANIM_OFF);
         lv_obj_add_event_cb(sl, rs_slide, LV_EVENT_VALUE_CHANGED, NULL);
     }
-    rs_text(p, rs_bytes(p));
+    if (rs_steps > smax) rs_steps = smax;
+    rs_max = mx;
+    char bf[32];
     rb_human_size(fa, a, sizeof a);
-    snprintf(t, sizeof t, fa ? "Smaller frees space after it; larger takes the %s unallocated right after it." :
-             "Smaller frees space after it. Larger needs unallocated space right after it (there is none).", a);
-    wrap_text(c, t, &lv_font_montserrat_16, C_MUTED);
+    rb_human_size(fb0, bf, sizeof bf);
+    if (fa + fb0) snprintf(t, sizeof t, "Unallocated beside it: %s before, %s after. Slide right to take it, left to free some of this one.", fb0 ? bf : "nothing", fa ? a : "nothing");
+    else snprintf(t, sizeof t, "Nothing unallocated beside it, so it can only be made smaller. To make it larger, first tap "
+                  "the partition next to it and unallocate that one.");
+    wrap_text(c, t, F_SMALL, C_MUTED);
+    if (fb0 && !fb) wrap_text(c, "The space before it is too small to copy its files into: it can be used only when it is formatted.", F_SMALL, C_AMBER);
+    rs_note = wrap_text(c, " ", F_SMALL, C_AMBER);
+    rs_text(p, rs_bytes(p));
     lv_obj_t *k = card(s);
     if (kok) {
-        lv_obj_t *r = flag_switch(k, "Keep its files", w, &rs_keep);
+        lv_obj_t *r = flag_switch(k, "keep its files", w, &rs_keep);
         lv_obj_add_event_cb(lv_obj_get_child(r, -1), rs_redraw, LV_EVENT_VALUE_CHANGED, NULL);
     } else {
-        snprintf(t, sizeof t, "%s: its files cannot be kept; it is formatted.", p->fs[0] ? p->fs : "No filesystem");
-        wrap_text(k, t, &lv_font_montserrat_20, C_AMBER);
+        snprintf(t, sizeof t, "%s: its files cannot be kept; it is formatted.", p->fs[0] ? p->fs : "no filesystem");
+        wrap_text(k, t, F_SMALL, C_AMBER);
     }
     if (!keep) {
         static const char *const FSL[4] = {"ext4", "f2fs", "FAT32", "exFAT"};
         if (rs_fs == 0 && (!strcmp(p->fs, "vfat") || !strcmp(p->fs, "exfat")))   /* as it was, by default */
             rs_fs = !strcmp(p->fs, "vfat") ? 2 : 3;
-        lv_obj_t *fr = row(k, 10);
-        for (int i = 0; i < 4; i++) {
-            lv_obj_t *b = button(fr, FSL[i], i == rs_fs ? C_ACCENT : C_CARD2, i == rs_fs ? 0xffffff : C_TEXT, 56);
-            lv_obj_set_flex_grow(b, 1);
-            on_pick(b, SCR_PART_RESIZE, &rs_fs, i);
-        }
-        wrap_text(k, "Everything in it is lost.", &lv_font_montserrat_20, C_RED);
+        lv_obj_t *fr = seg_box(k);
+        for (int i = 0; i < 4; i++) on_pick(seg_item_as_is(fr, FSL[i], i == rs_fs), SCR_PART_RESIZE, &rs_fs, i);
+        wrap_text(k, "Everything in it is lost.", F_SMALL, C_RED);
     }
-    slide_do(slide_to(s, "Slide to resize"), rs_go);
+    slide_do(slide_to(s, "slide to resize", keep ? C_ACCENT : C_RED), rs_go);
     return s;
 }
 
@@ -294,8 +313,8 @@ static const char *locked_why(const rb_dpart *p) {
     if (p->gap) return NULL;
     for (int i = 0; i < M->nparts; i++)
         if (!strcmp(M->parts[i].name, p->name)) {
-            if (M->parts[i].cls == RB_PART_PROTECTED) return "Bootloader and firmware: locked by the guard";
-            if (M->parts[i].cls == RB_PART_IDENTITY) return "Identity (IMEI, calibration, keys): locked";
+            if (M->parts[i].cls == RB_PART_PROTECTED) return "bootloader and firmware: locked by the guard";
+            if (M->parts[i].cls == RB_PART_IDENTITY) return "identity (IMEI, calibration, keys): locked";
         }
     if (!strcmp(p->name, "boot") || !strcmp(p->name, "recovery")) return "RobustBoot starts from here";
     for (int i = 0; i < nboots; i++) {
@@ -357,7 +376,7 @@ static void slot_text(const bi_slot *s, char *out, int len) {
 }
 
 static void bi_where(char *out, int len) {
-    if (!nsl) { snprintf(out, len, "No partitions planned yet"); return; }
+    if (!nsl) { snprintf(out, len, "no partitions planned yet"); return; }
     out[0] = 0;
     char a[32];
     for (int i = 0; i < nsl; i++) {
@@ -380,17 +399,16 @@ static void bi_name_ok(lv_event_t *e) {
 
 static lv_obj_t *build_bi_name(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Name", SCR_INSTALL);
+    status_bar(s, "name", SCR_INSTALL);
     lv_obj_t *c = card(s);
-    text(c, "Name in the boot menu", &lv_font_montserrat_24, C_TEXT);
-    bi_name_ta = lv_textarea_create(c);
-    lv_obj_set_size(bi_name_ta, LV_PCT(100), 70);
+    text(c, "name in the boot menu", F_ROW, C_TEXT);
+    bi_name_ta = field(c);
+    lv_obj_set_size(bi_name_ta, LV_PCT(100), 96);
     lv_textarea_set_one_line(bi_name_ta, true);
     lv_textarea_set_max_length(bi_name_ta, sizeof bi_name - 1);
     lv_textarea_set_text(bi_name_ta, bi_name);
-    lv_obj_set_style_text_font(bi_name_ta, &lv_font_montserrat_24, 0);
-    wrap_text(c, "Any name: it is only what the menu shows.", &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *ok = button(s, LV_SYMBOL_OK "  Done", C_ACCENT, 0xffffff, 76);
+    wrap_text(c, "Any name: it is only what the menu shows.", F_SMALL, C_MUTED);
+    lv_obj_t *ok = button(s, LV_SYMBOL_OK "  done", C_ACCENT, 0xffffff, 76);
     lv_obj_add_event_cb(ok, bi_name_ok, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(bi_name_ta, bi_name_ok, LV_EVENT_READY, NULL);
     keyboard(s, bi_name_ta);

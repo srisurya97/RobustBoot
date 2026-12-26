@@ -193,9 +193,15 @@ prune() {   # root, folder below it ("" = root itself): all but WIPE_KEEP and th
         esac
     done
 }
+sys_on_data() {   # the system that lives in userdata itself (a Linux put there): it is not Android's data then
+    for _it in $ITEMS/*/item; do
+        [ -f "$_it" ] && sed -n 's/^uses=//p' $_it | tr ',' '\n' | grep -qx "userdata:sys" && { sed -n 's/^name=//p' $_it; return; }
+    done
+}
 op_wipe_android() {   # root: /data (tests give another folder)
     r_=${1:-/data}
     say "title Wipe Android's data"
+    [ -n "$1" ] || { so_=$(sys_on_data); [ -z "$so_" ] || fail "$so_ lives in userdata, it is not Android's data. To remove it: Systems, delete. Nothing was wiped"; }
     [ -n "$1" ] || grep -q " /data " /proc/mounts || fail "/data is not open: unlock it first (Storage), or wipe internal storage too"
     if [ -d $r_/unencrypted ]; then   # encrypted files: only when everything that leads to their key is really there
         grep -q "system's file key" /tmp/rb-data-locked 2>/dev/null && fail "Android's own folders could not be opened: only wiping internal storage too works"
@@ -226,6 +232,7 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     say "step Formatting userdata"
     mkfs_on $d f2fs-android || fail "mkfs failed"
     say "ok f2fs (Android profile: encryption, quotas)"
+    so_=$(sys_on_data); [ -z "$so_" ] || say "ok $so_ was in it and is gone: delete its entry in Systems"
     say "step Removing its encryption key"; remove_meta_key; say "ok a new key is made at the next Android start"
     say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
     say "step Mounting the new /data"

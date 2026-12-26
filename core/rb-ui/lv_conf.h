@@ -13,13 +13,9 @@
 #define LV_DPI_DEF 294                         /* a 5" 720p phone; layout sizes in rb-ui are in pixels anyway */
 #define LV_USE_LOG 0
 
-#define LV_FONT_MONTSERRAT_16 1   /* live logs */
-#define LV_FONT_MONTSERRAT_20 1
-#define LV_FONT_MONTSERRAT_24 1
-#define LV_FONT_MONTSERRAT_28 1
-#define LV_FONT_MONTSERRAT_36 1
-#define LV_FONT_MONTSERRAT_48 1
-#define LV_FONT_DEFAULT &lv_font_montserrat_24
+#define LV_FONT_MONTSERRAT_14 0   /* our own: Roboto and the line icons (tools/ui/make-assets.py) */
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(rb_font_reg_30)
+#define LV_FONT_DEFAULT &rb_font_reg_30
 
 #define LV_USE_THEME_DEFAULT 1
 #define LV_THEME_DEFAULT_DARK 1

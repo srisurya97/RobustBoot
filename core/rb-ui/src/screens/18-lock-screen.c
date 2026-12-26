@@ -11,10 +11,16 @@ static lv_obj_t *lock_dots, *lock_msg;
 static const int lock_choices[4] = {15, 60, 300, 900};
 
 static void lock_show(void) {
-    char d[40] = "";
-    size_t n = strlen(lock_entry);
-    for (size_t i = 0; i < n; i++) strcat(d, LV_SYMBOL_BULLET " ");
-    if (lock_dots) lv_label_set_text(lock_dots, n ? d : (lock_mode ? "New PIN" : "Enter PIN"));
+    if (!lock_dots) return;
+    lv_obj_clean(lock_dots);
+    int n = (int)strlen(lock_entry);
+    for (int i = 0; i < (n > 4 ? n : 4); i++) {   /* four rings, more as they are needed; filled as digits come */
+        lv_obj_t *o = box(lock_dots, C_ACCENT, LV_RADIUS_CIRCLE);
+        lv_obj_set_size(o, 32, 32);
+        lv_obj_set_style_border_width(o, 4, 0);
+        lv_obj_set_style_border_color(o, lv_color_hex(i < n ? C_ACCENT : C_MUTED), 0);
+        if (i >= n) lv_obj_set_style_bg_opa(o, LV_OPA_TRANSP, 0);
+    }
 }
 
 /* FNV-1a 64 over salt+PIN, 200000 rounds: not stored in clear, and slow to try every PIN */
@@ -57,7 +63,7 @@ static void lock_key(lv_event_t *e) {
     else if (k == 10 && n) lock_entry[n - 1] = 0;
     else if (k == 11) {
         if (lock_mode == 1) {
-            if (n < 4) { lv_label_set_text(lock_msg, "At least 4 digits"); return; }
+            if (n < 4) { lv_label_set_text(lock_msg, "at least 4 digits"); return; }
             if (live) {
                 char salt[24], hx[17];
                 snprintf(salt, sizeof salt, "%lx%x", (unsigned long)time(NULL), (unsigned)getpid());
@@ -73,7 +79,7 @@ static void lock_key(lv_event_t *e) {
             lv_async_call(go_now, (void *)(intptr_t)SCR_SETTINGS);
             return;
         }
-        if (lv_tick_get() < lock_wait_until) { lock_entry[0] = 0; lv_label_set_text(lock_msg, "Wait 30 s"); return; }
+        if (lv_tick_get() < lock_wait_until) { lock_entry[0] = 0; lv_label_set_text(lock_msg, "wait 30 s"); return; }
         char hx[17] = "";
         if (!lock_demo) pin_hash(rb_setting_str("lock_salt", ""), lock_entry, hx);
         if (lock_demo ? !strcmp(lock_entry, lock_pin) : !strcmp(hx, rb_setting_str("lock_hash", "-"))) {
@@ -88,7 +94,7 @@ static void lock_key(lv_event_t *e) {
         lock_entry[0] = 0;
         if (lock_fails >= 5) lock_wait_until = lv_tick_get() + 30000;
         char m[64];
-        snprintf(m, sizeof m, "Wrong PIN (%d)%s", lock_fails, lock_fails >= 5 ? ": wait 30 s" : "");
+        snprintf(m, sizeof m, "wrong PIN (%d)%s", lock_fails, lock_fails >= 5 ? ": wait 30 s" : "");
         lv_label_set_text(lock_msg, m);
     }
     lock_show();
@@ -97,20 +103,24 @@ static void lock_key(lv_event_t *e) {
 static lv_obj_t *build_lock(void) {
     lv_obj_t *s = screen_base();
     lock_entry[0] = 0;
-    if (lock_mode == 1) status_bar(s, "New PIN", SCR_SETTINGS);
-    else status_bar(s, "RobustBoot", -1);
-    lv_obj_t *c = card(s);
-    lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    text(c, lock_mode ? LV_SYMBOL_EDIT : LV_SYMBOL_EYE_CLOSE, &lv_font_montserrat_36, C_ACCENT);
-    text(c, lock_mode ? "Choose a PIN for RobustBoot" : "RobustBoot is locked", &lv_font_montserrat_28, C_TEXT);
-    lock_dots = text(c, "", &lv_font_montserrat_36, C_TEXT);
-    lock_msg = text(c, lock_mode ? "4 to 8 digits" : "", &lv_font_montserrat_20, C_RED);
+    status_row(s, NULL, lock_mode == 1 ? SCR_SETTINGS : -1);
+    if (W <= H) lv_obj_set_height(spacer(s), 24);
+    lv_obj_t *ti = text_as_is(s, lock_mode ? "new PIN" : "enter PIN", F_TITLE, C_TEXT);
+    lv_obj_set_width(ti, LV_PCT(100));
+    lv_obj_set_style_text_align(ti, LV_TEXT_ALIGN_CENTER, 0);
+    lock_dots = row(s, 28);
+    lv_obj_set_height(lock_dots, 44);
+    lv_obj_set_flex_align(lock_dots, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lock_msg = text(s, lock_mode ? "4 to 8 digits" : "", F_SMALL, lock_mode ? C_MUTED : C_RED);
+    lv_obj_set_width(lock_msg, LV_PCT(100));
+    lv_obj_set_style_text_align(lock_msg, LV_TEXT_ALIGN_CENTER, 0);
     if (!lock_mode && rb_get("lock_pin_demo", NULL)) {
         char d[64];
         snprintf(d, sizeof d, "Demo build: the PIN is %s", rb_get("lock_pin_demo", ""));
-        text(c, d, &lv_font_montserrat_20, C_MUTED);
+        lv_label_set_text(lock_msg, d);
     }
     lock_show();
+    if (W <= H) spacer(s);
     lv_obj_t *pad = box(s, C_BG, 0);
     lv_obj_set_size(pad, LV_PCT(100), LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(pad, LV_FLEX_FLOW_ROW_WRAP);
@@ -123,12 +133,13 @@ static lv_obj_t *build_lock(void) {
         char l[8];
         snprintf(l, sizeof l, "%s", k == 10 ? LV_SYMBOL_BACKSPACE : k == 11 ? LV_SYMBOL_OK : "");
         if (k <= 9) snprintf(l, sizeof l, "%d", k);
-        lv_obj_t *b = button(pad, l, k == 11 ? C_ACCENT : C_CARD, k == 11 ? 0xffffff : C_TEXT, 110);
+        lv_obj_t *b = button(pad, l, k == 11 ? C_ACCENT : C_CARD, k == 11 ? 0xffffff : C_TEXT, W > H ? 76 : 132);
         lv_obj_set_width(b, (W - 2 * PAD - 32) / 3);
+        lv_obj_set_style_text_font(lv_obj_get_child(b, 0), F_HEAD, 0);
         lv_obj_add_event_cb(b, lock_key, LV_EVENT_CLICKED, (void *)(intptr_t)k);
     }
     if (!lock_mode) {
-        wrap_text(s, "The boot menu works without the PIN.", &lv_font_montserrat_20, C_MUTED);
+        wrap_text(s, "The boot menu works without the PIN.", F_SMALL, C_MUTED);
     }
     return s;
 }
@@ -136,7 +147,7 @@ static lv_obj_t *build_lock(void) {
 static void lock_settings(lv_obj_t *s) {
     lv_obj_t *c = card(s);
     section(c, "LOCK SCREEN");
-    lv_obj_t *r = toggle_row(c, "Lock RobustBoot", "A PIN to use RobustBoot; the boot menu works without it",
+    lv_obj_t *r = toggle_row(c, "lock RobustBoot", "a PIN to use RobustBoot; the boot menu works without it",
                              lock_on);
     lv_obj_set_clickable(lv_obj_get_child(r, -1), false);   /* the whole row toggles */
     lv_obj_set_clickable(r, true);
@@ -145,15 +156,15 @@ static void lock_settings(lv_obj_t *s) {
     char t[32];
     if (lock_secs < 60) snprintf(t, sizeof t, "%d s", lock_secs);
     else snprintf(t, sizeof t, "%d min", lock_secs / 60);
-    lv_obj_t *v = value_row(c, "Lock after", t);
+    lv_obj_t *v = value_row(c, "lock after", t);
     lv_obj_set_clickable(v, true);
     mark_control(v);
     lv_obj_add_event_cb(v, lock_after_cb, LV_EVENT_CLICKED, NULL);
     if (!lock_on) lv_obj_set_style_opa(v, LV_OPA_50, 0);
-    lv_obj_t *cp = value_row(c, "Change PIN", lock_pin[0] ? "set" : "not set");
+    lv_obj_t *cp = value_row(c, "change PIN", lock_pin[0] ? "set" : "not set");
     on_pick(cp, SCR_LOCK, &lock_mode, 1);
     wrap_text(c, "Keeps people at the phone out. It cannot stop a computer with fastboot.",
-              &lv_font_montserrat_20, C_MUTED);
+              F_SMALL, C_MUTED);
 }
 
 /* On the phone: lock after the chosen time without a touch */
@@ -171,7 +182,7 @@ static void lock_tick(lv_timer_t *timer) {
 static void menu_stop(lv_event_t *e) {
     (void)e;
     if (menu_timer) { lv_timer_delete(menu_timer); menu_timer = NULL; }
-    if (menu_count_label) lv_label_set_text(menu_count_label, "Waiting for your choice");
+    if (menu_count_label) lv_label_set_text(menu_count_label, "waiting for your choice");
 }
 
 void rb_ui_key_activity(void) { if (menu_timer) menu_stop(NULL); }
@@ -195,7 +206,7 @@ static void menu_tick(lv_timer_t *timer) {
         return;
     }
     char t[96];
-    snprintf(t, sizeof t, "Starting %s in %d s  " LV_SYMBOL_BULLET "  touch to wait", BOOTS[default_boot()].name, menu_left);
+    snprintf(t, sizeof t, "starts in %d s, touch to wait", menu_left);
     lv_label_set_text(menu_count_label, t);
     if (menu_bar && menu_wait > 0) lv_bar_set_value(menu_bar, menu_left * 100 / menu_wait, LV_ANIM_ON);
 }
@@ -231,10 +242,10 @@ static lv_obj_t *build_bootmenu(void) {
     load_boots();
     if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
     lv_obj_t *h = row(s, 12);
-    lv_obj_set_style_pad_top(h, 10, 0);
-    text(h, "Multiboot Menu", &lv_font_montserrat_36, C_TEXT);
+    lv_obj_set_height(h, STATUS_H);
+    wordmark(h);
     spacer(h);
-    lv_obj_t *ck = text(h, rb_get("time", ""), &lv_font_montserrat_24, C_MUTED);
+    lv_obj_t *ck = text(h, rb_get("time", ""), F_SMALL, C_TEXT);
     if (live) {
         menu_clock_gone(NULL);
         menu_clock = lv_timer_create(menu_clock_tick, 5000, ck);
@@ -242,7 +253,10 @@ static lv_obj_t *build_bootmenu(void) {
         menu_clock_tick(menu_clock);
     }
 
-    for (int i = 0; i < nboots; i++) boot_row(s, i, true, SCR_BOOTING);
+    lv_obj_t *mt = text(s, "start", F_TITLE, C_TEXT);
+    (void)mt;
+    lv_obj_t *of[8] = {NULL};
+    for (int i = 0; i < nboots; i++) of[i] = boot_card(s, i, SCR_BOOTING);
 
     lv_obj_t *cd = card(s);
     menu_left = atoi(cfg("bootmenu_wait", "30"));
@@ -252,32 +266,35 @@ static lv_obj_t *build_bootmenu(void) {
     if (d < 0) {   /* nothing installed: nothing counts down */
         menu_count_label = NULL;
         menu_bar = NULL;
-        text(cd, "No OS to boot", &lv_font_montserrat_28, C_TEXT);
-        wrap_text(cd, "Install one from RobustBoot " LV_SYMBOL_RIGHT " Install.", &lv_font_montserrat_20, C_MUTED);
+        text(cd, "no OS to boot", F_BIG, C_TEXT);
+        wrap_text(cd, "Install one from RobustBoot " LV_SYMBOL_RIGHT " Install.", F_SMALL, C_MUTED);
     } else if (launch_failed(t, sizeof t)) {   /* the last one started never got going: nothing starts by itself */
         menu_count_label = NULL;
         menu_bar = NULL;
-        text(cd, LV_SYMBOL_WARNING "  Not started by itself", &lv_font_montserrat_24, C_AMBER);
+        text(cd, LV_SYMBOL_WARNING "  not started by itself", F_ROW, C_AMBER);
         char w[200];
-        snprintf(w, sizeof w, "%s did not get as far as starting last time. Choose a system.", t[0] ? t : "The last system");
-        wrap_text(cd, w, &lv_font_montserrat_20, C_MUTED);
+        snprintf(w, sizeof w, "%s did not get as far as starting last time. Choose a system.", t[0] ? t : "the last system");
+        wrap_text(cd, w, F_SMALL, C_MUTED);
     } else {
-        snprintf(t, sizeof t, "Starting %s in %d s  " LV_SYMBOL_BULLET "  touch to wait", BOOTS[d].name, menu_left);
-        menu_count_label = text(cd, t, &lv_font_montserrat_24, C_TEXT);
+        snprintf(t, sizeof t, "starts in %d s, touch to wait", menu_left);
+        /* on the card of the one that starts: how long yet */
         menu_wait = menu_left;
-        menu_bar = bar(cd, 100, C_GREEN, 10);
-        setting_switch(cd, "Remember this choice", NULL, "bootmenu_remember", 1);
+        menu_bar = bar(of[d], 100, C_ACCENT, 8);
+        lv_obj_set_style_margin_top(menu_bar, 16, 0);
+        menu_count_label = wrap_text(of[d], t, F_SMALL, C_TEXT);
+        lv_obj_set_style_margin_top(menu_count_label, 8, 0);
+        setting_switch(cd, "remember this choice", NULL, "bootmenu_remember", 1);
     }
 
     spacer(s);
     lv_obj_t *br = row(s, 12);
-    lv_obj_t *rb = button(br, LV_SYMBOL_SETTINGS "  RobustBoot", C_CARD, C_TEXT, 84);
+    lv_obj_t *rb = button(br, "RobustBoot", C_CARD, C_TEXT, 96);
     lv_obj_set_flex_grow(rb, 1);
     on_tap(rb, SCR_HOME);
-    lv_obj_t *po = button(br, LV_SYMBOL_POWER "  Power off", C_CARD, C_AMBER, 84);
+    lv_obj_t *po = button(br, LV_SYMBOL_POWER "  power off", C_CARD, C_TEXT, 96);
     lv_obj_set_flex_grow(po, 1);
     lv_obj_add_event_cb(po, reboot_cb, LV_EVENT_CLICKED, (void *)"shutdown,");
-    lv_obj_t *hint = text(s, "Volume keys move, Power starts", &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *hint = text(s, "volume keys move, power starts", F_SMALL, C_MUTED);
     lv_obj_set_width(hint, LV_PCT(100));
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
 
@@ -344,32 +361,31 @@ static void item_default_cb(lv_event_t *e) {
 }
 static lv_obj_t *build_item_name(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "Edit", SCR_BOOT);
+    status_bar(s, "edit", SCR_BOOT);
     load_boots();
     if (sel_boot < 0 || sel_boot >= nboots) sel_boot = default_boot();
-    if (sel_boot < 0) { wrap_text(card(s), "No system chosen.", &lv_font_montserrat_24, C_MUTED); return s; }
+    if (sel_boot < 0) { wrap_text(card(s), "No system chosen.", F_ROW, C_MUTED); return s; }
     lv_obj_t *c = card(s);
-    text(c, "Its name in the boot menu", &lv_font_montserrat_24, C_TEXT);
-    in_ta = lv_textarea_create(c);
-    lv_obj_set_size(in_ta, LV_PCT(100), 70);
+    text(c, "its name in the boot menu", F_ROW, C_TEXT);
+    in_ta = field(c);
+    lv_obj_set_size(in_ta, LV_PCT(100), 96);
     lv_textarea_set_one_line(in_ta, true);
     lv_textarea_set_max_length(in_ta, 40);
     lv_textarea_set_text(in_ta, BOOTS[sel_boot].name);
-    lv_obj_set_style_text_font(in_ta, &lv_font_montserrat_24, 0);
-    wrap_text(c, "Only the name changes: the system and its partitions stay as they are.", &lv_font_montserrat_20, C_MUTED);
+    wrap_text(c, "Only the name changes: the system and its partitions stay as they are.", F_SMALL, C_MUTED);
     bool def = sel_boot == default_boot();
     lv_obj_t *dc = card(s);
-    lv_obj_t *dr = toggle_row(dc, "Start by default", NULL, def);
+    lv_obj_t *dr = toggle_row(dc, "start by default", NULL, def);
     lv_obj_t *dsw = lv_obj_get_child(dr, -1);
     lv_obj_t *dcol = lv_obj_get_child(dr, 0);   /* toggle_row: the title column, then the switch */
     char t[160];
     if (def) snprintf(t, sizeof t, "It starts by itself when the countdown ends. To change it, make another system the default.");
     else snprintf(t, sizeof t, "Now %s starts by default. Only one system can be the default.",
                   default_boot() >= 0 ? BOOTS[default_boot()].name : "none");
-    lv_obj_t *dsub = wrap_text(dcol, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *dsub = wrap_text(dcol, t, F_SMALL, C_MUTED);
     if (def) lv_obj_add_state(dsw, LV_STATE_DISABLED);
     lv_obj_add_event_cb(dsw, item_default_cb, LV_EVENT_VALUE_CHANGED, dsub);
-    lv_obj_t *ok = button(s, LV_SYMBOL_OK "  Save", C_ACCENT, 0xffffff, 76);
+    lv_obj_t *ok = button(s, LV_SYMBOL_OK "  save", C_ACCENT, 0xffffff, 76);
     lv_obj_add_event_cb(ok, in_ok, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(in_ta, in_ok, LV_EVENT_READY, NULL);
     keyboard(s, in_ta);
@@ -395,36 +411,26 @@ static lv_obj_t *build_booting(void) {
     if (boot_from != SCR_BOOTMENU && !boot_confirmed && boot_run != sel_boot) {   /* asked first */
         spacer(s);
         char t[220];
-        snprintf(t, sizeof t, "Start %s?", b->name);
-        wrap_text(s, t, &lv_font_montserrat_36, C_TEXT);
+        snprintf(t, sizeof t, "start %s?", b->name);
+        wrap_text(s, t, F_TITLE, C_TEXT);
         snprintf(t, sizeof t, "from %s", b->where);
-        wrap_text(s, t, &lv_font_montserrat_20, C_MUTED);
+        wrap_text(s, t, F_SMALL, C_MUTED);
         lv_obj_t *c = card(s);
         wrap_text(c, "RobustBoot closes and the phone starts this system. To come back to RobustBoot, restart the phone.",
-                  &lv_font_montserrat_20, C_MUTED);
-        snprintf(t, sizeof t, LV_SYMBOL_PLAY "  Start %s", b->name);
-        lv_obj_t *y = button(s, t, C_CARD2, C_GREEN, 76);
+                  F_SMALL, C_MUTED);
+        snprintf(t, sizeof t, LV_SYMBOL_PLAY "  start %s", b->name);
+        lv_obj_t *y = button(s, t, C_ACCENT, 0xffffff, 100);
         lv_obj_add_event_cb(y, boot_yes_cb, LV_EVENT_CLICKED, NULL);
-        lv_obj_t *n = button(s, LV_SYMBOL_CLOSE "  Cancel", C_CARD, C_TEXT, 64);
+        lv_obj_t *n = button(s, "cancel", C_CARD, C_TEXT, 88);
         lv_obj_add_event_cb(n, boot_no_cb, LV_EVENT_CLICKED, NULL);
         return s;
     }
     spacer(s);
-    lv_obj_t *col = column(box(s, C_BG, 0), 6);
-    lv_obj_set_size(col, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_t *sp = lv_spinner_create(col);
-    lv_obj_set_size(sp, 120, 120);
-    lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
-    lv_obj_set_style_arc_width(sp, 10, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_width(sp, 10, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(sp, lv_color_hex(C_CARD2), LV_PART_MAIN);
-    lv_obj_set_style_margin_bottom(sp, 24, 0);
     char t[200];
-    snprintf(t, sizeof t, "Starting %s", b->name);
-    text(col, t, &lv_font_montserrat_36, C_TEXT);
-    snprintf(t, sizeof t, "from %s", b->where);
-    text(col, t, &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *nm = wrap_text(s, b->name, F_TITLE, C_TEXT);
+    lv_obj_set_style_margin_bottom(nm, -14, 0);
+    snprintf(t, sizeof t, "starting from %s", b->where);
+    wrap_text(s, t, F_SMALL, C_MUTED);
     lv_obj_t *c = card(s);
     const char *img = boot_image_of(b);
     if (live && img) {
@@ -437,10 +443,10 @@ static lv_obj_t *build_booting(void) {
             snprintf(cmd, sizeof cmd, "/system/bin/sh /system/bin/rb-kexec-boot.sh '%s' >/dev/null 2>&1 &", img);
             if (system(cmd)) fprintf(stderr, "rb-ui: cannot start %s\n", cmd);
         }
-        static const char *names[][2] = {{"fresh", "Phone ready to hand over"}, {"read", "Boot image read"},
-                                         {"unpack", "Kernel unpacked"}, {"tree", "Hardware description"},
-                                         {"cmdline", "Command line built"}, {"loaded", "Loaded into memory"},
-                                         {"go", "Handing over"}};
+        static const char *names[][2] = {{"fresh", "phone ready to hand over"}, {"read", "boot image read"},
+                                         {"unpack", "kernel unpacked"}, {"tree", "hardware description"},
+                                         {"cmdline", "command line built"}, {"loaded", "loaded into memory"},
+                                         {"go", "handing over"}};
         enum { nn = sizeof names / sizeof names[0] };
         char line[300], st[nn][160] = {{0}}, why[240] = "";
         FILE *f = fopen("/tmp/rb-boot.status", "r");
@@ -461,41 +467,40 @@ static lv_obj_t *build_booting(void) {
             bool ok = st[i][0], now = !ok && pending;
             if (!ok) pending = false;
             text(r, ok ? LV_SYMBOL_OK : now ? (why[0] ? LV_SYMBOL_CLOSE : LV_SYMBOL_RIGHT) : LV_SYMBOL_DUMMY " ",
-                 &lv_font_montserrat_24, ok ? C_GREEN : now ? (why[0] ? C_RED : C_ACCENT) : C_MUTED);
+                 F_ROW, ok ? C_GREEN : now ? (why[0] ? C_RED : C_ACCENT) : C_MUTED);
             lv_obj_t *col2 = column(box(r, C_CARD, 0), 2);
             lv_obj_set_style_bg_opa(col2, LV_OPA_TRANSP, 0);
             lv_obj_set_size(col2, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
             lv_obj_set_flex_grow(col2, 1);
             lv_obj_set_width(col2, 1);
-            text(col2, names[i][1], &lv_font_montserrat_24, ok || now ? C_TEXT : C_MUTED);
-            if (ok && strcmp(st[i], "done")) wrap_text(col2, st[i], &lv_font_montserrat_20, C_MUTED);
-            if (now && why[0]) wrap_text(col2, why, &lv_font_montserrat_20, C_RED);
+            text(col2, names[i][1], F_ROW, ok || now ? C_TEXT : C_MUTED);
+            if (ok && strcmp(st[i], "done")) wrap_text(col2, st[i], F_SMALL, C_MUTED);
+            if (now && why[0]) wrap_text(col2, why, F_SMALL, C_RED);
         }
         spacer(s);
         if (why[0]) {
-            lv_obj_t *bk = button(s, "Back", C_CARD, C_TEXT, 72);
+            lv_obj_t *bk = button(s, "back", C_CARD, C_TEXT, 72);
             lv_obj_add_event_cb(bk, boot_leave, LV_EVENT_CLICKED, NULL);
         } else {
-            lv_obj_t *n = text(s, "The screen goes dark for a moment. When the system restarts, RobustBoot comes back", &lv_font_montserrat_20, C_MUTED);
+            lv_obj_t *n = text(s, "The screen goes dark for a moment. When the system restarts, RobustBoot comes back", F_SMALL, C_MUTED);
             lv_obj_set_width(n, LV_PCT(100));
-            lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
             if (!boot_poll) boot_poll = lv_timer_create(boot_poll_cb, 400, NULL);
         }
         return s;
     }
-    const char *steps[4] = {"Boot image read", "Hardware description", "Loaded into memory", "Handing over"};
+    const char *steps[4] = {"boot image read", "hardware description", "loaded into memory", "handing over"};
     for (int i = 0; i < 4; i++) {
         lv_obj_t *r = row(c, 12);
-        text(r, i < 3 ? LV_SYMBOL_OK : LV_SYMBOL_RIGHT, &lv_font_montserrat_24, i < 3 ? C_GREEN : C_ACCENT);
-        text(r, steps[i], &lv_font_montserrat_24, C_TEXT);
+        text(r, i < 3 ? LV_SYMBOL_OK : LV_SYMBOL_RIGHT, F_ROW, i < 3 ? C_GREEN : C_ACCENT);
+        text(r, steps[i], F_ROW, C_TEXT);
     }
     if (strstr(b->flags, "default") == NULL && rb_setting_int("bootmenu_remember", rb_get_int("bootmenu_remember", 1)))
-        text(c, LV_SYMBOL_SAVE "  Saved as the default", &lv_font_montserrat_20, C_GREEN);
+        text(c, LV_SYMBOL_SAVE "  saved as the default", F_SMALL, C_GREEN);
     spacer(s);
-    lv_obj_t *n = text(s, live ? "Not installed yet: there is nothing to start" : "Preview: nothing is started",
-                       &lv_font_montserrat_20, C_MUTED);
+    lv_obj_t *n = text(s, live ? "not installed yet: there is nothing to start" : "preview: nothing is started",
+                       F_SMALL, C_MUTED);
     lv_obj_set_width(n, LV_PCT(100));
-    lv_obj_set_style_text_align(n, LV_TEXT_ALIGN_CENTER, 0);
-    on_tap(button(s, "Back", C_CARD, C_MUTED, 72), SCR_BOOT);
+
+    on_tap(button(s, "back", C_CARD, C_MUTED, 72), SCR_BOOT);
     return s;
 }

@@ -8,7 +8,8 @@ f2fs_grow() {
 }
 # resize-part <name> <bytes> <keep|ext4|f2fs|vfat|exfat|f2fs-android>: a partition made smaller or larger, its files
 # kept (ext4, f2fs) or formatted. Smaller: as a shrink of the partition planner (the room after it becomes free).
-# Larger: into the unallocated space right after it; its entry keeps its number, start, name, type and id.
+# Larger: into the unallocated space right after it; its entry keeps its number, start, name, type and id. More than
+# that: into the unallocated space right before it too. It then starts there, its files copied (move_front).
 # An SD card or USB drive as phones and cameras format them: an MBR table, partitions without names. One of its (up to 4)
 # primary partitions gets another size: its entry's sector count, nothing else in the table but its type.
 byte() { $BB od -An -tu1 -j$2 -N1 "$1" | tr -d ' '; }
@@ -54,6 +55,54 @@ op_resize_mbr() {   # device bytes fs|keep
     else say "step Formatting as $nfs"; mkfs_on $d $nfs || fail "mkfs failed (see the log)"; check_mount $d $nfs || fail "the new filesystem does not mount"; fi
     say "done $b is $((newsec / 2048)) MiB$([ $nfs = keep ] && echo ", files kept")"
 }
+# move_front: $pn to the start of the room before it. Its bytes are copied to a partition made there for that
+# (rb_move), read back and compared; one write of the table then gives $pn that place, and the old one is free. Until
+# that write the old one is whole, so a phone that goes off in between has lost nothing.
+move_drop() { [ ! -e $BYNAME/rb_move ] || part_delete $disk "" rb_move; }
+move_front() {
+    len=$sz
+    if [ "$nfs" = keep ]; then
+        if [ $((st - front)) -lt $sz ]; then   # it would be copied over itself: only what fits before it, first made that small
+            [ "$f" = ext4 ] || fail "$f: to keep its files it needs $((sz / 2048)) MiB unallocated before it, there are $(( (st - front) / 2048 ))"
+            len=$(( (st - front) / 2048 * 2048 ))
+            say "step Making its filesystem $((len / 2048)) MiB, to copy it"
+            run $B/e2fsck -f -y $d; [ $? -le 1 ] || fail "$pn has errors e2fsck could not fix (nothing changed)"
+            run $B/resize2fs $d $((len / 2))K || fail "its files do not fit in the $((len / 2048)) MiB before it: nothing changed. Free some space in it, or format it"
+        else
+            say "step Checking its filesystem"
+            case $f in ext4) run $B/e2fsck -f -y $d; [ $? -le 1 ] ;; f2fs) run $B/fsck.f2fs -f -y $d ;; esac || fail "$pn has errors that could not be fixed (nothing changed)"
+        fi
+        say "ok"
+        printf 'disk=%s\nnew=rb_move %s none after=%s\n' $disk $((len * 512)) $prev > /tmp/rb-move.plan
+        say "step Making room for the copy"; ( say() { case $1 in title*|ok*) ;; esac; echo "[$(date +%T)]    $*" >> $LOG; }; part_apply /tmp/rb-move.plan ) || exit 1
+        num=$(cat /sys/class/block/$b/partition)   # part_apply has its own num
+        t=$(dev_of rb_move) || fail "no partition rb_move"; tb=$(basename $t)
+        [ "$(cat /sys/class/block/$tb/start)" = $front ] && [ "$(cat /sys/class/block/$tb/size)" -ge $len ] || { move_drop; fail "the room before it is too small (nothing changed)"; }
+        say "step Copying it"
+        track $((len * 512)) $BB dd if=$d of=$t bs=4194304 count=$((len * 512)) iflag=count_bytes,fullblock conv=fsync || { move_drop; fail "the copy failed: $pn is as it was"; }
+        echo 3 > /proc/sys/vm/drop_caches
+        say "step Comparing the copy"
+        h1=$(sha_first $d $((len * 512))) h2=$(sha_first $t $((len * 512)))
+        [ -n "$h1" ] && [ "$h1" = "$h2" ] || { move_drop; fail "the copy is not the same: $pn is as it was"; }
+        say "ok the same sha256"
+    fi
+    say "step Saving the partition table"
+    snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
+    gpt_save $dk $snap
+    max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
+    say "step Writing the partition table"
+    ea_=$(entry_args $dk $num $num $front $((front + newsec - 1))) || exit 1
+    tnum=""; [ "$nfs" = keep ] && tnum=$(cat /sys/class/block/$tb/partition)
+    gpt_write $dk $snap "$tnum $num" ${tnum:+-d $tnum} -d $num $ea_
+    n=$((max - $(echo $num $tnum | wc -w)))
+    say "ok verified; the other $n entries are unchanged byte for byte"
+    say "step Telling the kernel"
+    for x in $tnum $num; do run $B/partx -d --nr $x $dk; done
+    [ -z "$tnum" ] || { rm -f $BYNAME/rb_move; sed -i '/^rb_move$/d' $MADE; }
+    kernel_add $disk $num $pn
+    d=$(dev_of "$pn") || fail "no partition $pn"
+    say "ok $((newsec / 2048)) MiB"
+}
 op_resize_part() {
     pn=$1; want=$2; nfs=$3
     d=$(dev_of "$pn") || fail "no partition $pn"
@@ -76,11 +125,21 @@ op_resize_part() {
         say "done $pn is $((newsec / 2048)) MiB; $(( (sz - newsec) / 2048 )) MiB after it is unallocated"
         return
     fi
-    # larger: only into unallocated space right after it
+    [ ! -e $BYNAME/rb_move ] || { say "step Removing the copy an interrupted move left"; part_delete $disk "" rb_move; d=$(dev_of "$pn"); b=$(basename $d); num=$(cat /sys/class/block/$b/partition); }
+    # larger: into the unallocated space right after it, then the one right before it
     nxt=$($SGD -p $dk | awk -v e=$((st + sz)) '$1 ~ /^[0-9]+$/ && $2 >= e {print $2}' | sort -n | head -1)
     lastu=$($SGD -p $dk | sed -n 's/.*last usable sector is \([0-9]*\).*/\1/p')
     lim=${nxt:-$((lastu + 1))}
-    [ $((st + newsec)) -le $lim ] || fail "only $(( (lim - st) / 2048 )) MiB fit: after that, the next partition starts"
+    front=$st; prev=""
+    if [ $((st + newsec)) -gt $lim ]; then   # not enough after it: from the end of the partition before it
+        set -- $($SGD -p $dk | awk -v s=$st '$1 ~ /^[0-9]+$/ && $3 < s && $3 > e {e = $3; n = $1} END {print n, e}')
+        [ -n "$2" ] && { front=$(( ($2 + 2048) / 2048 * 2048 ))
+            prev=$($SGD -i $1 $dk | sed -n "s/^Partition name: '\(.*\)'\$/\1/p"); }
+        over=$((front + newsec - lim))   # all of the room, asked for before its edges were rounded to whole MiB
+        [ $over -gt 0 ] && [ $over -le 4096 ] && newsec=$(( (lim - front) / 2048 * 2048 ))
+        [ $newsec -gt $sz ] || fail "no room beside it"
+        [ $((front + newsec)) -le $lim ] || fail "only $(( (lim - front) / 2048 )) MiB fit between its neighbours"
+    fi
     f=$(fs_of $d)
     if [ "$nfs" = keep ]; then
         case $f in ext4|f2fs) ;; *) fail "$pn is ${f:-raw data}: its files can be kept only on ext4 or f2fs (format it instead)" ;; esac
@@ -88,33 +147,26 @@ op_resize_part() {
     say "step Unmounting $pn"
     unmount_dev $d; [ -z "$(mounts_of $d)" ] || fail "$pn is still mounted"
     say "ok"
-    say "step Saving the partition table"
-    mkdir -p /cache/robustboot/gpt; snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
-    run $SGD --backup=$snap $dk || fail "cannot save the table"
-    max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
-    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table"
-    say "ok $snap"
-    say "step Writing the partition table"
-    tc=$($SGD -i $num $dk | sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p')
-    ug=$($SGD -i $num $dk | sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p')
-    at=$($SGD -i $num $dk | sed -n 's/^Attribute flags: \([0-9a-fA-F]*\).*/\1/p')
-    [ "$at" = 0000000000000000 ] || fail "$pn has attribute flags $at: not handled"
-    run $SGD -d $num -n $num:$st:$((st + newsec - 1)) -t $num:$tc -u $num:$ug -c $num:$pn $dk ||
-        fail "sgdisk refused the change (the table is unchanged)"
-    $SGD -v $dk >> $LOG 2>&1; $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
-    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
-    n=0
-    while read -r i hex; do
-        [ "$i" = $num ] && continue
-        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
-        n=$((n + 1))
-    done < /tmp/rb-gpt.before
-    [ $n = $((max - 1)) ] || fail "compared $n entries, expected $((max - 1))"
-    say "ok verified; the other $n entries are unchanged byte for byte"
-    say "step Telling the kernel"
-    [ "$(cat /sys/class/block/$b/size)" = $newsec ] || run $B/partx -u --nr $num $dk
-    [ "$(cat /sys/class/block/$b/size)" = $newsec ] || fail "the kernel still sees the old size (restart, then Fill)"
-    say "ok $((newsec / 2048)) MiB"
+    if [ $front != $st ]; then move_front
+    else
+        say "step Saving the partition table"
+        snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
+        gpt_save $dk $snap
+        max=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
+        say "ok $snap"
+        say "step Writing the partition table"
+        tc=$($SGD -i $num $dk | sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p')
+        ug=$($SGD -i $num $dk | sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p')
+        at=$($SGD -i $num $dk | sed -n 's/^Attribute flags: \([0-9a-fA-F]*\).*/\1/p')
+        [ "$at" = 0000000000000000 ] || fail "$pn has attribute flags $at: not handled"
+        gpt_write $dk $snap $num -d $num -n $num:$st:$((st + newsec - 1)) -t $num:$tc -u $num:$ug -c $num:$pn
+        n=$((max - 1))
+        say "ok verified; the other $n entries are unchanged byte for byte"
+        say "step Telling the kernel"
+        [ "$(cat /sys/class/block/$b/size)" = $newsec ] || run $B/partx -u --nr $num $dk
+        [ "$(cat /sys/class/block/$b/size)" = $newsec ] || fail "the kernel still sees the old size (restart, then Fill)"
+        say "ok $((newsec / 2048)) MiB"
+    fi
     if [ "$nfs" = keep ]; then
         say "step Growing its filesystem (files kept)"
         case $f in

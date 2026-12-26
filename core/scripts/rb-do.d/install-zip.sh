@@ -153,6 +153,11 @@ op_install_zip() {
         [ -n "$(map_to $n)" ] || fail "the zip writes $n: the plan gives it no partition (map=$n <partition>)"
     done
     grep -qx boot $w/names || fail "the zip writes no boot image: nothing to start"
+    zd_=$(blk "$($BB df -P "$z" 2>/dev/null | awk 'NR == 2 {print $1}')")
+    while read -r from to; do   # its own partition would be erased under it
+        [ "$to" != @skip ] && [ -n "$zd_" ] && d=$(dev_of $to) && [ "$(blk $d)" = "$zd_" ] &&
+            fail "$(basename "$z") is on $to, which this erases: move it to another storage first (Files). Nothing was changed"
+    done < $w/maps
     # partitions: made by the plan, or there already
     plan_parts $plan
     pre_format

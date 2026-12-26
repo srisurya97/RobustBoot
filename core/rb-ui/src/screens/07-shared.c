@@ -6,35 +6,35 @@ static lv_obj_t *section(lv_obj_t *parent, const char *t) {
     size_t i = 0;
     for (; t[i] && i < sizeof low - 1; i++) low[i] = (char)tolower((unsigned char)t[i]);
     low[i] = 0;
-    lv_obj_t *l = text(parent, low, &lv_font_montserrat_20, C_MUTED);
+    /* the first thing in a card on the screen: it stands above the card, as its heading */
+    lv_obj_t *scr = lv_obj_get_parent(parent);
+    bool above = scr && lv_obj_get_screen(parent) == scr && !lv_obj_get_child_count(parent) && lv_obj_get_style_radius(parent, 0) == R_CARD;
+    lv_obj_t *l = text(above ? scr : parent, low, F_SMALL, C_MUTED);
     lv_obj_set_style_pad_top(l, 6, 0);
+    if (above) lv_obj_move_to_index(l, lv_obj_get_index(parent));
     return l;
 }
 
 static lv_obj_t *toggle_row(lv_obj_t *parent, const char *title, const char *sub, bool on) {
-    lv_obj_t *r = row(parent, 12);
-    lv_obj_set_style_pad_ver(r, 6, 0);
+    lv_obj_t *r = list_row(row(parent, 16));
     lv_obj_t *c = column(box(r, C_CARD, 0), 2);
-    lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+    lv_obj_set_size(c, 1, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(c, 1);
-    text(c, title, &lv_font_montserrat_24, C_TEXT);
-    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *sw = lv_switch_create(r);
-    lv_obj_set_size(sw, 84, 46);
-    lv_obj_set_ext_click_area(sw, 10);
+    wrap_text_as_is(c, title, F_ROW, C_TEXT);
+    if (sub) wrap_text(c, sub, F_SMALL, C_MUTED);
+    lv_obj_t *sw = toggle(r);
     if (on) lv_obj_set_checked(sw, true);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(C_ACCENT), LV_PART_INDICATOR | LV_STATE_CHECKED);
     row_taps(r, sw);
     return r;
 }
 
 static lv_obj_t *value_row(lv_obj_t *parent, const char *title, const char *value) {
-    lv_obj_t *r = row(parent, 12);
-    lv_obj_set_style_pad_ver(r, 8, 0);
-    text(r, title, &lv_font_montserrat_24, C_TEXT);
+    lv_obj_t *r = list_row(row(parent, 14));
+    lv_obj_set_style_min_height(r, 72, 0);
+    text(r, title, F_ROW, C_TEXT);
     spacer(r);
-    text(r, value, &lv_font_montserrat_20, C_ACCENT);
-    text(r, LV_SYMBOL_RIGHT, &lv_font_montserrat_20, C_MUTED);
+    text(r, value, F_ROW, C_ACCENT);
+    text(r, LV_SYMBOL_RIGHT, F_SMALL, C_MUTED);
     return r;
 }
 
@@ -59,12 +59,12 @@ static lv_obj_t *flag_switch_as_is(lv_obj_t *p, const char *title, const char *s
 }
 #define flag_switch(p, title, sub, v) flag_switch_as_is(p, OWN(title), OWN(sub), v)
 /* A setting with a few values: each tap steps to the next, kept in the settings file */
-typedef struct { const char *key; const char *const *vals, *const *labels; int n; } cycle_def;
+typedef struct { const char *key; const char *const *vals, *const *labels; int n, def; } cycle_def;   /* def: the default's place */
 static const char *cfg(const char *key, const char *def) { return rb_setting_str(key, rb_get(key, def)); }
 static int cycle_index(const cycle_def *c) {
-    const char *cur = cfg(c->key, c->vals[0]);
+    const char *cur = cfg(c->key, c->vals[c->def]);
     for (int i = 0; i < c->n; i++) if (!strcmp(c->vals[i], cur)) return i;
-    return 0;
+    return c->def;
 }
 static void cycle_cb(lv_event_t *e) {
     const cycle_def *c = lv_event_get_user_data(e);
@@ -80,32 +80,54 @@ static lv_obj_t *cycle_row_as_is(lv_obj_t *p, const char *title, const cycle_def
 }
 #define cycle_row(p, title, c) cycle_row_as_is(p, OWN(title), c)
 
-/* A long screen scrolls under its title bar: the bar is FLOATING (out of the layout, does not scroll), painted with
- * the background, and kept on top (rb_ui_build raises it once the screen is built), so Back is always reachable. */
+/* The same, with its few values side by side: a tap chooses one. then: what else a choice does */
+typedef struct { const cycle_def *c; int i; void (*then)(void); } seg_choice;
+static seg_choice seg_choices[24];
+static int nseg;
+static void seg_choice_cb(lv_event_t *e) {
+    const seg_choice *q = lv_event_get_user_data(e);
+    rb_setting_set_str(q->c->key, q->c->vals[q->i]);
+    if (q->then) q->then();
+    lv_async_call(go_now, (void *)(intptr_t)current);
+}
+static lv_obj_t *seg_setting(lv_obj_t *p, const cycle_def *c, void (*then)(void)) {
+    lv_obj_t *g = seg_box(p);
+    for (int i = 0; i < c->n; i++) {
+        lv_obj_t *o = seg_item(g, c->labels[i], i == cycle_index(c));
+        seg_choice *q = &seg_choices[nseg++ % (int)(sizeof seg_choices / sizeof seg_choices[0])];
+        *q = (seg_choice){c, i, then};
+        lv_obj_add_event_cb(o, seg_choice_cb, LV_EVENT_CLICKED, q);
+    }
+    return g;
+}
+
+/* A long screen scrolls under its status row, which: is FLOATING (out of the layout, does not scroll), painted with
+ * the background, and kept on top (rb_ui_build raises it once the screen is built). */
 static lv_obj_t *pinned_bar;
-static lv_obj_t *scroll_screen(const char *title, int back) {
+#define ROW_TOP 12   /* above the status row */
+static lv_obj_t *scroll_screen_as_is(const char *name, int back) {
+    char title[128];
+    snprintf(title, sizeof title, "%s", name);
     lv_obj_t *s = screen_base();
     scrolls_here(s);
     lv_obj_set_scroll_dir(s, LV_DIR_VER);
-    status_bar(s, title, back);
-    lv_obj_t *bar = lv_obj_get_child(s, -1);
+    lv_obj_t *bar = status_row(s, title, back);
     lv_obj_set_floating(bar, true);
-    /* the back button sits away from the top-left corner, whose touch is unreliable on some panels */
-    int top = back >= 0 ? 34 : 12;
-    lv_obj_set_style_pad_top(s, top + 64 + 18, 0);          /* room for the bar */
+    int h = ROW_TOP + STATUS_H, room = h + 10;
+    lv_obj_set_style_pad_top(s, room, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(bar, lv_color_hex(C_BG), 0);
-    lv_obj_set_style_pad_top(bar, top, 0);
+    lv_obj_set_style_pad_top(bar, ROW_TOP, 0);
     lv_obj_set_style_pad_hor(bar, PAD, 0);
-    if (back >= 0) lv_obj_set_style_pad_left(bar, PAD + 26, 0);
-    lv_obj_set_size(bar, W, top + 64);
-    lv_obj_set_pos(bar, -PAD, -(top + 64 + 18));
+    lv_obj_set_size(bar, W, h);
+    lv_obj_set_pos(bar, -PAD, -room);
     pinned_bar = bar;
     return s;
 }
+#define scroll_screen(title, back) scroll_screen_as_is(OWN(title), back)
 
 /* ---------- bottom navigation bar (Back + Home), on content screens ---------- */
-#define NAVBAR_H 88
+#define NAVBAR_H 116
 /* run after the current event (go_now deletes the screen the button lives on; see the note by go_now) */
 static void nav_back_do(void *u) {
     (void)u;
@@ -136,14 +158,11 @@ static bool scr_has_navbar(lv_obj_t *s, int scr) {
     return true;
 }
 
-static lv_obj_t *nav_button(lv_obj_t *bar, const char *sym, const char *label, lv_event_cb_t cb) {
-    lv_obj_t *b = box(bar, C_CARD2, R_IN);
-    lv_obj_set_size(b, 300, 64);
-    lv_obj_set_flex_flow(b, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(b, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(b, 12, 0);
-    text(b, sym, &lv_font_montserrat_28, C_TEXT);
-    text(b, label, &lv_font_montserrat_24, C_TEXT);
+static lv_obj_t *nav_button(lv_obj_t *bar, const char *label, lv_event_cb_t cb) {
+    lv_obj_t *b = box(bar, C_CARD2, R_TILE);
+    lv_obj_set_size(b, 1, 88);
+    lv_obj_set_flex_grow(b, 1);
+    lv_obj_center(text_as_is(b, label, F_BIG, C_TEXT));
     lv_obj_set_clickable(b, true);
     lv_obj_set_ext_click_area(b, 10);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
@@ -158,53 +177,40 @@ static void add_nav_bar(lv_obj_t *s, int scr) {
     lv_obj_t *sheet = sheet_dim;
     sheet_dim = NULL;
     if (!scr_has_navbar(s, scr)) return;
-    if (back_btn) {
-        lv_obj_t *r = lv_obj_get_parent(back_btn);
-        lv_obj_set_style_pad_left(r, lv_obj_get_style_pad_right(r, 0), 0);
-        /* the bar sat lower only for that button: up, as on the home screen */
-        if (lv_obj_is_floating(r)) {   /* scroll_screen: pinned, with the room for it in the screen's top */
-            const int top = 12;
-            lv_obj_set_style_pad_top(s, top + 64 + 18, 0);
-            lv_obj_set_style_pad_top(r, top, 0);
-            lv_obj_set_height(r, top + 64);
-            lv_obj_set_y(r, -(top + 64 + 18));
-        } else {
-            lv_obj_set_style_pad_top(r, 0, 0);
-            lv_obj_set_height(r, 64);
-        }
-        lv_obj_delete(back_btn);
-        back_btn = NULL;
-    }
+    if (back_btn) { lv_obj_delete(back_btn); back_btn = NULL; }
     if (scr != SCR_TERMINAL) lv_obj_set_style_pad_bottom(s, lv_obj_get_style_pad_bottom(s, 0) + NAVBAR_H + 14, 0);
 
     if (sheet) {
         lv_obj_set_y(sheet, -lv_obj_get_style_pad_top(s, 0));
         lv_obj_set_height(sheet, H - NAVBAR_H);
+        lv_obj_t *d = lv_obj_get_child(sheet, 0);
+        lv_obj_set_style_max_height(d, H - NAVBAR_H, 0);   /* turned: what does not fit is scrolled to */
+        scrolls_here(d);
+        lv_obj_set_scroll_dir(d, LV_DIR_VER);
     }
-    lv_obj_t *bar = box(s, C_CARD, 0);
+    lv_obj_t *bar = box(s, C_BG, 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_floating(bar, true);
     lv_obj_set_size(bar, W, NAVBAR_H);
     lv_obj_set_pos(bar, -lv_obj_get_style_pad_left(s, 0), H - NAVBAR_H - lv_obj_get_style_pad_top(s, 0));
-    lv_obj_set_style_border_width(bar, 1, 0);
-    lv_obj_set_style_border_color(bar, lv_color_hex(C_LINE), 0);
-    lv_obj_set_style_border_side(bar, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_pad_hor(bar, PAD, 0);
+    lv_obj_set_style_pad_column(bar, 20, 0);
     lv_obj_set_flex_flow(bar, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    nav_button(bar, LV_SYMBOL_LEFT, "back", nav_back_cb);
-    nav_button(bar, LV_SYMBOL_HOME, "home", nav_home_cb);
+    lv_obj_set_flex_align(bar, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    nav_button(bar, LV_SYMBOL_LEFT "  back", nav_back_cb);
+    nav_button(bar, "home", nav_home_cb);
     lv_obj_move_foreground(bar);
 }
 
 static lv_obj_t *action_row_as_is(lv_obj_t *parent, const char *sym, uint32_t color, const char *title, const char *sub,
                             const char *btn, uint32_t btn_color, int target) {
-    lv_obj_t *r = row(parent, 14);
-    lv_obj_set_style_pad_ver(r, 6, 0);
-    text(r, sym, &lv_font_montserrat_28, color);
+    lv_obj_t *r = list_row(row(parent, 18));
+    text(r, sym, F_BIG, color);
     lv_obj_t *c = column(box(r, C_CARD, 0), 2);
     lv_obj_set_size(c, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(c, 1);
-    text(c, title, &lv_font_montserrat_24, C_TEXT);
-    if (sub) wrap_text(c, sub, &lv_font_montserrat_20, C_MUTED);
+    text(c, title, F_ROW, C_TEXT);
+    if (sub) wrap_text(c, sub, F_SMALL, C_MUTED);
     lv_obj_t *b = small_button(r, btn, btn_color);
     if (target >= 0) on_tap(b, target);
     return b;
@@ -220,12 +226,12 @@ static lv_obj_t *sheet_over(lv_obj_t *s, int close_to) {
     lv_obj_set_size(dim, W, H);
     lv_obj_set_pos(dim, -PAD, -lv_obj_get_style_pad_top(s, 0));   /* a scrolling screen has more room at its top */
     on_tap(dim, close_to);
-    lv_obj_t *d = column(box(dim, C_CARD2, 26), R_IN);
+    lv_obj_t *d = column(box(dim, C_CARD2, R_CARD), 14);
     lv_obj_set_size(d, W, LV_SIZE_CONTENT);
-    lv_obj_set_style_pad_all(d, 28, 0);
-    lv_obj_set_style_pad_bottom(d, 40, 0);
-    lv_obj_set_style_max_height(d, H - NAVBAR_H - 60, 0);
-    lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, 26);
+    lv_obj_set_style_pad_all(d, PAD, 0);
+    lv_obj_set_style_pad_bottom(d, 28 + R_CARD, 0);   /* its lower corners are below the edge */
+    lv_obj_set_style_max_height(d, H - 60, 0);
+    lv_obj_align(d, LV_ALIGN_BOTTOM_MID, 0, R_CARD);
     lv_obj_set_clickable(d, true);   /* taps on the sheet itself do not close it */
     return d;
 }

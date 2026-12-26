@@ -99,7 +99,7 @@ static void wifi_net_cb(lv_event_t *e) {
     }
     lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI_PASS);
 }
-static const char *signal_word(int dbm) { return dbm >= -55 ? "Strong" : dbm >= -70 ? "Good" : dbm >= -80 ? "Weak" : "Poor"; }
+static const char *signal_word(int dbm) { return dbm >= -55 ? "strong" : dbm >= -70 ? "good" : dbm >= -80 ? "weak" : "poor"; }
 
 static lv_obj_t *build_wifi(void) {
     lv_obj_t *s = scroll_screen("Wi-Fi", SCR_HOME);
@@ -107,27 +107,24 @@ static lv_obj_t *build_wifi(void) {
     int ws = wifi_state(d, sizeof d);
     lv_obj_t *c = card(s);
     lv_obj_t *r = row(c, 12);
-    text(r, LV_SYMBOL_WIFI, &lv_font_montserrat_28, ws == 3 ? C_GREEN : ws > 0 ? C_ACCENT : C_MUTED);
-    text(r, "Wi-Fi", &lv_font_montserrat_28, C_TEXT);
+    text(r, LV_SYMBOL_WIFI, F_BIG, ws == 3 ? C_GREEN : ws > 0 ? C_ACCENT : C_MUTED);
+    text(r, "Wi-Fi", F_BIG, C_TEXT);
     spacer(r);
-    lv_obj_t *sw = lv_switch_create(r);
-    lv_obj_set_size(sw, 96, 52);
-    lv_obj_set_ext_click_area(sw, 12);
+    lv_obj_t *sw = toggle(r);
     if (ws != 0 && ws != -1) lv_obj_set_checked(sw, true);
-    lv_obj_set_style_bg_color(sw, lv_color_hex(C_GREEN), LV_PART_INDICATOR | LV_STATE_CHECKED);
     lv_obj_add_event_cb(sw, wifi_switch_cb, LV_EVENT_VALUE_CHANGED, NULL);
     char cur[64] = "", ip[40] = "";
     if (ws == 3) sscanf(d, "%63[^|]|%39s", cur, ip);
-    if (ws == 3) snprintf(t, sizeof t, "Connected to %s  " LV_SYMBOL_BULLET "  %s", cur, ip);
+    if (ws == 3) snprintf(t, sizeof t, "connected to %s, %s", cur, ip);
     else if (ws == 2) snprintf(t, sizeof t, "Connecting to %s ...", d);
     else if (ws == -1 || ws == 4) snprintf(t, sizeof t, "%s", d);
-    else if (ws == 0) snprintf(t, sizeof t, "Off");
-    else { wifi_load(); snprintf(t, sizeof t, "%s", nnets ? "Not connected" : "Starting ..."); }
-    wrap_text(c, t, &lv_font_montserrat_20, ws == -1 || ws == 4 ? C_RED : ws == 3 ? C_GREEN : C_MUTED);
+    else if (ws == 0) snprintf(t, sizeof t, "off");
+    else { wifi_load(); snprintf(t, sizeof t, "%s", nnets ? "not connected" : "Starting ..."); }
+    wrap_text(c, t, F_SMALL, ws == -1 || ws == 4 ? C_RED : ws == 3 ? C_GREEN : C_MUTED);
     if (ws == 3) {
         static char forget[64];
         snprintf(forget, sizeof forget, "%s", cur);
-        lv_obj_t *fb = small_button(c, LV_SYMBOL_CLOSE " Forget", C_RED);
+        lv_obj_t *fb = small_button(c, LV_SYMBOL_CLOSE " forget", C_RED);
         lv_obj_add_event_cb(fb, wifi_forget_cb, LV_EVENT_CLICKED, forget);
     }
 
@@ -136,27 +133,27 @@ static lv_obj_t *build_wifi(void) {
         wifi_load();
         lv_obj_t *n = card(s);
         lv_obj_t *nh = row(n, 12);
-        text(nh, "Networks", &lv_font_montserrat_28, C_TEXT);
+        text(nh, "networks", F_BIG, C_TEXT);
         spacer(nh);
-        lv_obj_add_event_cb(small_button(nh, wifi_scanning() ? "Scanning ..." : LV_SYMBOL_REFRESH " Scan", C_ACCENT),
+        lv_obj_add_event_cb(small_button(nh, wifi_scanning() ? "Scanning ..." : LV_SYMBOL_REFRESH " scan", C_ACCENT),
                             wifi_scan_cb, LV_EVENT_CLICKED, NULL);
-        if (!nnets) wrap_text(n, "Scanning ...", &lv_font_montserrat_20, C_MUTED);
+        if (!nnets) wrap_text(n, "Scanning ...", F_SMALL, C_MUTED);
         for (int i = 0; i < nnets; i++) {
             const wifi_net *w = &NETS[i];
             bool here = ws == 3 && !strcmp(w->ssid, cur);
-            lv_obj_t *nr = row(n, 14);
-            lv_obj_set_style_pad_ver(nr, 10, 0);
-            text(nr, LV_SYMBOL_WIFI, &lv_font_montserrat_24, w->dbm >= -70 ? C_GREEN : w->dbm >= -80 ? C_AMBER : C_RED);
+            lv_obj_t *nr = list_row(row(n, 20));
+            text(nr, LV_SYMBOL_WIFI, F_ROW, w->dbm >= -70 ? C_GREEN : w->dbm >= -80 ? C_AMBER : C_RED);
             lv_obj_t *col = column(box(nr, C_CARD, 0), 2);
             lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
             lv_obj_set_flex_grow(col, 1);
             lv_obj_set_width(col, 1);
-            lv_obj_t *nl = text(col, w->ssid, &lv_font_montserrat_24, here ? C_GREEN : C_TEXT);
+            lv_obj_t *nl = text(col, w->ssid, F_ROW, here ? C_GREEN : C_TEXT);
             lv_label_set_long_mode(nl, LV_LABEL_LONG_DOT);
             lv_obj_set_width(nl, LV_PCT(100));
-            snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s", here ? "Connected" : w->saved ? "Saved" : signal_word(w->dbm),
+            snprintf(t, sizeof t, "%s, %s", here ? "connected" : w->saved ? "saved" : signal_word(w->dbm),
                      w->lock ? "secured" : "open");
-            text(col, t, &lv_font_montserrat_20, C_MUTED);
+            text(col, t, F_SMALL, C_MUTED);
+            if (!here && ws != 2) text(nr, LV_SYMBOL_RIGHT, F_ROW, C_MUTED);
             if (!here && ws != 2) {
                 lv_obj_set_clickable(nr, true);
                 mark_control(nr);
@@ -176,7 +173,7 @@ static void wifi_join_cb(lv_event_t *e) {
     (void)e;
     if (wifi_pick < 0 || wifi_pick >= nnets || !wifi_ta) return;
     const char *pw = lv_textarea_get_text(wifi_ta);
-    if (strlen(pw) < 8) { if (wifi_msg) lv_label_set_text(wifi_msg, "At least 8 characters"); return; }
+    if (strlen(pw) < 8) { if (wifi_msg) lv_label_set_text(wifi_msg, "at least 8 characters"); return; }
     wifi_run("connect", NETS[wifi_pick].ssid, pw);
     wifi_ta = NULL;
     lv_async_call(go_now, (void *)(intptr_t)SCR_WIFI);
@@ -184,25 +181,22 @@ static void wifi_join_cb(lv_event_t *e) {
 static lv_obj_t *build_wifi_pass(void) {
     lv_obj_t *s = screen_base();
     if (wifi_pick < 0 || wifi_pick >= nnets) { wifi_load(); wifi_pick = nnets ? 0 : -1; }
-    status_bar(s, wifi_pick >= 0 ? NETS[wifi_pick].ssid : "Wi-Fi", SCR_WIFI);
+    status_bar_as_is(s, wifi_pick >= 0 ? NETS[wifi_pick].ssid : "Wi-Fi", SCR_WIFI);
     lv_obj_t *c = card(s);
-    text(c, "Password", &lv_font_montserrat_24, C_TEXT);
-    wifi_ta = lv_textarea_create(c);
-    lv_obj_set_size(wifi_ta, LV_PCT(100), 70);
+    text(c, "password", F_ROW, C_TEXT);
+    wifi_ta = field(c);
+    lv_obj_set_size(wifi_ta, LV_PCT(100), 96);
     lv_textarea_set_one_line(wifi_ta, true);
     lv_textarea_set_password_mode(wifi_ta, true);
     lv_textarea_set_max_length(wifi_ta, 63);
-    lv_obj_set_style_text_font(wifi_ta, &lv_font_montserrat_24, 0);
     lv_obj_add_event_cb(wifi_ta, wifi_join_cb, LV_EVENT_READY, NULL);
     lv_obj_t *sr = row(c, 12);
-    lv_obj_t *cb = lv_checkbox_create(sr);
-    lv_checkbox_set_text(cb, "Show");
-    lv_obj_set_style_text_font(cb, &lv_font_montserrat_20, 0);
-    lv_obj_set_style_text_color(cb, lv_color_hex(C_MUTED), 0);
+    lv_obj_t *cb = tick_box(sr);
+    lv_checkbox_set_text(cb, "show");
     lv_obj_add_event_cb(cb, wifi_show_cb, LV_EVENT_VALUE_CHANGED, NULL);
     spacer(sr);
-    wifi_msg = text(sr, "", &lv_font_montserrat_20, C_RED);
-    lv_obj_add_event_cb(button(s, LV_SYMBOL_OK "  Connect", C_ACCENT, 0xffffff, 80), wifi_join_cb, LV_EVENT_CLICKED, NULL);
+    wifi_msg = text(sr, "", F_SMALL, C_RED);
+    lv_obj_add_event_cb(button(s, LV_SYMBOL_OK "  connect", C_ACCENT, 0xffffff, 80), wifi_join_cb, LV_EVENT_CLICKED, NULL);
     keyboard(s, wifi_ta);
     return s;
 }

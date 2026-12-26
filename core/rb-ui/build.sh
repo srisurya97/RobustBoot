@@ -33,5 +33,5 @@ strip "$OUT/rb-ui"; rm -f "$OUT"/*.o
 file "$OUT/rb-ui" | sed 's/,.*statically/ ... statically/'
 ls -la "$OUT/rb-ui" | awk '{print "size:", $5}'
 if [ -n "${MODEL:-}" ] && [ -n "${SNAPSHOT:-}" ]; then
-  mkdir -p "$SNAPSHOT"; "$OUT/rb-ui" --model "$MODEL" --snapshot "$SNAPSHOT"
+  mkdir -p "$SNAPSHOT"; "$OUT/rb-ui" --model "$MODEL" --snapshot "$SNAPSHOT" ${RB_UI_ARGS:-}
 fi

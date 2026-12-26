@@ -44,7 +44,7 @@ A system in the menu is a folder: no system and no partition is assumed.
 | Ubuntu Touch | the file name, `device-*.tar.xz` | Ubuntu Touch | system, data |
 | Linux | `rootfs.img` in the zip | the name in the zip's own `os-release` | one |
 
-**A Linux zip** (since 0.6.3) needs no change in RobustBoot for a new distribution. It holds:
+**A Linux zip** (since 0.7) needs no change in RobustBoot for a new distribution. It holds:
 - `META-INF/com/google/android/update-binary`: writes `by-name/<its partition>` and `by-name/boot`; RobustBoot points both at the item's own places
 - `rootfs.img`: shows that it is a Linux
 - `os-release`: the distribution's file of that name; `PRETTY_NAME` becomes the name on the install screen and in the menu
@@ -133,9 +133,19 @@ So a second Android needs a partition of its own for those logical partitions, o
 
 ## Partitions
 - Each disk is drawn to scale, with the system that uses each partition. Protected and identity partitions cannot be chosen.
-- Before a change the table is saved. Afterwards every other entry is compared byte for byte.
+- Before a change the table is saved, also to the SD card (`RobustBoot-tables`). The change is tried on a copy first and
+  written only when every other entry is the same, byte for byte, and no entry in the middle would be empty. What was written is
+  read back; if it is not right, the old table is put back at once (`gpt_write` in `partitions.sh`).
+- A Linux may live in **userdata** itself. Its entry says so (`userdata:sys`): it is then not mounted as `/data`, a factory
+  reset is refused, and wiping internal storage names the system it erases.
 - **The phone's own disk keeps its table without holes.** Qualcomm's first boot stage stops reading at the first empty entry, and
-  the phone no longer starts (santoni, 2026-12-16). Only the last entries can be removed; others are emptied and kept.
+  the phone no longer starts (santoni, 2026-12-16). So **unallocate** closes the
+  gap: the entries after a removed one move up in the table (their number changes, not their place). Only partitions
+  RobustBoot made move, since systems find them by name; the phone's own keep their numbers and are emptied instead.
+- **Resize** takes unallocated space on both sides. After the partition: only its end changes. Before it: its bytes are
+  copied to a partition made there (`rb_move`), read back and compared; then one write of the table gives it the new
+  place. Until then the old one is whole. Its files need as much space before it as it is large; an ext4 one is first
+  made smaller if its files allow it.
 - A partition made smaller or larger keeps its files, or is formatted:
 
 | File system | Files kept when made smaller? | How |

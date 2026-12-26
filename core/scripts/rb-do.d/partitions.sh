@@ -19,6 +19,73 @@ gpt_entries() {   # disk -> one line per table entry: "<index> <128 bytes in hex
     $BB dd if=$1 bs=512 skip=$lba count=$(( (n * 128 + 511) / 512 )) 2>/dev/null | $BB head -c $((n * 128)) |
         $BB hexdump -v -e '128/1 "%02x" "\n"' | $BB awk '{print NR, $0}'
 }
+gpt_free_first() { awk '$2 ~ /^0+$/ {print $1; exit}' $1; }   # gpt_entries' output -> the first empty entry
+gpt_changed() {   # disk "<numbers that may change>": why the table there, compared with /tmp/rb-gpt.before, is not right ("" = it is)
+    $SGD -v $1 2>&1 | tee -a $LOG | grep -q "No problems found" || { echo "it does not verify"; return; }
+    gpt_entries $1 > /tmp/rb-gpt.after || { echo "it cannot be read"; return; }
+    [ "$(wc -l < /tmp/rb-gpt.after)" = "$(wc -l < /tmp/rb-gpt.before)" ] || { echo "it has a different size"; return; }
+    _c=$(awk -v ok=" $(echo $2) " 'NR == FNR {b[$1] = $2; next} b[$1] != $2 && !index(ok, " " $1 " ") {print $1; exit}' /tmp/rb-gpt.before /tmp/rb-gpt.after)
+    [ -z "$_c" ] || { echo "entry $_c changed"; return; }
+    # boot stages stop reading at the first empty entry (see part_delete): none may appear before a used one
+    _h=$(awk '$2 ~ /^0+$/ {if (!h) h = $1; next} h {print h; exit}' /tmp/rb-gpt.after); _f=$(gpt_free_first /tmp/rb-gpt.before)
+    [ -z "$_h" ] || [ $_h -ge ${_f:-9999} ] || [ -z "$(boot_disk $1)" ] || echo "entry $_h would be empty, in the middle"
+}
+boot_disk() {   # disk: "1" when the phone starts from it (it holds a protected partition)
+    case $1 in /tmp/*) echo $GPT_BOOT; return ;; esac
+    for _p in /sys/class/block/${1##*/}*/partition; do
+        [ -e "$_p" ] && [ "$(class_of "$(name_of /dev/block/$(basename $(dirname $_p)))")" = protected ] && { echo 1; return; }
+    done
+}
+gpt_save() {   # disk file: its table into the file, its entries into /tmp/rb-gpt.before; a copy on the SD card, for a phone that does not start
+    mkdir -p ${2%/*}
+    run $SGD --backup=$2 $1 || fail "cannot save the table"
+    gpt_entries $1 > /tmp/rb-gpt.before || fail "cannot read the partition table entries"
+    _sd=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env | tr -d '"')
+    [ -n "$_sd" ] && grep -q " $_sd [a-z0-9]* rw" /proc/mounts || return 0
+    mkdir -p $_sd/RobustBoot-tables 2>>$LOG && cp $2 $_sd/RobustBoot-tables/ 2>>$LOG && sync || echo "no copy of the table on the SD card" >> $LOG
+}
+# Every change of a table goes through here: tried on a copy first; written; read back; put back if it is not right.
+gpt_write() {   # disk saved-table "<numbers that may change>" sgdisk's words...
+    _gd=$1 _gs=$2 _gn=$3; shift 3
+    GPT_BOOT=$(boot_disk $_gd); _try=/tmp/rb-gpt.try; rm -f $_try
+    $BB truncate -s $(size_of $_gd) $_try && run $SGD --load-backup=$_gs $_try || { rm -f $_try; fail "cannot try the change on a copy: nothing was written"; }
+    run $SGD "$@" $_try || { rm -f $_try; fail "sgdisk refused the change: nothing was written"; }
+    _w=$(gpt_changed $_try "$_gn"); rm -f $_try
+    [ -z "$_w" ] || fail "tried on a copy, the new table is not right ($_w): nothing was written"
+    run $SGD "$@" $_gd; _r=$?; sync
+    _w=$(gpt_changed $_gd "$_gn"); [ $_r = 0 ] || _w=${_w:-"sgdisk reported an error"}
+    [ -n "$_w" ] || return 0
+    say "step Putting the old partition table back"
+    for _t in 1 2 3; do
+        run $SGD --load-backup=$_gs $_gd; sync
+        gpt_entries $_gd > /tmp/rb-gpt.after && cmp -s /tmp/rb-gpt.before /tmp/rb-gpt.after && $SGD -v $_gd | grep -q "No problems found" &&
+            fail "the new table was not right ($_w): the old one is back, nothing was lost"
+    done
+    fail "DO NOT RESTART OR SWITCH OFF: the partition table is damaged ($_w) and the old one could not be put back. It is saved in $_gs"
+}
+entry_args() {   # disk number new-number [first last]: sgdisk's words that write this entry again, with its type, id and name
+    _ei=$($SGD -i $2 $1)
+    _es=${4:-$(echo "$_ei" | sed -n 's/^First sector: \([0-9]*\).*/\1/p')}; _ee=${5:-$(echo "$_ei" | sed -n 's/^Last sector: \([0-9]*\).*/\1/p')}
+    _et=$(echo "$_ei" | sed -n 's/^Partition GUID code: \([^ ]*\).*/\1/p'); _eu=$(echo "$_ei" | sed -n 's/^Partition unique GUID: \([^ ]*\).*/\1/p')
+    _en=$(echo "$_ei" | sed -n "s/^Partition name: '\(.*\)'\$/\1/p"); _ea=$(echo "$_ei" | sed -n 's/^Attribute flags: \([0-9a-fA-F]*\).*/\1/p')
+    [ -n "$_es" ] && [ -n "$_ee" ] && [ -n "$_et" ] && [ -n "$_eu" ] || fail "cannot read entry $2 of the table"
+    [ "$_ea" = 0000000000000000 ] || fail "$_en has attribute flags $_ea: not handled"
+    case $_en in ""|*[!A-Za-z0-9_-]*) fail "entry $2 has no plain name: not handled" ;; esac
+    echo "-n $3:$_es:$_ee -t $3:$_et -u $3:$_eu -c $3:$_en"
+}
+kernel_add() {   # disk number name: the kernel hears of this entry; its place is checked against the table, its name linked
+    case $1 in *[0-9]) _kb=${1}p$2 ;; *) _kb=$1$2 ;; esac
+    [ -e /sys/class/block/$_kb ] || run $B/partx -a --nr $2 /dev/block/$1
+    for _ki in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/block/$_kb ] && break; sleep 0.5; done
+    [ -b /dev/block/$_kb ] || fail "no device $_kb"
+    _ks=$($SGD -i $2 /dev/block/$1 | sed -n 's/^First sector: \([0-9]*\).*/\1/p') _kz=$($SGD -i $2 /dev/block/$1 | sed -n 's/^Partition size: \([0-9]*\).*/\1/p')
+    [ "$(cat /sys/class/block/$_kb/start)" = "$_ks" ] && [ "$(cat /sys/class/block/$_kb/size)" = "$_kz" ] ||
+        fail "the kernel sees $_kb at another place than the table"
+    # added by partx, a partition has no name until the next start (the kernel's call carries none): the place
+    # was checked against the table above; a different name would be another partition
+    _kn=$(sed -n 's/^PARTNAME=//p' /sys/class/block/$_kb/uevent); [ -z "$_kn" ] || [ "$_kn" = "$3" ] || fail "$_kb is named $_kn, not $3"
+    [ "$(blk $BYNAME/$3 2>/dev/null)" = /dev/block/$_kb ] || ln -sfn /dev/block/$_kb $BYNAME/$3
+}
 fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesystem is found there)
     case $2 in
     none) saved_drop $1; $BB dd if=/dev/zero of=$1 bs=1048576 count=1 conv=fsync 2>>$LOG || fail "cannot clear $1" ;;
@@ -62,40 +129,40 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
     done
     # A disk the phone starts from (it holds a protected partition: the eMMC) must keep its table without holes:
     # Qualcomm's boot stages (sbl1, the bootloader) stop reading the table at the first empty entry, so every
-    # partition after it would vanish and the phone would not start (santoni, 2026-12-16). Only the last used
-    # entries may go.
-    boot_disk=0
-    for pp in /sys/class/block/${disk}*/partition; do
-        [ -e "$pp" ] || continue
-        [ "$(class_of "$(name_of /dev/block/$(basename $(dirname $pp)))")" = protected ] && boot_disk=1
-    done
-    if [ $boot_disk = 1 ]; then
-        for pp in /sys/class/block/${disk}*/partition; do
-            [ -e "$pp" ] || continue
-            pno=$(cat $pp); case " $dnums " in *" $pno "*) continue ;; esac
-            for dn_ in $dnums; do
-                [ "$pno" -gt "$dn_" ] && fail "the phone starts from $disk: removing entry $dn_ would leave a gap before $(name_of /dev/block/$(basename $(dirname $pp))) (entry $pno), and its boot stages stop reading the table at the first gap. Not removed: format it instead"
-            done
+    # partition after it would vanish and the phone would not start (santoni, 2026-12-16). The entries after a removed
+    # one move up in the table to close it: only the number changes, not the place on the disk. Only partitions
+    # RobustBoot made move (systems find them by name); the phone's own keep their numbers.
+    moved="" margs="" mnew=""
+    if [ -n "$(boot_disk $dk)" ]; then
+        dfirst=$(echo $dnums | tr ' ' '\n' | sort -n | head -1); slot=$dfirst
+        for pno in $($SGD -p $dk | awk -v f=$dfirst '$1 ~ /^[0-9]+$/ && $1 > f {print $1}' | sort -n); do
+            case " $dnums " in *" $pno "*) continue ;; esac
+            case $disk in *[0-9]) md_=/dev/block/${disk}p$pno ;; *) md_=/dev/block/$disk$pno ;; esac
+            mn_=$(name_of $md_)
+            [ -n "$mn_" ] && grep -qsx "$mn_" $MADE && [ "$(class_of "$mn_")" = other ] ||
+                fail "the phone starts from $disk, and ${mn_:-entry $pno} comes after it in the table: removing it would leave a gap there, at which the boot stages stop reading. Not removed: format it instead"
+            ea_=$(entry_args $dk $pno $slot) || exit 1
+            moved="$moved $pno" margs="$margs $ea_" mnew="$mnew $slot:$pno:$mn_"; slot=$((slot + 1))
+        done
+        for x in $mnew; do   # nothing changes before all of them are free
+            md_=$(dev_of ${x##*:}); unmount_dev $md_; [ -z "$(mounts_of $md_)" ] || fail "${x##*:} is still mounted"
         done
     fi
     dmax=$($SGD -p $dk | sed -n 's/.*holds up to \([0-9]*\) entries.*/\1/p')
-    mkdir -p /cache/robustboot/gpt
     dsnap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S)-before-delete.gpt
-    run $SGD --backup=$dsnap $dk || fail "cannot save the table"
-    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the table entries"
-    dargs=""; for n in $dnums; do dargs="$dargs -d $n"; done
-    run $SGD $dargs $dk || fail "sgdisk refused to remove them (the table is unchanged)"
-    $SGD -v $dk | grep -q "No problems found" || fail "the table does not verify after removing (saved: $dsnap)"
-    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the table (saved: $dsnap)"
-    n=0
-    while read -r i hex; do
-        case " $dnums " in *" $i "*) continue ;; esac
-        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $dsnap)"
-        n=$((n + 1))
-    done < /tmp/rb-gpt.before
-    [ $n = $((dmax - $(echo $dnums | wc -w))) ] || fail "compared $n entries (saved table: $dsnap)"
-    for dno in $dnums; do run $B/partx -d --nr $dno $dk; done
+    gpt_save $dk $dsnap
+    dargs=""; for n in $dnums $moved; do dargs="$dargs -d $n"; done
+    gpt_write $dk $dsnap "$dnums $moved" $dargs $margs
+    n=$((dmax - $(echo $dnums $moved | wc -w)))
+    for x in $mnew; do   # a moved one: the same 128 bytes under its new number
+        r_=${x#*:}
+        [ "$(sed -n "${x%%:*}p" /tmp/rb-gpt.after | cut -d' ' -f2)" = "$(sed -n "${r_%%:*}p" /tmp/rb-gpt.before | cut -d' ' -f2)" ] ||
+            fail "${x##*:} changed as it moved in the table (saved table: $dsnap)"
+    done
+    for dno in $dnums $moved; do run $B/partx -d --nr $dno $dk; done
     for dn in $dels; do rm -f $BYNAME/$dn; [ -f $MADE ] && sed -i "/^$dn\$/d" $MADE; done
+    for x in $mnew; do kernel_add $disk ${x%%:*} ${x##*:}; done
+    [ -z "$mnew" ] || say "ok moved up in the table, not on the disk:$(for x in $mnew; do printf ' %s' ${x##*:}; done)"
     say "ok removed:$(for dn in $dels; do printf ' %s' $dn; done); the other $n entries unchanged; saved $dsnap"
 }
 part_apply() {   # the plan's partition changes (without title / done: op_install_item uses it too)
@@ -224,10 +291,8 @@ EOF
     say "ok ${shr}new:$(for x in $news; do printf ' %s' "${x#*:}"; done | sed 's/:[a-z0-9-]*//g')"
 
     say "step Saving the partition table"
-    mkdir -p /cache/robustboot/gpt
     snap=/cache/robustboot/gpt/$disk-$(date +%Y%m%d-%H%M%S).gpt
-    run $SGD --backup=$snap $dk || fail "cannot save the table"
-    gpt_entries $dk > /tmp/rb-gpt.before || fail "cannot read the partition table entries"
+    gpt_save $dk $snap
     [ "$(wc -l < /tmp/rb-gpt.before)" = "$max" ] || fail "read $(wc -l < /tmp/rb-gpt.before) table entries, the table holds $max"
     say "ok $snap"
 
@@ -280,19 +345,9 @@ EOF
         sargs="$sargs -d $snum -n $snum:$sstart:$((sstart + newsec - 1)) -t $snum:$tc -u $snum:$ug -c $snum:$sn"
         j=$((j + 1))
     done
-    run $SGD $sargs $args $dk || fail "sgdisk refused the change (the table is unchanged)"
-    $SGD -v $dk >> $LOG 2>&1; $SGD -v $dk | grep -q "No problems found" || fail "the new table does not verify (saved table: $snap)"
-    gpt_entries $dk > /tmp/rb-gpt.after || fail "cannot read the new table (saved table: $snap)"
-    [ "$(wc -l < /tmp/rb-gpt.after)" = "$max" ] || fail "the new table has a different size (saved table: $snap)"
     keep="$snums$(for x in $news; do printf '%s ' ${x%%:*}; done)"
-    nchg=$(echo $snums $news | wc -w)
-    n=0
-    while read -r i hex; do
-        case "$keep" in *" $i "*) continue ;; esac
-        [ "$(sed -n "${i}p" /tmp/rb-gpt.after)" = "$i $hex" ] || fail "entry $i changed (saved table: $snap)"
-        n=$((n + 1))
-    done < /tmp/rb-gpt.before
-    [ $n = $((max - nchg)) ] || fail "compared $n entries, expected $((max - nchg))"
+    gpt_write $dk $snap "$keep" $sargs $args
+    n=$((max - $(echo $snums $news | wc -w)))
     say "ok verified; the other $n entries are unchanged byte for byte"
 
     say "step Telling the kernel"
@@ -308,20 +363,11 @@ EOF
     done
     case $disk in *[0-9]) pfx=${disk}p ;; *) pfx=$disk ;; esac
     for x in $news; do
-        num=${x%%:*}; r=${x#*:}; pnm=${r%%:*}; pd=/dev/block/$pfx$num; pb=$pfx$num
+        num=${x%%:*}; r=${x#*:}; pnm=${r%%:*}
         # made by RobustBoot: removed again when its system is deleted. Noted before the kernel hears of it, or the write
         # guard (rb-hotplug.sh) takes it for an unknown one and the format is refused
         grep -qsx "$pnm" $MADE || echo $pnm >> $MADE
-        [ -e /sys/class/block/$pb ] || run $B/partx -a --nr $num $dk
-        for i in 1 2 3 4 5 6 7 8 9 10; do [ -b $pd ] && break; sleep 0.5; done
-        [ -b $pd ] || fail "no device $pd"
-        want=$($SGD -i $num $dk | sed -n 's/^First sector: \([0-9]*\).*/\1/p') wsz=$($SGD -i $num $dk | sed -n 's/^Partition size: \([0-9]*\).*/\1/p')
-        [ "$(cat /sys/class/block/$pb/start)" = "$want" ] && [ "$(cat /sys/class/block/$pb/size)" = "$wsz" ] ||
-            fail "the kernel sees $pb at another place than the table"
-        # added by partx, a partition has no name until the next start (the kernel's call carries none): the place
-        # was checked against the table above; a different name would be another partition
-        pn=$(name_of $pd); [ -z "$pn" ] || [ "$pn" = "$pnm" ] || fail "$pd is named $pn, not $pnm"
-        [ -e $BYNAME/$pnm ] || ln -s $pd $BYNAME/$pnm
+        kernel_add $disk $num $pnm
     done
     say "ok without a restart"
 
@@ -343,7 +389,7 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
     # Not a critical or identity one, not one a system uses, and on a disk with the phone's own partitions (the
     # internal eMMC: the bootloader knows them by name) only one RobustBoot made.
     pn=$1; d=$(dev_of $pn) || fail "no partition $pn"
-    say "title Delete partition $pn"; self_part "$pn" table
+    say "title Unallocate $pn"; self_part "$pn" table
     [ "$pn" = cache ] && fail "cache holds RobustBoot's systems list and settings: it stays"
     [ "$(class_of $pn)" = other ] || fail "$pn is critical: the phone needs it"
     for it in $ITEMS/*/item; do
@@ -354,6 +400,6 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
     disk=$(disk_of $d)
     say "step Removing $pn"
     part_delete $disk "" $pn
-    say "done $pn is deleted; its space is unallocated"
+    say "done $pn is gone; its space is unallocated"
 }
 

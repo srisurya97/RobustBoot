@@ -9,7 +9,7 @@ encrypted_by() {   # partition: a system's metadata encryption has it (its key i
         if mount -t ext4 -o ro $md $tm 2>/dev/null; then
             [ -e $tm/vold/metadata_encryption/key ] && k=1 || k=""
             umount $tm
-            [ -n "$k" ] && { echo "$1 is encrypted by $(sed -n 's/^name=//p' $it) (its key is in $mp): only that system can read it. Its files are safe; RobustBoot sees them as random data."; rmdir $tm; return; }
+            [ -n "$k" ] && { echo "$1 is encrypted by $(sed -n 's/^name=//p' $it) (its key is in $mp): it opens with Unlock in Storage. Its files are safe."; rmdir $tm; return; }
         fi
         rmdir $tm
     done
@@ -19,7 +19,11 @@ op_mount() {
     d=$(dev_of "$1") || fail "no partition $1"; say "title Mount $1"
     [ -n "$(mnt_of $d)" ] && { mounted_by_hand "$1"; say "done already mounted at $(mnt_of $d)"; return; }
     f=$(fs_of $d)
-    [ -n "$f" ] || { why=$(encrypted_by $1); fail "${why:-$1 holds no filesystem}"; }
+    if [ -z "$f" ]; then
+        why=$(encrypted_by $1); [ -n "$why" ] || fail "$1 holds no filesystem"
+        [ -x /rb/unlock/rb-unlock-env.sh ] || fail "$why"
+        op_unlock_data; return   # an Android's data: opening it is unlocking it, as Storage does
+    fi
     # where the fstab mounts this partition (userdata is /data there), else /mnt/rb/<name>
     mp=$(awk -v n="/$1" -v b="/by-name/$1" '$2==n || $1 ~ b"$" {print $2; exit}' $(ls /etc/fstab /etc/recovery.fstab 2>/dev/null) /dev/null)   # awk stops at a file that is missing
     mp=${mp:-/mnt/rb/$1}

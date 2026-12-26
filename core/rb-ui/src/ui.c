@@ -39,7 +39,7 @@
 
 /* the screen as LVGL sees it: 720 x 1280 upright, 1280 x 720 turned (orient.c) */
 static int W = 720, H = 1280;
-#define PAD 24
+#define PAD 32
 
 static rb_model *M;
 static bool live;              /* on the phone: real adb state and real adb actions. Previews: model only */

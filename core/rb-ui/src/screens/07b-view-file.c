@@ -59,18 +59,18 @@ static void view_turn(lv_event_t *e) {
 }
 static lv_obj_t *build_view(void) {
     static char raw[VIEW_PAGE + 1], out[VIEW_PAGE * 2];
-    lv_obj_t *s = scroll_screen("View", vw.back ? vw.back : SCR_FILES);
+    lv_obj_t *s = scroll_screen("view", vw.back ? vw.back : SCR_FILES);
     const char *nm = vw.member[0] ? vw.member : vw.path, *sl = strrchr(nm, '/');
     lv_obj_t *c = card(s);
     if (!live) {   /* the preview has no files to read */
         snprintf(raw, sizeof raw, "%s", "# rb-notes.txt\nBackup before the update: done\nWi-Fi: joined\n\nA text file is shown page by page.\n");
         nm = "notes.txt"; sl = NULL;
     }
-    wrap_text_as_is(c, OWN(sl && sl[1] ? sl + 1 : nm), &lv_font_montserrat_24, C_TEXT);
+    wrap_text_as_is(c, OWN(sl && sl[1] ? sl + 1 : nm), F_ROW, C_TEXT);
     long at = vw.at[vw.page], n = live ? view_read(at, raw, sizeof raw) : (long)strlen(raw);
-    if (n < 0) { wrap_text(c, "It cannot be read.", &lv_font_montserrat_20, C_RED); return s; }
-    if (!vw.page && n > 0 && !looks_text(raw, n)) { wrap_text(c, "This is not a text file.", &lv_font_montserrat_20, C_AMBER); return s; }
-    if (!n) { wrap_text(c, vw.page ? "The end." : "It is empty.", &lv_font_montserrat_20, C_MUTED); }
+    if (n < 0) { wrap_text(c, "It cannot be read.", F_SMALL, C_RED); return s; }
+    if (!vw.page && n > 0 && !looks_text(raw, n)) { wrap_text(c, "This is not a text file.", F_SMALL, C_AMBER); return s; }
+    if (!n) { wrap_text(c, vw.page ? "The end." : "It is empty.", F_SMALL, C_MUTED); }
     bool more = n == VIEW_PAGE;
     if (more) {   /* a page ends with a line, or at least not inside a character */
         long k = n;
@@ -87,15 +87,14 @@ static lv_obj_t *build_view(void) {
     }
     out[j] = 0;
     lv_obj_t *p = card(s);
-    lv_obj_set_style_bg_color(p, lv_color_hex(0x0b0e13), 0);
-    wrap_text_as_is(p, OWN(out), &rb_font_mono_18, C_TEXT);
+    wrap_text_as_is(p, OWN(out), F_LOG, C_TEXT);
     if (vw.page + 1 < (int)(sizeof vw.at / sizeof *vw.at)) vw.at[vw.page + 1] = at + n; else more = false;
     if (vw.page || more) {
-        char t[40]; snprintf(t, sizeof t, "Page %d%s", vw.page + 1, more ? "" : ", the last");
-        text(c, t, &lv_font_montserrat_20, C_MUTED);
+        char t[40]; snprintf(t, sizeof t, "page %d%s", vw.page + 1, more ? "" : ", the last");
+        text(c, t, F_SMALL, C_MUTED);
         lv_obj_t *r = row(s, 12);
-        if (vw.page) { lv_obj_t *b = button(r, LV_SYMBOL_LEFT "  Previous", C_CARD, C_TEXT, 76); lv_obj_set_flex_grow(b, 1); lv_obj_add_event_cb(b, view_turn, LV_EVENT_CLICKED, (void *)-1); }
-        if (more) { lv_obj_t *b = button(r, "Next  " LV_SYMBOL_RIGHT, C_ACCENT, 0xffffff, 76); lv_obj_set_flex_grow(b, 1); lv_obj_add_event_cb(b, view_turn, LV_EVENT_CLICKED, (void *)1); }
+        if (vw.page) { lv_obj_t *b = button(r, LV_SYMBOL_LEFT "  previous", C_CARD, C_TEXT, 76); lv_obj_set_flex_grow(b, 1); lv_obj_add_event_cb(b, view_turn, LV_EVENT_CLICKED, (void *)-1); }
+        if (more) { lv_obj_t *b = button(r, "next  " LV_SYMBOL_RIGHT, C_ACCENT, 0xffffff, 76); lv_obj_set_flex_grow(b, 1); lv_obj_add_event_cb(b, view_turn, LV_EVENT_CLICKED, (void *)1); }
     }
     return s;
 }
@@ -137,31 +136,30 @@ static void ar_open_cb(lv_event_t *e) {
 }
 static void extract_cb(lv_event_t *e) { (void)e; op_run(SCR_FILES, "extract", ar_path, NULL); }
 static lv_obj_t *build_archive(void) {
-    lv_obj_t *s = scroll_screen("Contents", SCR_FILES);
+    lv_obj_t *s = scroll_screen("contents", SCR_FILES);
     ar_load();
     lv_obj_t *c = card(s);
     const char *nm = strrchr(ar_path, '/');
-    wrap_text_as_is(c, OWN(nm ? nm + 1 : live ? ar_path : "archive.zip"), &lv_font_montserrat_24, C_TEXT);
+    wrap_text_as_is(c, OWN(nm ? nm + 1 : live ? ar_path : "archive.zip"), F_ROW, C_TEXT);
     char t[120], z[24];
     uint64_t sum = 0; int files = 0;
     for (int i = 0; i < nar; i++) { sum += AR[i].size; files += !AR[i].dir; }
     rb_human_size(sum, z, sizeof z);
-    if (ar_more) snprintf(t, sizeof t, "The first %d items", nar);
-    else snprintf(t, sizeof t, "%d file%s  " LV_SYMBOL_BULLET "  %s unpacked", files, files == 1 ? "" : "s", z);
-    if (nar) text(c, t, &lv_font_montserrat_20, C_MUTED);
+    if (ar_more) snprintf(t, sizeof t, "the first %d items", nar);
+    else snprintf(t, sizeof t, "%d file%s, %s unpacked", files, files == 1 ? "" : "s", z);
+    if (nar) text(c, t, F_SMALL, C_MUTED);
     if (ar_bad) wrap_text(c, nar ? "It could not be read to its end: damaged, or too slow to list." : "It cannot be read: damaged, locked with a password, or of an unknown kind.",
-                          &lv_font_montserrat_20, C_AMBER);
+                          F_SMALL, C_AMBER);
     if (!nar) return s;
-    lv_obj_add_event_cb(button(s, LV_SYMBOL_UPLOAD "  Extract to a new folder", C_ACCENT, 0xffffff, 76), extract_cb, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(button(s, LV_SYMBOL_UPLOAD "  extract to a new folder", C_ACCENT, 0xffffff, 76), extract_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_t *l = card(s);
     for (int i = 0; i < nar; i++) {
-        lv_obj_t *r = row(l, 12);
-        lv_obj_set_style_pad_ver(r, 8, 0);
-        text(r, AR[i].dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE, &lv_font_montserrat_20, AR[i].dir ? C_ACCENT : C_MUTED);
-        lv_obj_t *w = wrap_text_as_is(r, OWN(AR[i].name), &lv_font_montserrat_20, C_TEXT);
+        lv_obj_t *r = list_row(row(l, 16));
+        text(r, AR[i].dir ? LV_SYMBOL_DIRECTORY : LV_SYMBOL_FILE, F_SMALL, AR[i].dir ? C_ACCENT : C_MUTED);
+        lv_obj_t *w = wrap_text_as_is(r, OWN(AR[i].name), F_SMALL, C_TEXT);
         lv_obj_set_flex_grow(w, 1); lv_obj_set_width(w, 1);
         if (AR[i].dir) continue;
-        rb_human_size(AR[i].size, z, sizeof z); text(r, z, &lv_font_montserrat_20, C_MUTED);
+        rb_human_size(AR[i].size, z, sizeof z); text(r, z, F_SMALL, C_MUTED);
         lv_obj_set_clickable(r, true); lv_obj_add_event_cb(r, ar_open_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
     return s;
@@ -195,8 +193,8 @@ static void file_more(lv_obj_t *d, const rb_entry *e) {
         }
     }
     lv_obj_t *r = row(d, 12);
-    if (ar) { fm_button(r, LV_SYMBOL_LIST " Contents", fm_archive_cb); fm_button(r, LV_SYMBOL_UPLOAD " Extract", fm_extract_cb); }
-    if (txt) fm_button(r, LV_SYMBOL_EYE_OPEN " View", fm_view_cb);
-    if (!ar) fm_button(r, LV_SYMBOL_SAVE " Zip", fm_zip_cb);
+    if (ar) { fm_button(r, LV_SYMBOL_LIST " contents", fm_archive_cb); fm_button(r, LV_SYMBOL_UPLOAD " extract", fm_extract_cb); }
+    if (txt) fm_button(r, LV_SYMBOL_EYE_OPEN " view", fm_view_cb);
+    if (!ar) fm_button(r, LV_SYMBOL_SAVE " zip", fm_zip_cb);
     if (!e->dir) fm_button(r, LV_SYMBOL_OK " SHA-256", fm_sum_cb);
 }

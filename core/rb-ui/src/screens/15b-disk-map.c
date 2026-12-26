@@ -1,6 +1,6 @@
 /* Part of ui.c (included by it, in this order): the disk map and where room comes from. */
 /* ---- the disk map: existing partitions to scale, with the plan drawn in ----
- * The shrunk partition at its new size, then the new partitions (amber) in the freed room and the gaps, then what is
+ * The shrunk partition at its new size, then the new partitions (in the accent) in the freed room and the gaps, then what is
  * left free (green). Runs of tiny partitions are one grey piece. */
 /* One colour per boot item (in boot menu order); partitions two or more items use (firmware, cache) are "shared" */
 static const uint32_t ITEM_COL[] = {0x3b82f6, 0x06b6d4, 0xec4899, 0x84cc16, 0x6366f1, 0xf97316, 0x14b8a6, 0xe879f9};
@@ -15,8 +15,9 @@ static int part_users(const char *name, int *first) {
     return n;
 }
 /* The Partitions tab: each partition its own colour, the same in the map and on its block (green stays free space,
- * amber planned, dark locked: none of these is in the list). Counted along the disk, so neighbours differ. */
+ * the accent planned, dark locked: none of these is in the list). Counted along the disk, so neighbours differ. */
 static bool color_each;
+#define MAP_W (W - 2 * PAD - 2 * 26 - 4)   /* a card's inside */
 static const uint32_t PART_COL[] = {0x3b82f6, 0x8b5cf6, 0xdb2777, 0x0891b2, 0xea580c, 0x4f46e5,
                                     0x0d9488, 0xc026d3, 0xb45309, 0xbe123c, 0x0369a1, 0x7c3aed,
                                     0xe11d48, 0x0e7490, 0xa16207, 0x9333ea, 0x1d4ed8, 0x9d174d,
@@ -27,11 +28,17 @@ static uint32_t part_own_color(const rb_dpart *p) {
         if (DK.part[i].disk == p->disk && !DK.part[i].gap && !rb_hidden(DK.part[i].name)) n++;
     return PART_COL[n % (int)(sizeof PART_COL / sizeof PART_COL[0])];
 }
+/* the same colour on a list's dot, by name */
+static uint32_t dot_color(const char *name) {
+    if (!DK.nparts) rb_disks_load(&DK, live);
+    for (int i = 0; i < DK.nparts; i++) if (!DK.part[i].gap && !strcmp(DK.part[i].name, name)) return part_own_color(&DK.part[i]);
+    return C_OTHER;
+}
 static uint32_t part_color(const rb_dpart *p, int idx) {
     if (!p->gap && rb_hidden(p->name)) return C_LOCKED;
     if (color_each) return p->gap ? C_GREEN : part_own_color(p);
     if (idx == bi_part) return 0xa78bfa;
-    if (slot_of_part(idx) >= 0) return C_AMBER;
+    if (slot_of_part(idx) >= 0) return C_ACCENT;
     if (p->gap) return C_GREEN;
     if (locked_why(p)) return C_LOCKED;
     int first, n = part_users(p->name, &first);
@@ -119,45 +126,41 @@ static lv_obj_t *build_card_part(void) {
     const char *mp = part_mnt(p);
     char t[300], a[32];
     lv_obj_t *d = sheet_over(s, SCR_PARTS);
-    lv_obj_t *h = row(d, 14);
-    text(h, LV_SYMBOL_SD_CARD, &lv_font_montserrat_36, C_ACCENT);
-    text(h, p->name[0] ? p->name : DK.disk[p->disk].label, &lv_font_montserrat_36, C_TEXT);
+    lv_obj_t *h = row(d, 20);
+    lv_obj_set_size(box(h, part_own_color(p), R_IN), 56, 56);
+    text(h, p->name[0] ? p->name : DK.disk[p->disk].label, F_HEAD, C_TEXT);
     rb_human_size(p->bytes, a, sizeof a);
-    snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", a, p->dev,
+    snprintf(t, sizeof t, "%s, %s, %s, %s", a, p->dev,
              p->fs[0] ? p->fs : "no filesystem", mp[0] ? mp : "not mounted");
-    wrap_text(d, t, &lv_font_montserrat_20, C_MUTED);
+    wrap_text(d, t, F_SMALL, C_MUTED);
     if (p->fs[0]) {
         lv_obj_t *r1 = row(d, 12);
-        cp_action(r1, mp[0] ? LV_SYMBOL_EJECT " Unmount" : LV_SYMBOL_DOWNLOAD " Mount", mp[0] ? "unmount" : "mount");
-        cp_action(r1, LV_SYMBOL_REFRESH " Repair", "repair");
+        cp_action(r1, mp[0] ? LV_SYMBOL_EJECT " unmount" : LV_SYMBOL_DOWNLOAD " mount", mp[0] ? "unmount" : "mount");
+        cp_action(r1, LV_SYMBOL_REFRESH " repair", "repair");
         if (!strcmp(p->fs, "ext4") || !strcmp(p->fs, "f2fs")) cp_action(r1, LV_SYMBOL_SHUFFLE " Fill", "grow");
     }
-    on_tap(button(d, LV_SYMBOL_SHUFFLE "  Resize", C_CARD, C_TEXT, 68), SCR_PART_RESIZE);
-    text(d, LV_SYMBOL_SETTINGS "  Format as", &lv_font_montserrat_24, C_TEXT);
-    lv_obj_t *r = row(d, 10);
+    on_tap(button(d, LV_SYMBOL_SHUFFLE " resize", C_CARD, C_TEXT, 68), SCR_PART_RESIZE);
+    text(d, "format as", F_SMALL, C_MUTED);
+    lv_obj_t *r = seg_box(d);
     for (int k = 0; k < 4; k++) {
         bool on = cp_fmt == k + 1;
-        lv_obj_t *b = small_button(r, CP_FSL[k], on ? C_TEXT : C_ACCENT);
-        if (on) { lv_obj_set_style_border_width(b, 3, 0); lv_obj_set_style_border_color(b, lv_color_hex(C_ACCENT), 0); }
-        lv_obj_set_flex_grow(b, 1);
+        lv_obj_t *b = seg_item_as_is(r, CP_FSL[k], on);
         on_pick(b, SCR_CARD_PART, &cp_fmt, on ? 0 : k + 1);
     }
     wrap_text(d, "FAT32 and exFAT: for phones and computers (FAT32: files up to 4 GB). ext4 and f2fs: Linux and Android only.",
-              &lv_font_montserrat_16, C_MUTED);
+              F_TINY, C_MUTED);
     if (cp_fmt) {
         snprintf(t, sizeof t, "Everything on it is lost: %s.", pname_files(p));
-        wrap_text(d, t, &lv_font_montserrat_20, C_RED);
-        snprintf(t, sizeof t, "Slide to format as %s", CP_FSL[cp_fmt - 1]);
-        slide_do(slide_to(d, t), cp_format_go);
+        wrap_text(d, t, F_SMALL, C_RED);
+        snprintf(t, sizeof t, "slide to format as %s", CP_FSL[cp_fmt - 1]);
+        slide_do(slide_to(d, t, C_RED), cp_format_go);
     }
-    on_tap(button(d, "Close", C_CARD, C_MUTED, 68), SCR_PARTS);
+    on_tap(button(d, "close", C_CARD2, C_TEXT, 88), SCR_PARTS);
     return s;
 }
 static lv_obj_t *build_parts(void) {
-    lv_obj_t *s = screen_base();
-    status_bar(s, "Partitions & filesystem", SCR_HOME);
+    lv_obj_t *s = scroll_screen("storage", SCR_HOME);
     storage_tabs(s, 1);
-    lv_obj_t *c = grow_card(s);
     char t[200], a[32];
     rb_disks_load(&DK, live);
     load_boots();
@@ -166,50 +169,55 @@ static lv_obj_t *build_parts(void) {
     snprintf(t, sizeof t, LV_SYMBOL_EYE_CLOSE "  %d critical partitions are locked: the phone needs them to start. "
              "See and back them up in Backup " LV_SYMBOL_RIGHT " Advanced. Tap a partition for what it can do, or "
              "free (green) space to make a new one.", hidden);
-    wrap_text(c, t, &lv_font_montserrat_20, C_MUTED);
-    lv_obj_t *list = scroll_list(c);
-    lv_obj_set_style_pad_row(list, 14, 0);
+    wrap_text(s, t, F_SMALL, C_MUTED);
     /* the map shows the disks as they are: no planned partitions, nothing picked */
     int keep_bi = bi_part, keep_nsl = nsl;
     bi_part = -1; nsl = 0;
-    const int tw = (W - 4 * PAD - 8 - 2 * 10) / 3;
+    const int cols = W > H ? 5 : 3, tw = (MAP_W - (cols - 1) * 12) / cols;
     color_each = true;   /* until the end of this screen: its map, blocks and legend */
     for (int k = 0; k < DK.ndisks; k++) {
         rb_human_size(DK.disk[k].bytes, a, sizeof a);
-        snprintf(t, sizeof t, "%s  " LV_SYMBOL_BULLET "  %s  " LV_SYMBOL_BULLET "  %s", DK.disk[k].label, a, DK.disk[k].dev);
-        text(list, t, &lv_font_montserrat_24, C_TEXT);
-        disk_map(list, k, false);
-        lv_obj_t *g = row(list, 10);
+        lv_obj_t *c = card(s), *hr = row(c, 12);
+        text(hr, th_lower(DK.disk[k].label), F_BIG, C_TEXT);
+        spacer(hr);
+        snprintf(t, sizeof t, "%s, %s", a, DK.disk[k].dev);
+        text(hr, t, F_SMALL, C_MUTED);
+        disk_map(c, k, false);
+        lv_obj_t *g = row(c, 12);
         lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
-        lv_obj_set_style_pad_row(g, 10, 0);
+        lv_obj_set_flex_align(g, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
+        lv_obj_set_style_pad_row(g, 12, 0);
         for (int i = 0; i < DK.nparts; i++) {
             const rb_dpart *p = &DK.part[i];
             if (p->disk != k || (!p->gap && rb_hidden(p->name))) continue;
             uint32_t col = block_color(p);
-            lv_obj_t *b = column(box(g, C_CARD2, 10), 2);
+            lv_obj_t *b = column(box(g, p->gap ? C_CARD : th_mix(C_CARD, col, 34), R_IN), 0);
             lv_obj_set_size(b, tw, LV_SIZE_CONTENT);
-            lv_obj_set_style_pad_all(b, 10, 0);
-            lv_obj_set_style_border_side(b, LV_BORDER_SIDE_LEFT, 0);
-            lv_obj_set_style_border_width(b, 12, 0);
-            lv_obj_set_style_border_color(b, lv_color_hex(col), 0);
+            lv_obj_set_style_min_height(b, 122, 0);
+            lv_obj_set_style_pad_all(b, 14, 0);
+            if (p->gap) lv_obj_set_style_border_color(b, lv_color_hex(C_GREEN), 0);
             rb_human_size(p->bytes, a, sizeof a);
-            lv_obj_t *n = text(b, p->gap ? "unallocated" : pname(p), &lv_font_montserrat_20, p->gap ? C_GREEN : C_TEXT);
+            lv_obj_t *nr = row(b, 10);
+            if (p->gap) text(nr, LV_SYMBOL_PLUS, F_SMALL, C_GREEN);
+            else dot(nr, col);
+            lv_obj_t *n = text(nr, p->gap ? "free" : pname(p), F_SMALL, p->gap ? C_GREEN : C_TEXT);
             lv_label_set_long_mode(n, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(n, tw - 26);
-            text(b, a, &lv_font_montserrat_20, C_MUTED);
+            lv_obj_set_size(n, 1, lv_font_get_line_height(F_SMALL));
+            lv_obj_set_flex_grow(n, 1);
+            text(b, a, F_SMALL, C_TEXT);
             int first;
-            const char *who = p->gap ? "free" : part_users(p->name, &first) == 1 ? BOOTS[first].name :
+            const char *who = p->gap ? "unallocated" : part_users(p->name, &first) == 1 ? BOOTS[first].name :
                               p->fs[0] ? p->fs : "no filesystem";
-            lv_obj_t *w = text(b, who, &lv_font_montserrat_16, C_MUTED);
+            lv_obj_t *w = text(b, who, F_TINY, th_mix(C_CARD, C_TEXT, 85));
             lv_label_set_long_mode(w, LV_LABEL_LONG_DOT);
-            lv_obj_set_width(w, tw - 26);
+            lv_obj_set_size(w, tw - 28, lv_font_get_line_height(F_TINY));
             const char *mp = p->gap ? "" : part_mnt(p);
             if (mp[0]) {
                 char ml[80];
                 snprintf(ml, sizeof ml, "on %s", mp);
-                lv_obj_t *mw = text(b, ml, &lv_font_montserrat_16, C_ACCENT);
+                lv_obj_t *mw = text(b, ml, F_TINY, C_TEXT);
                 lv_label_set_long_mode(mw, LV_LABEL_LONG_DOT);
-                lv_obj_set_width(mw, tw - 26);
+                lv_obj_set_size(mw, tw - 28, lv_font_get_line_height(F_TINY));
             }
             int mi = p->gap ? -1 : model_part(p->name);
             if (mi >= 0) on_pick(b, SCR_PART_SHEET, &sel_part, mi);
@@ -218,7 +226,7 @@ static lv_obj_t *build_parts(void) {
         }
     }
     bi_part = keep_bi; nsl = keep_nsl;
-    legend_with(list, false);
+    legend_with(s, false);
     color_each = false;
     return s;
 }
@@ -236,24 +244,28 @@ static int map_nseg;
 static void seg(lv_obj_t *m, uint64_t bytes, uint64_t tot, int w, uint32_t col, int pick_idx, const char *label,
                 int k, const char *info) {
     if (!bytes) return;
-    lv_obj_t *g = box(m, col, 0);
-    int gw = LV_MAX(3, (int)(bytes * w / tot));
+    lv_obj_t *g = box(m, col, R_IN);
+    int gw = LV_MAX(10, (int)(bytes * w / tot));
     lv_obj_set_size(g, gw, LV_PCT(100));
+    lv_obj_set_flex_grow(g, LV_CLAMP(1, (int)(bytes * 200 / tot), 200));   /* they share the width; none thinner than this */
+    lv_obj_set_style_min_width(g, 10, 0);
+    lv_obj_set_style_border_width(g, col == C_ACCENT ? 4 : 0, 0);   /* what is planned stands out */
+    lv_obj_set_style_border_color(g, lv_color_hex(C_TEXT), 0);
     {   /* its name, and its size under it, as far as they fit */
-        uint32_t tc = col == C_GREEN || col == C_SHARED || col == C_AMBER || col == 0x84cc16 ? 0x0e1116 : 0xffffff;
+        uint32_t tc = th_on(col);
         char sz_[32], both[96];
         rb_human_size(bytes, sz_, sizeof sz_);
         lv_point_t a, b;
         bool hasl = label && label[0];
-        lv_text_get_size(&a, hasl ? label : "", &lv_font_montserrat_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        lv_text_get_size(&b, sz_, &lv_font_montserrat_16, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&a, hasl ? label : "", F_TINY, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        lv_text_get_size(&b, sz_, F_TINY, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         bool fl = hasl && a.x + 8 <= gw, fs = b.x + 8 <= gw;
         if (fl && fs) snprintf(both, sizeof both, "%s\n%s", label, sz_);
         else if (fl) snprintf(both, sizeof both, "%s", label);
         else if (fs) snprintf(both, sizeof both, "%s", sz_);
         else both[0] = 0;
         if (both[0]) {
-            lv_obj_t *l = text(g, both, &lv_font_montserrat_16, tc);
+            lv_obj_t *l = text(g, both, F_TINY, tc);
             lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_set_style_text_line_space(l, -2, 0);
             lv_obj_center(l);
@@ -418,13 +430,11 @@ static uint64_t room_fill(int i) {
     return p->bytes;
 }
 static void disk_map(lv_obj_t *parent, int k, bool pick) {
-    lv_obj_t *m = box(parent, C_BG, 8);
-    lv_obj_set_size(m, LV_PCT(100), 56);
-    lv_obj_set_flex_flow(m, LV_FLEX_FLOW_ROW);
-    lv_obj_set_style_pad_all(m, 0, 0);
-    lv_obj_set_style_pad_column(m, 2, 0);
-    lv_obj_set_style_clip_corner(m, true, 0);
-    const int w = W - 4 * PAD - 8;
+    lv_obj_t *m = row(parent, 6);
+    lv_obj_set_height(m, 88);
+    int npieces = 3;   /* the gaps between the pieces are not theirs */
+    for (int i = 0; i < DK.nparts; i++) npieces += DK.part[i].disk == k && DK.part[i].bytes * 100 / LV_MAX(1, DK.disk[k].bytes) > 0;
+    const int w = MAP_W - 6 * npieces;
     uint64_t tot = DK.disk[k].bytes ? DK.disk[k].bytes : 1, run = 0;
     int nrun = 0;
     /* the new partitions, in plan order, fill the room in disk order (freed room and gaps): each its own block */
@@ -478,12 +488,12 @@ static void disk_map(lv_obj_t *parent, int k, bool pick) {
             }
             if (sum) {
                 rb_human_size(sum, a, sizeof a);
-                snprintf(inf, sizeof inf, "New: %s, %s", bi_name, a);
-                seg(m, sum, tot, w, C_AMBER, -1, bi_name, pick ? -1 : k, inf);
+                snprintf(inf, sizeof inf, "new: %s, %s", bi_name, a);
+                seg(m, sum, tot, w, C_ACCENT, -1, bi_name, pick ? -1 : k, inf);
             }
             if (room) {
                 rb_human_size(room, a, sizeof a);
-                snprintf(inf, sizeof inf, "Unallocated, %s", a);
+                snprintf(inf, sizeof inf, "unallocated, %s", a);
                 seg(m, room, tot, w, C_GREEN, -1, "unallocated", pick ? -1 : k, inf);
             }
         }
@@ -491,11 +501,10 @@ static void disk_map(lv_obj_t *parent, int k, bool pick) {
 }
 
 static void legend_item(lv_obj_t *r, uint32_t c, const char *t) {
-    lv_obj_t *it = row(r, 6);
+    lv_obj_t *it = row(r, 10);
     lv_obj_set_width(it, LV_SIZE_CONTENT);
-    lv_obj_t *d = box(it, c, 4);
-    lv_obj_set_size(d, 16, 16);
-    text(it, t, &lv_font_montserrat_20, C_MUTED);
+    dot(it, c);
+    text(it, t, F_SMALL, C_MUTED);
 }
 static void legend_with(lv_obj_t *parent, bool planner) {
     lv_obj_t *r = row(parent, 14);
@@ -503,13 +512,13 @@ static void legend_with(lv_obj_t *parent, bool planner) {
     lv_obj_set_style_pad_row(r, 6, 0);
     if (!color_each) {   /* coloured by the system using it (the Partitions tab: each its own, named on its block) */
         for (int b = 0; b < nboots; b++) if (strcmp(BOOTS[b].id, "new")) legend_item(r, item_color(b), BOOTS[b].name);
-        legend_item(r, C_SHARED, "Shared");
-        legend_item(r, C_OTHER, "Other");
+        legend_item(r, C_SHARED, "shared");
+        legend_item(r, C_OTHER, "other");
     }
-    legend_item(r, C_GREEN, "Unallocated");
-    legend_item(r, C_LOCKED, "Locked");
+    legend_item(r, C_GREEN, "unallocated");
+    legend_item(r, C_LOCKED, "locked");
     if (!planner) return;
-    legend_item(r, C_AMBER, "Planned");
-    legend_item(r, 0xa78bfa, "Tapped");
+    legend_item(r, C_ACCENT, "planned");
+    legend_item(r, 0xa78bfa, "tapped");
 }
 static void legend(lv_obj_t *parent) { legend_with(parent, true); }

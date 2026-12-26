@@ -9,7 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
-typedef struct { uint32_t bg, card, raised, edge, text, muted, accent, ok, warn, danger; } rb_theme;
+typedef struct { uint32_t bg, card, raised, edge, hair, text, muted, accent, ok, warn, danger; bool white; } rb_theme;
 static rb_theme TH;
 
 static uint32_t th_mix(uint32_t under, uint32_t over, int pct) {
@@ -34,15 +34,24 @@ static void theme_set(bool white, uint32_t accent) {
     TH.text = white ? 0x000000 : 0xffffff;
     TH.card = white ? 0xffffff : 0x121213;
     TH.raised = white ? 0xebebef : 0x1e1e21;
+    TH.white = white;
     TH.edge = th_mix(TH.card, TH.text, white ? 16 : 24);
+    TH.hair = th_mix(TH.card, TH.text, 12);
     TH.muted = th_mix(TH.card, TH.text, 70);
     TH.accent = accent;
     TH.ok = 0x6da85a; TH.warn = 0xd9a657; TH.danger = 0xcc3333;
+}
+/* a role's colour as words or a line icon: the fills are too dark for that on black (danger), too light on white */
+static uint32_t th_ink(uint32_t c) {
+    if (c == TH.danger) return TH.white ? 0xc62828 : 0xff6b61;
+    if (!TH.white) return c;
+    return c == TH.ok ? 0x3f7a2c : c == TH.warn ? 0x8a5a00 : c == TH.accent ? th_mix(c, 0x000000, 35) : c;
 }
 #define C_BG     TH.bg
 #define C_CARD   TH.card
 #define C_CARD2  TH.raised
 #define C_LINE   TH.edge
+#define C_HAIR   TH.hair
 #define C_TEXT   TH.text
 #define C_MUTED  TH.muted
 #define C_ACCENT TH.accent
@@ -53,8 +62,17 @@ static void theme_set(bool white, uint32_t accent) {
 #define R_CARD 36
 #define R_TILE 28
 #define R_IN   12
+/* Type: Roboto. Titles light, everything else regular (tools/ui/make-assets.py) */
+#define F_TITLE (&rb_font_light_68)
+#define F_HEAD  (&rb_font_light_46)
+#define F_BIG   (&rb_font_reg_32)
+#define F_ROW   (&rb_font_reg_30)
+#define F_SMALL (&rb_font_reg_26)
+#define F_TINY  (&rb_font_reg_22)
+#define F_CODE  (&rb_font_mono_24)
+#define F_LOG   (&rb_font_mono_18)
 
-/* The lowercase voice. Names keep their case: words with a capital or a digit inside them (RobustBoot, EvoX), short
+/* The lowercase voice, for names, titles and short lines; sentences keep their capitals. Names keep their case: words with a capital or a digit inside them (RobustBoot, EvoX), short
  * all-capital ones (ADB, PIN, SD), and the ones listed. Only for our own labels, never for files, paths or networks. */
 static const char *th_lower(const char *s) {
     static const char *const KEEP[] = {"Android", "Magisk", "Wi-Fi", "Sailfish", "Xiaomi", "Redmi", "Linux", "Keymaster", "Ubuntu", "Lineage", "Evolution",
@@ -62,6 +80,8 @@ static const char *th_lower(const char *s) {
     static char ring[4][1024];
     static int at;
     if (!s) return NULL;
+    size_t len = strlen(s);
+    if (strstr(s, ". ") || (len && s[len - 1] == '.')) return s;   /* a sentence is written like one */
     char *o = ring[at = (at + 1) & 3];
     snprintf(o, sizeof ring[0], "%s", s);
     for (char *w = o; *w;) {

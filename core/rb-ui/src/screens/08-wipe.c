@@ -1,21 +1,26 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
-/* ---------- Wipe (TWRP: Wipe, Advanced Wipe, Format Data, Wipe Encryption) ---------- */
+/* ---------- Wipe ---------- */
 
 static void wipe_data_go(void) { op_run(SCR_WIPE, "wipe", "data", NULL); }
 
 static lv_obj_t *build_wipe(void) {
-    lv_obj_t *s = scroll_screen("Wipe", SCR_HOME);
+    lv_obj_t *s = scroll_screen("wipe", SCR_HOME);
     lv_obj_t *f = card(s);
-    lv_obj_set_style_border_color(f, lv_color_hex(C_RED), 0);
-    text(f, "Factory reset", &lv_font_montserrat_28, C_TEXT);
+    text(f, "factory reset", F_BIG, C_TEXT);
     wrap_text(f, "Android's data and cache: apps, accounts, settings. Your files (internal storage), the SD card and the screen lock are kept.",
-              &lv_font_montserrat_20, C_MUTED);
-    on_tap(button(f, LV_SYMBOL_TRASH "  Factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
+              F_SMALL, C_MUTED);
+    if (sys_on_data()) {   /* no Android data to reset */
+        char t[220];
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s lives in userdata, where Android's data would be: there is nothing to "
+                 "reset. To remove it, delete it in Systems.", sys_on_data());
+        wrap_text(f, t, F_SMALL, C_AMBER);
+        on_tap(button(f, LV_SYMBOL_LIST "  systems", C_CARD2, C_TEXT, 76), SCR_BOOT);
+    } else on_tap(button(f, LV_SYMBOL_TRASH "  factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
 
     lv_obj_t *c = card(s);
-    text(c, "Advanced wipe", &lv_font_montserrat_28, C_TEXT);
-    wrap_text(c, "Choose what goes: ART cache, cache, data, internal storage, SD card, USB drive.", &lv_font_montserrat_20, C_MUTED);
-    on_tap(button(c, LV_SYMBOL_LIST "  Advanced wipe", C_CARD2, C_TEXT, 76), SCR_WIPE_ADV);
+    text(c, "advanced wipe", F_BIG, C_TEXT);
+    wrap_text(c, "Choose what goes: ART cache, cache, data, internal storage, SD card, USB drive.", F_SMALL, C_MUTED);
+    on_tap(button(c, "choose", C_CARD2, C_TEXT, 76), SCR_WIPE_ADV);
 
     return s;
 }
@@ -40,23 +45,22 @@ static void wipe_adv_go(void) {
 }
 static void wipe_adv_row(lv_obj_t *c, int i, const char *name, const char *sub, bool can, bool in_data) {
     if (!can) wv[i] = false;
-    lv_obj_t *r = row(c, 14);
-    lv_obj_set_style_pad_ver(r, 6, 0);
-    lv_obj_t *cb = lv_checkbox_create(r);
+    lv_obj_t *r = list_row(row(c, 16));
+    lv_obj_t *cb = tick_box(r);
     lv_checkbox_set_text(cb, "");
-    lv_obj_set_ext_click_area(cb, 16);
     if (wv[i] || in_data) lv_obj_set_checked(cb, true);
     if (!can || in_data) lv_obj_add_state(cb, LV_STATE_DISABLED);
     else lv_obj_add_event_cb(cb, wipe_adv_cb, LV_EVENT_VALUE_CHANGED, (void *)(intptr_t)i);
     lv_obj_t *l = column(box(r, C_CARD, 0), 2);
     lv_obj_set_size(l, 1, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(l, 1);
-    text_as_is(l, name, &lv_font_montserrat_24, can ? C_TEXT : C_MUTED);
-    wrap_text_as_is(l, sub, &lv_font_montserrat_20, C_MUTED);
+    text_as_is(l, name, F_ROW, can ? C_TEXT : C_MUTED);
+    wrap_text_as_is(l, sub, F_SMALL, C_MUTED);
+    lv_obj_move_to_index(cb, -1);
     row_taps(r, cb);
 }
 static lv_obj_t *build_wipe_adv(void) {
-    lv_obj_t *s = scroll_screen("Advanced wipe", SCR_WIPE);
+    lv_obj_t *s = scroll_screen("advanced wipe", SCR_WIPE);
     bool in = false, sd = false, usb = false;
     nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
     for (int k = 0; k < nstor; k++) {
@@ -69,28 +73,28 @@ static lv_obj_t *build_wipe_adv(void) {
     wipe_adv_row(c, W_DALVIK, "dalvik / ART cache", in ? "rebuilt at the next start" : "needs /data unlocked", in, all);
     wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, all);
     wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : "needs /data unlocked", in, all);
-    wipe_adv_row(c, W_INTERNAL, "internal storage", "everything: your files, apps and settings", true, false);
+    char it[120] = "everything: your files, apps and settings";
+    if (sys_on_data()) snprintf(it, sizeof it, LV_SYMBOL_WARNING "  erases %s, which lives there", sys_on_data());
+    wipe_adv_row(c, W_INTERNAL, "internal storage", it, true, false);
     wipe_adv_row(c, W_SD, "SD card", sd ? "everything on it, backups too" : "not there", sd, false);
     wipe_adv_row(c, W_USB, "USB drive", usb ? "everything on it" : "not there", usb, false);
-    slide_do(slide_to(s, "slide to wipe"), wipe_adv_go);
+    slide_do(slide_to(s, "slide to wipe", C_RED), wipe_adv_go);
     return s;
 }
 
 static lv_obj_t *build_wipe_confirm(void) {
     lv_obj_t *s = build_wipe();
     lv_obj_t *d = sheet_over(s, SCR_WIPE);
-    lv_obj_t *h = row(d, 14);
-    text(h, LV_SYMBOL_WARNING, &lv_font_montserrat_36, C_RED);
-    text(h, "Factory reset?", &lv_font_montserrat_36, C_TEXT);
-    section(d, "Erased");
-    wrap_text(d, "Apps, accounts, settings, /cache", &lv_font_montserrat_24, C_TEXT);
-    section(d, "Kept");
+    text(d, "factory reset?", F_HEAD, C_TEXT);
+    text(d, "erased", F_SMALL, C_RED);
+    wrap_text(d, "apps, accounts, settings, /cache", F_ROW, C_TEXT);
+    text(d, "kept", F_SMALL, C_GREEN);
     wrap_text(d, "Your files (internal storage), the screen lock, the SD card, the system, RobustBoot's settings",
-              &lv_font_montserrat_24, C_TEXT);
+              F_ROW, C_TEXT);
     char t[160];
-    snprintf(t, sizeof t, LV_SYMBOL_SAVE "  Latest snapshot: %s", nsnaps ? SNAPS[0].id : "none: make one first");
-    text(d, t, &lv_font_montserrat_20, nsnaps ? C_GREEN : C_AMBER);
-    slide_do(slide_to(d, "Slide to factory reset"), wipe_data_go);
-    on_tap(button(d, "Cancel", C_CARD, C_MUTED, 72), SCR_WIPE);
+    snprintf(t, sizeof t, LV_SYMBOL_SAVE "  latest snapshot: %s", nsnaps ? SNAPS[0].id : "none: make one first");
+    text(d, t, F_SMALL, nsnaps ? C_GREEN : C_AMBER);
+    slide_do(slide_to(d, "slide to factory reset", C_RED), wipe_data_go);
+    on_tap(button(d, "cancel", C_CARD2, C_TEXT, 88), SCR_WIPE);
     return s;
 }
