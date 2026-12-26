@@ -87,7 +87,6 @@ static lv_obj_t *build_storage(void) {
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
         if (!strcmp(st->kind, "pc")) continue;   /* the folder a computer sends zips to (Install > From a computer) */
-        if (!strcmp(st->kind, "data")) continue;   /* a button of internal storage, below */
         lv_obj_t *c = card(s);
         lv_obj_t *r = row(c, 14);
         text(r, storage_symbol(st->kind), &lv_font_montserrat_36, st->mounted ? C_ACCENT : C_MUTED);
@@ -95,8 +94,10 @@ static lv_obj_t *build_storage(void) {
         lv_obj_set_size(col, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
         lv_obj_set_flex_grow(col, 1);
         text(col, th_lower(st->name), &lv_font_montserrat_28, C_TEXT);
-        snprintf(t, sizeof t, "%s", st->path);
-        text(col, t, &lv_font_montserrat_20, C_MUTED);
+        /* the names a computer uses too (adb push): internal storage is mounted at /sdcard, the SD card at /sdcard1 */
+        bool all = !strcmp(st->kind, "data"), user = !strcmp(st->kind, "internal") && st->mounted;
+        text(col, all ? "/data  " LV_SYMBOL_BULLET "  everything in userdata" : user ? "/sdcard  " LV_SYMBOL_BULLET "  your files" : st->path,
+             &lv_font_montserrat_20, C_MUTED);
         bool gone = !st->mounted && no_data_part(st), locked = !st->mounted && !gone && !strcmp(st->kind, "internal");
         const char *op = os_part(st), *lk = op ? files_locked_in(op) : !strcmp(st->kind, "internal") ? lockkind : NULL;
         bool files = st->mounted && lk;   /* mounted, the files still locked */
@@ -137,18 +138,12 @@ static lv_obj_t *build_storage(void) {
                 lv_obj_set_flex_grow(b, 1);
                 on_pick(b, SCR_FILES, &open_stor, k);
             }
-            for (int d = 0; d < nstor && st->mounted && !strcmp(st->kind, "internal"); d++)
-                if (!strcmp(STOR[d].kind, "data")) {
-                    lv_obj_t *b = button(br, LV_SYMBOL_DRIVE "  All of /data", C_CARD2, C_TEXT, 68);
-                    lv_obj_set_flex_grow(b, 1);
-                    on_pick(b, SCR_FILES, &open_stor, d);
-                }
             if (locked) {
                 lv_obj_t *u = button(br, LV_SYMBOL_EYE_OPEN "  Unlock", C_ACCENT, 0xffffff, 68);
                 lv_obj_set_flex_grow(u, 1);
                 on_tap(u, SCR_UNLOCK);
             }
-            if (!op && strcmp(st->kind, "internal")) {   /* internal storage: Wipe; another system's data: with its system */
+            if (!op && !all && strcmp(st->kind, "internal")) {   /* internal storage: Wipe; another system's data: with its system */
                 lv_obj_t *f = button(br, LV_SYMBOL_TRASH "  Format", C_CARD2, C_RED, 68);
                 lv_obj_set_flex_grow(f, 1);
                 on_pick(f, SCR_FORMAT, &sel_stor, k);
