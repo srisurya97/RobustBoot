@@ -26,7 +26,16 @@ static lv_obj_t *home_card(lv_obj_t *s, lv_obj_t **fill, const char *sym, const 
         lv_obj_set_floating(ic, true);
         lv_obj_align(ic, LV_ALIGN_TOP_RIGHT, 0, 12);
     }
-    text(c, name, F_HEAD, C_TEXT);
+    lv_obj_t *nl = text(c, name, F_HEAD, C_TEXT);
+    lv_point_t sz;
+    const int room = (W - 2 * PAD - 14 * (cols - 1)) / cols - 2 * 26 - (home_low ? 50 : 0);
+    lv_text_get_size(&sz, name, F_HEAD, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    if (sz.x > room) {   /* a long name (an add-on's own): smaller and below the icon; dots when even that is too long */
+        lv_obj_set_style_text_font(nl, F_ROW, 0);
+        if (home_low) lv_obj_set_style_pad_top(nl, 46, 0);
+        lv_obj_set_size(nl, LV_PCT(100), lv_font_get_line_height(F_ROW) + (home_low ? 46 : 0));
+        lv_label_set_long_mode(nl, LV_LABEL_LONG_DOT);
+    }
     lv_obj_t *l = text(c, now, F_SMALL, C_MUTED);
     lv_obj_set_size(l, LV_PCT(100), lv_font_get_line_height(F_SMALL));
     lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);

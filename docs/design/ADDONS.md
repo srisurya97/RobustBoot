@@ -71,7 +71,7 @@ it runs.)
 addon=1
 type=app
 id=browser
-name=browser
+name=RobustBrowserLite
 version=0.1
 versionCode=1
 author=srisurya

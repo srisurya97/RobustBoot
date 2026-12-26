@@ -107,7 +107,7 @@ PY
   echo "bootmenu_show=always"; echo "bootmenu_wait=30"; echo "bootmenu_remember=1"; echo "booted_from=boot partition"
   echo "boot_holds=robustboot|0.1.0 2612140930|differs|0.1.0 2612151030"   # demo: recovery was updated
   [ -z "${ADDON_ZIP:-}" ] || echo "demo_addon_zip=1"   # Install, with an add-on chosen
-  echo "demo_addons=browser:pages and downloads"; echo "lock=0"; echo "lock_timeout=60"; echo "lock_pin_demo=1234"   # demo PIN; rbd keeps a salted hash
+  echo "demo_addons=RobustBrowserLite:pages and downloads"; echo "lock=0"; echo "lock_timeout=60"; echo "lock_pin_demo=1234"   # demo PIN; rbd keeps a salted hash
   # the backed-up boot image's real size (header + page-aligned kernel and ramdisk), for the "not installed yet" model
   OSIMG=$(python3 -c 'import sys,struct
 b=open(sys.argv[1],"rb").read(48); ks,rs=struct.unpack("<I",b[8:12])[0],struct.unpack("<I",b[16:20])[0]

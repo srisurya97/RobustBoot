@@ -553,7 +553,7 @@ static bool addon_look(const char *path, ao_what *w) {
     return is;
 }
 static void demo_what(ao_what *w) {
-    *w = (ao_what){.id = "browser", .name = "browser", .version = "0.1", .author = "srisurya", .description = "pages and downloads", .rights = "screen,network,downloads,background",
+    *w = (ao_what){.id = "browser", .name = "RobustBrowserLite", .version = "0.1", .author = "srisurya", .description = "pages and downloads", .rights = "screen,network,downloads,background",
                    .signature = "signed", .signer = "RobustBoot add-ons", .code = 1, .size = 2600000};
 }
 /* its rights in words; what no add-on ever gets */
