@@ -4,7 +4,7 @@ Thanks for helping. RobustBoot writes to phones' partitions, so a few rules matt
 
 ## Safety rules
 - Generic code (`core/`, `tools/`) never names a device. A fact about a phone goes into its profile
-  (`devices/` or `families/`, docs/workflow/PORTING.md). `tools/check-devices.sh` must say `ALL OK` (CI runs it).
+  (`devices/` or `families/`, docs/PORTING.md). `tools/check-devices.sh` must say `ALL OK` (CI runs it).
 - New profiles start with `DEVICE_STATUS=unverified`: RobustBoot then refuses every partition write on that phone.
   It becomes `verified` only after a real phone confirmed the facts (`tools/device/collect-facts.sh`) and a RAM test.
 - When unsure whether a partition is boot chain or TrustZone, mark it `protected`. Partitions with the phone's
@@ -22,7 +22,7 @@ Step by step in [the README](README.md#building). To look at the screens without
 makes a picture of every one.
 
 ## Changes
-- Which branch, and how it is merged: [docs/workflow/GIT-FLOW.md](docs/workflow/GIT-FLOW.md). Work goes on `robustboot-mainline-<ver>`,
+- Which branch, and how it is merged: [docs/WORKFLOW.md](docs/WORKFLOW.md). Work goes on `robustboot-mainline-<ver>`,
   never on `main`.
 - A document that a change makes untrue is corrected in the same change ([docs/README.md](docs/README.md)).
 - A refactor must not change outputs: compare the kernel `.config` and the preview PNGs before and after.

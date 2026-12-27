@@ -1,7 +1,7 @@
 # Unlocking /data: what it needs, and which /data can be unlocked
 
 RobustBoot opens /data and its files with the installed Android's own Keymaster: at the start of recovery, or with Unlock in
-Storage. A screen lock's PIN, pattern or password is asked for in Storage. /data can then be read and written. What the kernel does for it: docs/kernel/MAINLINE.md.
+Storage. A screen lock's PIN, pattern or password is asked for in Storage. /data can then be read and written. What the kernel does for it: docs/KERNEL.md.
 
 ## How LineageOS 22.2 encrypts /data on the Mi8937 family
 From the ROM's fstab (`families/xiaomi/mi8937/rootfs/system/etc/recovery.fstab`):

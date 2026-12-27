@@ -26,7 +26,7 @@ the simulator and the phone use them daily.
 ## What is in it
 Versions, sources and checksums: `tools/rb-tools/versions.lock`.
 - filesystems: e2fsprogs, f2fs-tools, erofs-utils, dosfstools, exfatprogs
-- partitions and devices: util-linux (blkid, lsblk, sfdisk, fdisk, wipefs, losetup, mount, umount, findmnt, blkdiscard, partx), gptfdisk (sgdisk)
+- partitions and devices: util-linux (blkid, lsblk, sfdisk, fdisk, wipefs, losetup, mount, umount, partx), gptfdisk (sgdisk)
 - archives and compression: zstd, xz, lz4, bzip2, libarchive (bsdtar, bsdcpio, bsdcat, bsdunzip)
 - base: busybox
 - boot: kexec-tools (`kexec`), built without zlib/lzma: load an uncompressed `Image`

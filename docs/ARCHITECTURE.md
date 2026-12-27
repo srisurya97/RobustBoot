@@ -22,7 +22,7 @@ RobustUI screens, without an Android userspace.
    assembled by tools/host/make-image.sh into a boot image (header v0)
 ```
 
-Everything a phone needs to know comes from its profile (docs/workflow/PORTING.md): generic code names no device.
+Everything a phone needs to know comes from its profile (docs/PORTING.md): generic code names no device.
 
 ## Why a system of its own
 - The screens, adb and scripts share the same operations, with one write guard.

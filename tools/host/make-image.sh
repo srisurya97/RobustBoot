@@ -8,7 +8,7 @@
 # kernel). Each device's profile goes in /rb/devices/<codename>/ and rb-init.sh picks the one whose
 # DEVICE_DT_COMPATIBLE the phone's device tree lists. <model dir>/<vendor>/<codename>/model-phone.txt is each one's
 # splash model (tools/ui/preview.sh). A device image is the same with one profile.
-# <kernel> may be a name: mainline (Linux 7.4, the releases' kernel, docs/kernel/MAINLINE.md) or 4.19 (KERNEL_VERSION, the older
+# <kernel> may be a name: mainline (Linux 7.4, the releases' kernel, docs/KERNEL.md) or 4.19 (KERNEL_VERSION, the older
 # one). The ramdisk is the same with both.
 # RBT=<rb-tools bundle> (default ../build/rb-tools-dist/rb-tools-<arch>-<march>.tar.zst)
 set -euo pipefail
