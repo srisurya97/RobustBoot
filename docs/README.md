@@ -1,6 +1,6 @@
 # RobustBoot's documents
 
-| Every project has | |
+| The main ones | |
 |---|---|
 | [../README.md](../README.md) | what it is, version, parts made by others, folders |
 | [../CREDITS.md](../CREDITS.md) | people and projects |
@@ -12,7 +12,7 @@
 | [TODO.md](TODO.md) | what is pending |
 | [templates/RELEASE-FILES.md](templates/RELEASE-FILES.md), [release-notes.md](templates/release-notes.md), [telegram.txt](templates/telegram.txt) | for a release |
 
-| One subject | |
+| On one subject | |
 |---|---|
 | [KERNEL.md](KERNEL.md) | RobustBoot's Linux 7.4: rules, what is ours, speed |
 | [RB-TOOLS.md](RB-TOOLS.md) | the static tools in the image |
