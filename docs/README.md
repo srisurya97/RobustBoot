@@ -21,7 +21,8 @@
 | [design/UNLOCK.md](design/UNLOCK.md) | opening an encrypted /data |
 | [design/BACKUP-FORMAT.md](design/BACKUP-FORMAT.md) | the files of a backup |
 | [design/ADDONS.md](design/ADDONS.md) | the standard for plugins |
-| [design/DESIGN.md](design/DESIGN.md) | the look |
+| [design/DESIGN.md](design/DESIGN.md) | the design language: colours, type, controls, words, the brand |
+| [design/brand/README.md](design/brand/README.md) | logo, mark, icon, watermark, cover: the files |
 
 Facts about one phone: `devices/<vendor>/<codename>/NOTES.md`.
 
