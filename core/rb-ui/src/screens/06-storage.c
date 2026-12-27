@@ -429,7 +429,7 @@ static void sel_delete_cb(lv_event_t *e) {
     memset(ticked, 0, sizeof ticked);
     if (ok) { op_run(SCR_FILES, "delete-list", NULL); op_quick = true; }
 }
-static bool pick_card(lv_obj_t *s);   /* 27b-addon.c: a folder is being chosen for an add-on */
+static bool pick_card(lv_obj_t *s);   /* 27b-addon.c: a folder is being chosen for a plugin */
 static lv_obj_t *build_files(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "files", SCR_STORAGE);

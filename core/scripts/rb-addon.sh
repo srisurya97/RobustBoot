@@ -1,8 +1,8 @@
 #!/system/bin/sh
 [ $((2147483647 + 1)) -gt 0 ] || { [ -x /rb/bin/busybox ] && exec /rb/bin/busybox sh "$0" "$@"; }
-# rb-addon.sh: what an add-on is, and starting one (the standard: docs/design/ADDONS.md). It knows none by name.
+# rb-addon.sh: what a plugin is, and starting one (the standard: docs/design/ADDONS.md). It knows none by name.
 #   rb-addon.sh look <zip or folder>    what its addon.prop says, a line each, and: signature=signed|other|none|bad, signer=,
-#                                       size= (bytes of addon.img), no= (why it cannot be used here). 1: it is not an add-on
+#                                       size= (bytes of addon.img), no= (why it cannot be used here). 1: it is not a plugin
 #   rb-addon.sh start <folder> <frame file> <folder file> [arguments]    checks it again, then runs it locked in (rb-addon)
 # addon.prop is the only text that is signed; it holds the SHA-256 of addon.img, so the signature covers all of it.
 B=/rb/bin; BB=$B/busybox; KEYS=/rb/keys/addons.gpg
@@ -14,8 +14,8 @@ at_least() {   # version wanted: is it as new as that
 }
 unknown() { echo "it needs a newer RobustBoot ($1)"; }
 why_not() {   # the first thing that stops it, in words for the screen; nothing: it can be used
-    [ -e /proc/self/ns/user ] && [ -e /proc/self/ns/pid ] || { echo "add-ons need RobustBoot with Linux 7.4: this kernel cannot keep them in a sandbox"; return; }
-    [ "$(val addon)" = 1 ] || { unknown "add-on standard $(val addon | cut -c1-8)"; return; }
+    [ -e /proc/self/ns/user ] && [ -e /proc/self/ns/pid ] || { echo "plugins need RobustBoot with Linux 7.4: this kernel cannot keep them in a sandbox"; return; }
+    [ "$(val addon)" = 1 ] || { unknown "plugin standard $(val addon | cut -c1-8)"; return; }
     case $(val id) in ""|?|[!a-z]*|*[!a-z0-9-]*|?????????????????????????????????*) echo "its id is not a valid one"; return ;; esac
     [ -n "$(val name)" ] && [ -n "$(val version)" ] || { echo "it has no name or version"; return; }
     case $(val versionCode) in ""|*[!0-9]*|??????????*) echo "its versionCode is not a number"; return ;; esac
@@ -69,7 +69,7 @@ look)
     [ -z "$no" ] || echo "no=$no" ;;
 start)
     d=$2; frame=$3; folder=$4; shift 4; trap 'rm -rf $T' EXIT
-    open_it "$d" || { echo "not an add-on: $d" >&2; exit 1; }
+    open_it "$d" || { echo "not a plugin: $d" >&2; exit 1; }
     signature; no=$(why_not); [ $sig != bad ] || no="its signature does not fit"
     [ ! -e "$d/disable" ] || no="it is switched off"
     [ -z "$no" ] || { echo "not started: $no" >&2; exit 1; }

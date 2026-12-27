@@ -1,6 +1,6 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
-/* ---------- Add-ons: a program with a screen of its own (docs/design/ADDONS.md) ----------
- * There is no list of them in here: each folder with an addon.prop is one, and is listed under add-ons on Home.
+/* ---------- Plugins: a program with a screen of its own (docs/design/ADDONS.md) ----------
+ * There is no list of them in here: each folder with an addon.prop is one, and is listed under plugins on Home.
  * It draws into a file in memory, this screen shows that and hands it the touches; both speak in lines through two pipes.
  * Leaving the screen only hides it: it goes on (a download), and the status row of every screen says how far it is.
  * It runs locked in (core/rb-addon) and from a copy in memory that was checked (rb-addon.sh); its folder for downloads is /downloads to it.
@@ -28,8 +28,8 @@ typedef struct {
     lv_timer_t *timer;
 } addon;
 #define AO_MAX 24
-static addon AO[AO_MAX];     /* a place stays its add-on's as long as that is installed or running */
-static addon *ao_on;         /* the one on the add-on screen */
+static addon AO[AO_MAX];     /* a place stays its plugin's as long as that is installed or running */
+static addon *ao_on;         /* the one on the plugin screen */
 static addon *ao_pick;       /* a folder for this one's downloads is being chosen in Files */
 static bool ao_pick_once;    /* it is asked for one file: "keep" says whether for the next ones too */
 static int ao_pick_back;
@@ -72,7 +72,7 @@ static void addon_read_one(const char *root) {
     }
     if (d) closedir(d);
 }
-/* the installed add-ons by name (all: also those switched off): what lies in the folders, nothing is known beforehand */
+/* the installed plugins by name (all: also those switched off): what lies in the folders, nothing is known beforehand */
 static int addons_load(addon **out, bool all) {
     int n = 0;
     for (int i = 0; i < AO_MAX; i++) AO[i].there = false;
@@ -117,7 +117,7 @@ static void addon_say(addon *x, const char *w) {
     char l[4600];
     int n = snprintf(l, sizeof l, "%s\n", w);
     if (x->in < 0 || n >= (int)sizeof l) return;
-    if (write(x->in, l, (size_t)n) != n) fprintf(stderr, "rb-ui: add-on %s does not listen\n", x->id);
+    if (write(x->in, l, (size_t)n) != n) fprintf(stderr, "rb-ui: plugin %s does not listen\n", x->id);
 }
 /* while one with "network" runs, nothing on the phone itself reaches adb's port: adb asks for no key */
 static void addon_guard(void) {
@@ -230,13 +230,13 @@ static void addon_let_go(addon *x, bool end) {
     x->released = false;
     addon_say(x, "release");
     for (int i = 0; i < 300 && x->pid && !x->released; i++) { addon_read(x); if (!x->released) usleep(10000); }
-    if (!x->released) fprintf(stderr, "rb-ui: add-on %s did not let go: ended\n", x->id);
+    if (!x->released) fprintf(stderr, "rb-ui: plugin %s did not let go: ended\n", x->id);
     if (end || !x->released) addon_gone(x);
     else addon_ask(x, SIGUSR1);
 }
 static void addon_release(bool end) { for (int i = 0; i < AO_MAX; i++) addon_let_go(&AO[i], end); }
 static addon *loading(void) { for (int i = 0; i < AO_MAX; i++) if (AO[i].pid && AO[i].loads > 0) return &AO[i]; return NULL; }
-/* is a download running? then the add-on screen is that one's (the restart screen leads there) */
+/* is a download running? then the plugin screen is that one's (the restart screen leads there) */
 static bool addon_loading(void) { addon *x = loading(); if (x) ao_on = x; return x; }
 /* before a job of rb-do.sh; those that only read files or work on others beside it do not disturb it */
 static void addon_before_op(const char *cmd) {
@@ -248,7 +248,7 @@ static void addon_before_op(const char *cmd) {
     addon_release(false);
 }
 
-/* ---- the keyboard, over the add-on's lower part ---- */
+/* ---- the keyboard, over the plugin's lower part ---- */
 static void ao_pane_gone(lv_event_t *e) { (void)e; ao_pane = ao_ta = NULL; }
 static void ao_pane_close(void) { if (ao_pane) lv_obj_delete_async(ao_pane); ao_pane = ao_ta = NULL; }
 static void ao_enter_cb(lv_event_t *e) {
@@ -349,7 +349,7 @@ static bool addon_start(addon *x) {
     if (pipe2(b, O_CLOEXEC)) { munmap(px, n * 2); close(a[0]); close(a[1]); return false; }
     snprintf(size, sizeof size, "%dx%d", x->vw, x->vh);
     snprintf(acc, sizeof acc, "%06x", (unsigned)C_ACCENT & 0xffffff);
-    /* checked once more and locked in by rb-addon.sh; what follows the folder file is for the add-on */
+    /* checked once more and locked in by rb-addon.sh; what follows the folder file is for the plugin */
     char *argv[24] = {"sh", "/system/bin/rb-addon.sh", "start", x->dir, frame, note, "--paced", "--framed", "--size", size, "--accent", acc};
     int k = 12;
     if (TH.white) argv[k++] = "--white";
@@ -402,7 +402,7 @@ static lv_obj_t *build_addon(void) {
     addon *all[AO_MAX];
     if (!ao_on && addons_load(all, false)) ao_on = all[0];   /* (previews) */
     addon *x = ao_on;
-    if (!x) return scroll_screen("add-on", SCR_HOME);
+    if (!x) return scroll_screen("plugin", SCR_HOME);
     if (x->pid && (x->w != W || x->h != H)) addon_let_go(x, true);   /* the phone was turned: it starts anew for that width */
     if (live && !x->pid) { addons_load(all, false); addon_start(x); }
     if (!x->pid) {
@@ -432,7 +432,7 @@ static lv_obj_t *build_addon(void) {
     lv_obj_add_event_cb(ao_view, ao_view_gone, LV_EVENT_DELETE, NULL);
     return s;
 }
-/* the bar's Back: the keyboard goes first, then the add-on's own steps; on its first one it says home */
+/* the bar's Back: the keyboard goes first, then the plugin's own steps; on its first one it says home */
 static bool addon_back(void) {
     addon *x = ao_on;
     if (current != SCR_ADDON || !x || !x->pid) return false;
@@ -452,7 +452,7 @@ static void addon_state(char *out, size_t n) {
     if (x->loads > 0 && x->percent >= 0) snprintf(out, n, LV_SYMBOL_DOWNLOAD " %d%%", x->percent);
     else snprintf(out, n, "%s", x->loads > 0 ? LV_SYMBOL_DOWNLOAD : x->wrong ? LV_SYMBOL_DOWNLOAD " " LV_SYMBOL_WARNING : LV_SYMBOL_DOWNLOAD " " LV_SYMBOL_OK);
 }
-static void addon_open_cb(lv_event_t *e) {   /* its open button, or the status row's word (no add-on named: the one that tells something) */
+static void addon_open_cb(lv_event_t *e) {   /* its open button, or the status row's word (no plugin named: the one that tells something) */
     if (stray_tap()) return;
     addon *x = lv_event_get_user_data(e);
     if (!x && !(x = telling())) return;
@@ -538,9 +538,9 @@ static bool addon_look(const char *path, ao_what *w) {
 }
 static void demo_what(ao_what *w) {
     *w = (ao_what){.id = "browser", .name = "RobustBrowserLite", .version = "0.1", .author = "srisurya", .description = "pages and downloads", .rights = "screen,network,downloads,background",
-                   .signature = "signed", .signer = "RobustBoot add-ons", .code = 1, .size = 2600000};
+                   .signature = "signed", .signer = "RobustBoot plugins", .code = 1, .size = 2600000};
 }
-/* its rights in words; what no add-on ever gets */
+/* its rights in words; what no plugin ever gets */
 static void rights_card(lv_obj_t *s, const char *rights) {
     static const char *const R[][3] = {{"network", LV_SYMBOL_WIFI, "Connect to the internet"}, {"downloads", LV_SYMBOL_DOWNLOAD, "Save downloads to the folder you choose"},
                                        {"background", LV_SYMBOL_REFRESH, "Keep running in the background"}};
@@ -568,7 +568,7 @@ static void signed_row(lv_obj_t *c, const ao_what *w) {
     lv_obj_set_flex_grow(l, 1);
 }
 
-/* ---- adding one: Install, when the chosen zip is an add-on ---- */
+/* ---- adding one: Install, when the chosen zip is a plugin ---- */
 static char add_zip[700], add_to[300];
 static addon *ao_page;       /* whose page is open */
 static addon *installed(const char *id) {
@@ -604,7 +604,7 @@ static bool addon_zip_now(void) {   /* is the zip chosen in Files one? */
     return addon_look(add_zip, &w);
 }
 static lv_obj_t *build_addon_add(void) {
-    lv_obj_t *s = scroll_screen("add-on", SCR_FILES), *c = card(s);
+    lv_obj_t *s = scroll_screen("plugin", SCR_FILES), *c = card(s);
     ao_what w;
     char t[300], z[32];
     static char for_zip[700];
@@ -666,7 +666,7 @@ static lv_obj_t *build_addon_add(void) {
     return s;
 }
 
-/* ---- an add-on's page: open, where its downloads go, on or off, remove ---- */
+/* ---- a plugin's page: open, where its downloads go, on or off, remove ---- */
 static addon *rm_armed;
 static void addon_info_cb(lv_event_t *e) {
     if (stray_tap()) return;
@@ -755,7 +755,7 @@ static lv_obj_t *build_addon_info(void) {
 
 /* ---- all of them ---- */
 static lv_obj_t *build_addons(void) {
-    lv_obj_t *s = scroll_screen("add-ons", SCR_HOME);
+    lv_obj_t *s = scroll_screen("plugins", SCR_HOME);
     addon *all[AO_MAX];
     int n = addons_load(all, true);
     char t[200];
@@ -763,7 +763,7 @@ static lv_obj_t *build_addons(void) {
     lv_obj_t *c = card(s);
     if (!n) {
         text(c, "none yet", F_BIG, C_TEXT);
-        wrap_text(c, "An add-on gives RobustBoot something new, such as a browser. It is one zip: copy it to the SD card or send it from a computer, then add it here.", F_SMALL, C_MUTED);
+        wrap_text(c, "A plugin gives RobustBoot something new, such as a browser. It is one zip: copy it to the SD card or send it from a computer, then add it here.", F_SMALL, C_MUTED);
     }
     for (int i = 0; i < n; i++) {
         addon *x = all[i];

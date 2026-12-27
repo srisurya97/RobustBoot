@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Packs an add-on (docs/design/ADDONS.md): a folder with its program and an addon.prop becomes one zip.
+# Packs a plugin (docs/design/ADDONS.md): a folder with its program and an addon.prop becomes one zip.
 #   tools/addon/pack.sh <folder> <out.zip> [key folder]
-# folder: addon.prop, and everything that is to be in the add-on beside it (LICENSES/ goes into the zip as it is).
-# key folder: a GnuPG home with the key to sign with, never in a repository; without it the add-on is not signed, and RobustBoot
+# folder: addon.prop, and everything that is to be in the plugin beside it (LICENSES/ goes into the zip as it is).
+# key folder: a GnuPG home with the key to sign with, never in a repository; without it the plugin is not signed, and RobustBoot
 #   says so. tools/addon/pack.sh --new-key <key folder> <name> makes one and writes <name>'s public part to <key folder>/public.gpg.
 # addon.prop is copied line by line; only sha256= is written here.
 set -euo pipefail

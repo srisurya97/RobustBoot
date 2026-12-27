@@ -18,6 +18,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include "src/misc/cache/instance/lv_image_cache.h"
+#include <sys/utsname.h>
 #include <sys/wait.h>
 #include <dirent.h>
 #include "touch.h"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Add-ons on a simulated phone: packing, signature, install, the locked room, folders, removal (docs/design/ADDONS.md).
+# Plugins on a simulated phone: packing, signature, install, the locked room, folders, removal (docs/design/ADDONS.md).
 # tools/sim/run.sh starts it; /s/addon.zip, when there, is a real one that is started too (SIM_ADDON=<zip>).
 R=$(cat /v/current); W=$(mktemp -d /v/sim.XXXX); cd $W
 apt-get install -y -qq erofs-utils gnupg zip unzip >/dev/null 2>&1
@@ -12,7 +12,7 @@ cp $R/rb/devices/$SIM_DEVICE/device.env $R/rb/device.env; cp $R/rb/devices/$SIM_
 mkfs.ext4 -qF $L; mkfs.vfat $C >/dev/null 2>&1 || chroot $R /rb/bin/mkfs.fat $C >/dev/null
 # a key of ours that this RobustBoot knows, and one it does not
 export GNUPGHOME=$W/g; mkdir -m 700 g; for k in "Test key" "Other key"; do gpg --batch --pinentry-mode loopback --passphrase "" --quick-gen-key "$k" rsa3072 sign never 2>/dev/null; done
-KEYS=$R/rb/keys/addons.gpg; [ -s $KEYS ] && echo "ok    RobustBoot has a key for add-ons" || echo "FAIL  no key for add-ons"
+KEYS=$R/rb/keys/addons.gpg; [ -s $KEYS ] && echo "ok    RobustBoot has a key for plugins" || echo "FAIL  no key for plugins"
 cp $KEYS $W/own.gpg; gpg --export "Test key" >> $KEYS 2>/dev/null
 mkdir -p a/bin; aarch64-linux-gnu-gcc -static -O1 -w -o a/bin/probe /sim/probe.c || echo "FAIL  the probe does not compile"
 aarch64-linux-gnu-gcc -static -O1 -o $R/tmp/oldkernel /sim/oldkernel.c || echo "FAIL  oldkernel does not compile"
@@ -39,7 +39,7 @@ is() { $A look /tmp/$1 | grep -qx "$2"; }; no() { $A look /tmp/$1 | grep "^no=" 
 c "look: signed, by whom" 'is ok.zip signature=signed && is ok.zip "signer=Test key"'; c "look: not signed" 'is none.zip signature=none && ! no none.zip .'; c "look: signed by somebody else" 'is other.zip signature=other && ! no other.zip .'
 c "look: a changed list of rights" 'is edited.zip signature=bad && no edited.zip "does not fit"'; c "look: an unknown right" 'no right.zip "newer RobustBoot (right partitions)"'; c "look: an unknown type" 'no type.zip "newer RobustBoot (type driver)"'
 c "look: for a later RobustBoot" 'no new.zip "needs RobustBoot 99.0"'; c "look: a bad id" 'no id.zip "id is not"'; c "look: a program outside of it" 'no up.zip "which program"'; c "look: for a later kernel" 'no kern.zip "Linux 99"'
-c "look: another zip is not an add-on" '! $A look /tmp/t.sh; ! $A look /rb/os-types.conf'
+c "look: another zip is not a plugin" '! $A look /tmp/t.sh; ! $A look /rb/os-types.conf'
 t "add it to RobustBoot's own folder" $D addon-add /tmp/ok.zip $OWN; c "  it is there" '[ -s $OWN/probe/addon.img ] && [ ! -e $OWN/.new ]'
 WANT=no t "a damaged one is refused" $D addon-add /tmp/damaged.zip $OWN; c "  the one there stays, nothing half is left" 'grep -qx version=1.0 $OWN/probe/addon.prop && [ ! -e $OWN/.new ] && [ ! -e $OWN/.old ]'
 for z in edited right type new id up; do WANT=no t "refused: $z" $D addon-add /tmp/$z.zip $OWN; done; c "  nothing outside" '[ ! -e /cache/evil ] && [ ! -e /cache/robustboot/evil ] && [ ! -e /evil ]'
@@ -67,7 +67,7 @@ kill $N
 t "one without the network" $D addon-add /tmp/offline.zip $OWN; busybox nc -lk -p 5555 -e true >/dev/null 2>&1 & N=$!; go $OWN/probe; c "  reaches nothing, gets no folder" 'grep -qx "adb 0" /tmp/lines && grep -qx "downloads 0" /tmp/lines'; off; kill $N
 printf X | dd of=$OWN/probe/addon.img bs=1 seek=20000 conv=notrunc 2>/dev/null; go $OWN/probe; c "changed on the storage: not started" 'grep -q "damaged" /tmp/errs && ! grep -q ^root /tmp/lines'; exec 9>&-
 t "switch it off" $D addon $ONSD/probe off; go $ONSD/probe; c "  not started" 'grep -q "switched off" /tmp/errs'; exec 9>&-; t "and on" $D addon $ONSD/probe on; c "  it is on" '[ ! -e $ONSD/probe/disable ]'
-WANT=no t "remove something that is no add-on: refused" $D addon $SD/Download remove; WANT=no t "or outside" $D addon /rb/keys remove
+WANT=no t "remove something that is no plugin: refused" $D addon $SD/Download remove; WANT=no t "or outside" $D addon /rb/keys remove
 t "remove it" $D addon $ONSD/probe remove; c "  gone, the download stays" '[ ! -e $ONSD/probe ] && [ -f $SD/Download/from-probe ]'; t "the other one too" $D addon $OWN/probe remove
 if [ -f /tmp/real.zip ]; then
     cp /tmp/own.gpg /rb/keys/addons.gpg; $A look /tmp/real.zip | sed "s/^/      /"; id=$($A look /tmp/real.zip | sed -n 's/^id=//p')

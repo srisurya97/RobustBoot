@@ -392,7 +392,7 @@ static int cpu_temp(void) {
 static lv_obj_t *sb_temp, *sb_bat, *sb_clock;
 static lv_timer_t *sb_timer;
 static void label_to(lv_obj_t *l, const char *t) { if (l && strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
-static lv_obj_t *sb_load;   /* an add-on's download, on every screen */
+static lv_obj_t *sb_load;   /* a plugin's download, on every screen */
 static void addon_state(char *out, size_t n);
 static void addon_open_cb(lv_event_t *e);
 static void sb_gone(lv_event_t *e) {

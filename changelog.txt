@@ -2,14 +2,19 @@ RobustBoot: what changed, version by version, newest first.
 Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
 
 
-Next version (not released)
----------------------------
+0.7.2 (not released yet)
+------------------------
+Changed
+- Add-ons are called plugins now, on every screen. Zips made for 0.7.1 work as before.
+- The start screen shows the kernel's version beside RobustBoot's.
+- Linux 7.4 has the port lock (Landlock): a plugin such as the browser gives up all ports but the web's, a second wall
+  between a web page and adb or the remote screen.
 Display, backlight and USB, Linux 7.4
 - The maker's own panel values for the whole family: link timing, order and pauses of the supplies, status checks.
   RobustBoot itself keeps the picture of the phone's bootloader; the systems it starts can use the new part.
 - Redmi 4X: full brightness is as bright as the maker meant it (20 mA instead of 15).
 - USB: the controller gets the clock, memory bandwidth and voltage the maker gives it, while a cable is in.
-- Tried on a Redmi 4X: screen, touch, Wi-Fi, brightness, screen off and on, starting Ubuntu Touch.
+- Tried on a Redmi 4X: screen, touch, Wi-Fi, brightness, screen off and on, starting Ubuntu Touch, plugins, port lock.
   Not tried yet on the Redmi Note 5A Prime / Y1.
 
 

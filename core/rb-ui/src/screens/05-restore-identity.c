@@ -154,7 +154,7 @@ static void sh_arg(char *out, size_t len, const char *a) {
     out[n] = 0;
 }
 static void op_start(int back, const char *cmd);
-static void addon_before_op(const char *cmd);   /* an add-on lets go of the storage first */
+static void addon_before_op(const char *cmd);   /* a plugin lets go of the storage first */
 /* args: the rb-do.sh command and its words, NULL-terminated */
 static void op_run(int back, ...) {
     char cmd[1200] = "sh /system/bin/rb-do.sh";

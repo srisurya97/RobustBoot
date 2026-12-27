@@ -1,4 +1,4 @@
-/* An add-on for tools/sim/addons.sh: tells what it can see and do from inside its room, a line each. "bad": it got out */
+/* A plugin for tools/sim/addons.sh: tells what it can see and do from inside its room, a line each. "bad": it got out */
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <dirent.h>
