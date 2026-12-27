@@ -4,10 +4,11 @@ Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-l
 
 Next version (not released)
 ---------------------------
-Display and backlight, Linux 7.4
+Display, backlight and USB, Linux 7.4
 - The maker's own panel values for the whole family: link timing, order and pauses of the supplies, status checks.
   RobustBoot itself keeps the picture of the phone's bootloader; the systems it starts can use the new part.
 - Redmi 4X: full brightness is as bright as the maker meant it (20 mA instead of 15).
+- USB: the controller gets the clock, memory bandwidth and voltage the maker gives it, while a cable is in.
 - Tried on a Redmi 4X: screen, touch, Wi-Fi, brightness, screen off and on, starting Ubuntu Touch.
   Not tried yet on the Redmi Note 5A Prime / Y1.
 
