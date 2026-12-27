@@ -2,8 +2,8 @@ RobustBoot: what changed, version by version, newest first.
 Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
 
 
-0.7.2 (not released yet)
-------------------------
+0.7.2 (2026-12-27), Linux 7.4
+-----------------------------
 Changed
 - Add-ons are called plugins now, on every screen. Zips made for 0.7.1 work as before.
 - The start screen shows the kernel's version beside RobustBoot's.
