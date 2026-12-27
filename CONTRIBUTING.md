@@ -18,12 +18,8 @@ file types; check `git diff --cached` anyway. RobustBoot borrows proprietary par
 it never ships them.
 
 ## Building
-| What | How |
-|---|---|
-| kernel | `tools/kernel/run.sh <vendor/codename> sync`, then `build robustboot` (Docker; one kernel per family) |
-| rb-tools | `tools/rb-tools/build.sh` in its container (docs/workflow/RB-TOOLS.md) |
-| RobustUI + previews | `tools/ui/preview.sh <vendor/codename> <backup dir>` (PNGs of every screen) |
-| image | `tools/host/make-image.sh <vendor/codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>`; a whole family: `<vendor/family>` and the preview directory instead of `<model.txt>` |
+Step by step in [the README](README.md#building). To look at the screens without a phone: `tools/ui/preview.sh <vendor/codename> <backup dir>`
+makes a picture of every one.
 
 ## Changes
 - Which branch, and how it is merged: [docs/workflow/GIT-FLOW.md](docs/workflow/GIT-FLOW.md). Work goes on `robustboot-mainline-<ver>`,

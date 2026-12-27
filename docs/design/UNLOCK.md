@@ -1,7 +1,7 @@
 # Unlocking /data: what it needs, and which /data can be unlocked
 
 RobustBoot opens /data and its files with the installed Android's own Keymaster: at the start of recovery, or with Unlock in
-Storage. A screen lock's PIN, pattern or password is asked for in Storage. Both kernels; since 0.6.1 /data is writable on 7.4 too.
+Storage. A screen lock's PIN, pattern or password is asked for in Storage. /data can then be read and written. What the kernel does for it: docs/kernel/MAINLINE.md.
 
 ## How LineageOS 22.2 encrypts /data on the Mi8937 family
 From the ROM's fstab (`families/xiaomi/mi8937/rootfs/system/etc/recovery.fstab`):
@@ -48,9 +48,8 @@ Multi-boot: both LineageOS items share TrustZone, so one driver stack unlocks bo
 
 ## Packaging: the frozen decrypt module (/rb/unlock)
 
-The decrypt step ships as a **self-contained, version-pinned module** at `/rb/unlock`, deliberately isolated from the
-`rb-tools` binaries (`/rb/bin/*`) so that rebuilding/replacing those — which happens continuously — can never change
-or break decryption.
+The decrypt step is a **self-contained, version-pinned module** at `/rb/unlock`, kept apart from the `rb-tools` binaries
+(`/rb/bin/*`), so that a newer tool can never change or break decryption.
 
 Contents (installed by `tools/host/make-image.sh`, section 3b):
 - `busybox` — a **separate frozen copy** of the rb-tools busybox. A distinct file, so a later replacement of
@@ -73,8 +72,7 @@ Contents (installed by `tools/host/make-image.sh`, section 3b):
 
 Dependency audit (live, from `/proc/<keymaster-service>/maps`): the only non-OS file mapped into the decrypt crypto
 process is `rb-props-shim.so`; every other library (linker, libc, libcrypto, the keymaster HAL impl, the vendor TA
-module, keystore2) is the installed OS's own. No rb-tools binary is linked into the crypto path. Orchestration now
-uses the module's frozen busybox, so the whole flow is independent of rb-tools updates.
+module, keystore2) is the installed OS's own.
 
 ## What was tried (santoni, keymaster 3.0: an Android 17 GSI 2026-12-22, LineageOS 24 since)
 

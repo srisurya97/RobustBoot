@@ -2,7 +2,7 @@
 # RobustBoot from this checkout with the kernel you choose: screens, scripts and image (the kernel itself is built
 # beforehand: tools/kernel/run.sh, or the family's kernel-mainline/build.sh).
 #   tools/host/build.sh <4.19|mainline> [vendor/family]      -> ../build/family/robustboot-<family>-<kernel>-dev.img
-# Start the result with `fastboot boot`. A mainline image is never flashed.
+# From finished work to a release: docs/workflow/RELEASING.md.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ $# -ge 1 ] || { sed -n 2,6p "$0"; exit 2; }

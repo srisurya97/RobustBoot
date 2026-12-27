@@ -79,10 +79,9 @@ while starting still ends in a restart, back to RobustBoot.
 
 Tested on santoni 2026-12-23 with EvoX (4.19.325), three starts each from RobustBoot's 4.19 and from mainline 7.4: start
 finished after 54-60 s, lock screen drawn, screen off and on, Wi-Fi on, no display fault in the log; boot and recovery
-had the same sha256 before and after each. Not tried: a SIM, a day of use, ugg.
+had the same sha256 before and after each. Not tried: a SIM, a day of use, ugg. Ubuntu Touch starts from 7.4 the same way (2026-12-27).
 
-**Old kernels (3.18), since 2026-12-24.** The rule is the same for every system: hand the phone over as the bootloader
-would. Newer kernels forgive a difference, the 3.18 ones do not. Three were left, found with Sailfish OS (3.18.102):
+**Old kernels (3.18).** Newer kernels forgive a difference, these do not. Found with Sailfish OS (3.18.102), 2026-12-24:
 
 | What was seen | Cause | Now |
 |---|---|---|
@@ -162,10 +161,3 @@ Why only the kernel can do it on an encrypted phone: Android here has two layers
 But a file's blocks skip the dm-default-key layer. A tool outside the kernel that read them through dm-default-key
 would "decrypt" what was never encrypted by it and write it back changed. The f2fs kernel code moves them raw (it
 must do this anyway for its own garbage collection, before you unlock the phone), so the kernel's shrink is safe.
-
-## Orientation
-
-Settings > Display > **Orientation**: 0°, 90°, 180° or 270° (clockwise). Saved in `/cache/robustboot/settings.conf`, so
-it survives a restart. The display is turned in software by LVGL, touches are turned to match, and every screen is laid
-out again for the new width and height. There is no auto-rotate: phones whose accelerometer sits behind a sensor DSP
-(santoni: see its NOTES.md) have none readable in recovery, and a fixed angle behaves the same on every phone.

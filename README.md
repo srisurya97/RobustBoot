@@ -5,14 +5,14 @@ busybox init, adbd and the RobustUI screens), and it is **device-agnostic by des
 everything generic lives in `core/` and `tools/`, phones that share a kernel tree share a folder under
 `families/`, and each phone's own facts are one folder under `devices/<vendor>/<codename>/`.
 
-| Phone | RobustBoot with Linux 7.4 | with Android's 4.19 kernel |
+| Phone | RobustBoot with Linux 7.4 | with Linux 4.19 (older, 0.7.1) |
 |---|---|---|
 | Xiaomi Redmi 4X (`xiaomi/santoni`) | tested on one phone | tested on one phone |
 | Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | tested up to 0.7.1: screen and touch work | tested by testers |
-| the family's other phones: rolex, riva, ugglite, land, prada (`xiaomi/msm89x7`) | no | general profile since 0.7.1, not tried on a phone yet |
+| the family's other phones: rolex, riva, ugglite, land, prada (`xiaomi/msm89x7`) | no | general profile, not tried on a phone yet |
 
 **For unlocked phones. Back up first.**
-Web page: https://srisurya97.github.io/RobustBoot
+Web page: https://srisurya97.github.io/RobustBoot/ · what changed: [changelog.txt](changelog.txt)
 
 ## What it does
 - **Boot menu** for several systems on one phone; a system starts without its image being written to `boot` or `recovery`
@@ -27,31 +27,6 @@ Web page: https://srisurya97.github.io/RobustBoot
 - **A write guard**: bootloader, TrustZone and the phone's identity (IMEI, calibration) are read-only in the kernel, for
   every program; see docs/design/ARCHITECTURE.md
 
-Web page: https://srisurya97.github.io/RobustBoot/
-
-## Hardware RobustBoot uses
-What a phone must offer for each RobustBoot feature, with the profile keys that describe it. When adding a phone,
-go down this list with `tools/device/collect-facts.sh` output: a missing row means that feature is off on that
-phone, not that RobustBoot cannot run. ✅ measured on the phone · 📄 from its sources, to confirm · ❌ missing.
-
-| Area | What RobustBoot needs | Profile keys / kernel | santoni | ugg |
-|---|---|---|---|---|
-| CPU | arm64 (rb-tools and RobustUI are built per CPU target) | `ARCH`, `RB_TOOLS_ARCH`, `RB_TOOLS_MARCH` | ✅ msm8940 | 📄 msm8940 |
-| Bootloader | starts a header-v0 boot image; `fastboot boot` from RAM; restart reasons `recovery`, `bootloader`; a ramdisk size limit | `BOOT_*`, `FASTBOOT_BOOT_WORKS`, `RAMDISK_END_MAX` | ✅ LK | 📄 LK, limit to measure |
-| Internal storage | one disk with a GPT, partition names (by-name), dynamic partitions in super | `DISK`, `BYNAME`, `SECTOR_SIZE`, `SUPER_METADATA_PART`, partitions.conf | ✅ eMMC, 51 partitions | ✅ eMMC, 52 partitions (tester's list, 2026-12-19) |
-| SD card | the card slot (Qualcomm kernels add it after `/sys/kernel/sdhci_msm/add_host`) | `STORAGE_SD` | ✅ | 📄 |
-| Display | a framebuffer (`/dev/fb0`, double buffered), its pixel format; blank/unblank | `DISPLAY_BACKEND`, `DISPLAY_DEVICE`, `DISPLAY_PIXEL_FORMAT` | ✅ 720×1280 RGBX | ✅ (tester) |
-| Brightness | an LED class device for the backlight; optionally the LED that really drives the panel | `DISPLAY_BRIGHTNESS_PATH`, `DISPLAY_MAX_BRIGHTNESS`, `DISPLAY_BACKLIGHT_LED` | ✅ lcd-backlight + wled | 📄 lcd-backlight (DSI commands) |
-| Touchscreen | an evdev multitouch device (ABS_MT_POSITION_X/Y, INPUT_PROP_DIRECT); found by name, else any direct-touch device | `INPUT_TOUCH_NAME`, `INPUT_IGNORE` | ✅ fts_ts-mi8937 | goodix-ts or fts: ✅ on 4.19 (tester); ✅ on 7.4 (tester, 0.7.1) |
-| Keys | Volume Up/Down and Power as input devices (menu without touch, power-up keys) | `INPUT_KEYS_NAMES` | ✅ qpnp_pon, gpio_keys | 📄 |
-| USB to a computer | a USB device controller (UDC) with configfs gadgets and FunctionFS: adb | kernel: `USB_CONFIGFS_F_FS` | ✅ msm_hsusb | 📄 |
-| USB host (OTG) | USB keyboard and mouse, USB drives | kernel: `USB_HID`, `HIDRAW`, `USB_STORAGE`; `STORAGE_USB` | ✅ USB stick (7.4) | 📄 |
-| Wi-Fi | a driver that comes up without Android (firmware from the modem partition, calibration from persist, a firmware loader for its requests), wpa_supplicant | `WIFI_DRIVER`, `WIFI_IFACE`, `WIFI_FW_*`, wifi/ | ✅ WCNSS pronto | ✅ scan (tester) |
-| Battery | power_supply `battery` (capacity, status) | — | ✅ | 📄 |
-| Kernel | devtmpfs, configfs, device-mapper (linear), loop, ext4, f2fs, vfat, exfat, erofs, ntfs; kexec, which starts the systems; pstore/ramoops for logs across a restart | core/kernel/robustboot-common.config | ✅ | 📄 same kernel |
-| /data unlock | TrustZone Keymaster and Gatekeeper, reached through the installed OS's vendor stack | docs/design/UNLOCK.md | ✅ | 📄 |
-| Not used | camera, audio, modem, sensors, GPU, notification LED | — | | |
-
 ## Documents
 [docs/README.md](docs/README.md) lists them all: how we work, how it is built up, and the kernel. To add a phone,
 start with [docs/workflow/PORTING.md](docs/workflow/PORTING.md); to change something, with [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -62,12 +37,13 @@ On a computer with Docker. The results go to `../build`, beside this folder.
 | Once | How |
 |---|---|
 | the tools in the image | `tools/rb-tools/build.sh` |
-| the kernel | 4.19: `tools/kernel/run.sh xiaomi/santoni sync`, then `build robustboot`. Mainline: `families/xiaomi/mi8937/kernel-mainline/build.sh` |
+| the kernel | `families/xiaomi/mi8937/kernel-mainline/build.sh`; the older one: `tools/kernel/run.sh xiaomi/santoni sync`, then `build robustboot` |
 | the /data unlock programs | `core/unlock/build.sh`, with the Android NDK ([docs/design/UNLOCK.md](docs/design/UNLOCK.md)) |
 | the phones' models | `tools/ui/preview.sh <vendor/codename> <backup folder>`, once for each phone of the family |
 | UBports' public key ring | the build names the file and the command |
 
-Then `tools/host/build.sh mainline` or `tools/host/build.sh 4.19`.
+Then `tools/host/build.sh mainline` (or `4.19`): the screens and one image for the whole family. How an image is put together:
+[docs/design/ARCHITECTURE.md](docs/design/ARCHITECTURE.md).
 
 ## Branches and releases
 Work happens on a branch for one Linux version, `robustboot-mainline-7.4` today, in this repository and in the kernel's
@@ -91,7 +67,7 @@ From finished work to a published image: [docs/workflow/RELEASING.md](docs/workf
 | `tools/lib/device.sh` | the profile API every tool uses (load, validate, partition classes, phone verification) |
 | `tools/host/rb-backup.sh` | RBF backup over adb: `rb-backup.sh <vendor/codename> <serial> <dir>` |
 | `tools/kernel/run.sh` | kernel `sync` / `build rom|robustboot` / `diff` for a device (one kernel per family) |
-| `tools/host/build.sh` | screens and family image in one go, with the kernel you name: `mainline` (Linux 7.4) or `4.19` (Android's) |
+| `tools/host/build.sh` | screens and family image in one go, with the kernel you name: `mainline` (Linux 7.4) or `4.19` |
 | `tools/host/make-image.sh` | builds a device's RobustBoot image, or one image for a whole family |
 | `tools/sim/run.sh` | every operation on a simulated phone, with a finished image: before it goes to a real one |
 | `tools/device/smoke.sh`, `start-count.sh` | on the phone: does everything the kernel gives work; how many attempts a system's start needs |

@@ -1,7 +1,7 @@
 # RobustBoot architecture
 
 RobustBoot is a small Linux system of its own: the phone's kernel (rebuilt from its source), busybox, and the
-RobustUI screens, without an Android userspace. What was tried before is in git's history.
+RobustUI screens, without an Android userspace.
 
 ## Layers
 ```
@@ -19,7 +19,7 @@ RobustUI screens, without an Android userspace. What was tried before is in git'
 │ Kernel, one per family: Linux 7.4 (families/.../kernel-mainline), or Android's    │
 │   4.19 with RobustBoot's options (tools/kernel, families/.../kernel)              │
 └──────────────────────────────────────────────────────────────────────────────────┘
-   assembled by tools/host/make-image.sh into a boot image (header v0): seconds
+   assembled by tools/host/make-image.sh into a boot image (header v0)
 ```
 
 Everything a phone needs to know comes from its profile (docs/workflow/PORTING.md): generic code names no device.
@@ -68,3 +68,32 @@ A phone whose profile is `unverified` gets ordinary writes to known partitions (
 wipe) but no partition table changes, no systems and no RobustBoot in boot. A RobustBoot on a phone it was not built
 for (device tree mismatch) writes nothing. The home screen shows "Unknown partitions: left alone" when the phone has
 partitions nobody named, or lacks ones the profile names (`rb-part-class.sh --missing`).
+
+## The image
+`tools/host/make-image.sh` builds the whole image from scratch: a boot image (header v0) with the family's kernel and a ramdisk of
+RobustBoot's own files only.
+
+| Called with | Makes |
+|---|---|
+| `<vendor/family> <kernel> <rb-ui> <model dir> <out.img>` | one image for every phone of the family; this is what is released |
+| `<vendor/codename> <kernel> <rb-ui> <model.txt> <out.img>` | an image for one phone |
+
+`<kernel>` is a file or a name, `mainline` or `4.19`; `<model dir>` is what `tools/ui/preview.sh` made. `tools/host/build.sh` does all of it in one go. The
+same image goes into recovery or into boot (RobustBoot first at power-up, with the boot menu); it finds out which at run time
+(`rb.slot=boot` on boot's copy).
+
+| In the ramdisk | From |
+|---|---|
+| `/init` → busybox; `/system/etc/inittab` | `core/init/inittab` |
+| `/rb/init/rb-init.sh`, `rb-hotplug.sh`, `rb-adbd.sh` | `core/init/`: system start, partition links, USB gadget + adbd |
+| `/rb/bin/*` | the rb-tools bundle (busybox, kexec, e2fsprogs, f2fs-tools...), adbd, and the C tools of `core/rb-*` (built in Docker by make-image.sh) |
+| `/system/bin/*` | busybox applet links, `getprop`/`setprop` (rb-props), `reboot`; the scripts from `core/scripts/` (rb-do, rb-model, rb-wifi, rb-kexec-boot, rb-ui-start) and `rb-ui` |
+| `/rb/devices/<codename>/` | each device's profile: `device.env` (family + device merged), `partitions.conf`, `model.txt` (splash), `prop.default` (product names zip installers check), its own `wifi/` and `rootfs/` |
+| `/rb/wifi/`, `/system/etc/recovery.fstab` etc. | the family's Wi-Fi config and `rootfs/` |
+| `/rb/label.txt`, `/rb/own-cmdline.txt` | version label, own command line |
+
+At start rb-init.sh reads the phone's device tree (`/proc/device-tree/compatible`) and copies the profile whose
+`DEVICE_DT_COMPATIBLE` it lists to `/rb/device.env`, `/rb/partitions.conf`, `/rb/model.txt`, `/rb/prop.default`
+(and its wifi/ and rootfs/ over them); `/rb/device-id` says which. No match: the first profile, and rb-do refuses
+partition writes. A family image needs the same boot header values and CPU in every member (make-image.sh checks)
+and fits the strictest `RAMDISK_END_MAX` of them; it is ~4 KiB bigger than a device image per extra device.

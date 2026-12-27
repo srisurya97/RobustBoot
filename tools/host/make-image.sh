@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build a RobustBoot image from RobustBoot's own parts only: the device's RobustBoot kernel and a ramdisk made here
-# (busybox init, rb-tools, adbd, rb-props, rb-ui and the scripts). No TWRP base, no Android userspace, no blobs.
+# (busybox init, rb-tools, adbd, rb-props, rb-ui and the scripts). No Android userspace, no blobs.
 # Nothing here talks to a phone; test the result with `fastboot boot` before flashing it.
 #   tools/host/make-image.sh <vendor/codename> <kernel Image.gz-dtb> <rb-ui binary> <model.txt> <out.img>
 #   tools/host/make-image.sh <vendor/family>   <kernel Image.gz-dtb> <rb-ui binary> <model dir> <out.img>
@@ -8,8 +8,8 @@
 # kernel). Each device's profile goes in /rb/devices/<codename>/ and rb-init.sh picks the one whose
 # DEVICE_DT_COMPATIBLE the phone's device tree lists. <model dir>/<vendor>/<codename>/model-phone.txt is each one's
 # splash model (tools/ui/preview.sh). A device image is the same with one profile.
-# <kernel> may be a name: 4.19 (KERNEL_VERSION, the releases' kernel) or mainline (experimental, docs/kernel/MAINLINE.md: such an
-# image is for `fastboot boot` only). The ramdisk is the same with both.
+# <kernel> may be a name: mainline (Linux 7.4, the releases' kernel, docs/kernel/MAINLINE.md) or 4.19 (KERNEL_VERSION, the older
+# one). The ramdisk is the same with both.
 # RBT=<rb-tools bundle> (default ../build/rb-tools-dist/rb-tools-<arch>-<march>.tar.zst)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
