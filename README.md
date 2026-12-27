@@ -10,7 +10,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 |---|---|
 | RobustBoot | **0.7.2**, 2026-12-27 ([download](https://github.com/srisurya97/RobustBoot/releases/tag/v0.7.2-mainline-7.4)); every version: [changelog.txt](changelog.txt) |
 | Kernel | Linux 7.4 with our changes, [RobustBoot-linux](https://github.com/srisurya97/RobustBoot-linux) tag `v0.7.2-mainline-7.4` |
-| Older kernel | Linux 4.19.325, last released with [0.7.1](https://github.com/srisurya97/RobustBoot/releases/tag/v0.7.1-linux-4.19); not developed any more |
+| Older kernel | Linux 4.19.325, last released with [0.7.2](https://github.com/srisurya97/RobustBoot/releases/tag/v0.7.2-linux-4.19); not developed any more |
 | Plugin | [RobustBrowserLite](https://github.com/srisurya97/RobustBrowserLite) 0.1.2 |
 
 | Phone | with Linux 7.4 | with Linux 4.19 |

@@ -2,12 +2,14 @@ RobustBoot: what changed, version by version, newest first.
 Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
 
 
-0.7.2 (2026-12-27), Linux 7.4
------------------------------
+0.7.2 (2026-12-27), Linux 7.4 and Linux 4.19
+--------------------------------------------
 Changed
 - Add-ons are called plugins now, on every screen. Zips made for 0.7.1 work as before.
 - The start screen shows the kernel's version beside RobustBoot's.
 - Keyboard: "abc" on the symbols page lies where "1#" was; the same place leads there and back.
+- Linux 4.19 image: the same RobustBoot, its kernel as in 0.7.1. Tried on a Redmi 4X: screens, Wi-Fi, a backup, the browser
+  plugin, starting Ubuntu Touch.
 - Linux 7.4 has the port lock (Landlock): a plugin such as the browser gives up all ports but the web's, a second wall
   between a web page and adb or the remote screen.
 Display, backlight and USB, Linux 7.4
