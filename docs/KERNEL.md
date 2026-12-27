@@ -2,7 +2,7 @@
 
 RobustBoot is released with official Linux **7.4** and our changes on top, since 0.6. The kernel is in
 [RobustBoot-linux](https://github.com/srisurya97/RobustBoot-linux). What a whole system can use of the phone on it (graphics, sound,
-cameras, modem) is that repository's subject: [its state](https://github.com/srisurya97/RobustBoot-linux/blob/robustboot-mainline/tools/testing/santoni/STATE.md).
+cameras, modem) is that repository's subject: [its state](https://github.com/srisurya97/RobustBoot-linux/blob/robustboot-mainline/Documentation/robustboot/STATE.md).
 
 | | |
 |---|---|
@@ -26,7 +26,7 @@ built and is released when somebody needs it; the family's other phones (msm89x7
   what the kernel offers and never at its version. So the same scripts run on both.
 - **True to Linux**: its own drivers and ways first; a patch only for what it does not have. What is ours stays in files
   of its own, so that a new version has little to disagree with.
-- **A newer kernel**: the steps are in docs/workflow/GIT-FLOW.md. Read again every place in f2fs and fscrypt that builds a bio
+- **A newer kernel**: the steps are in docs/WORKFLOW.md. Read again every place in f2fs and fscrypt that builds a bio
   (below), and run `tools/device/fs-crypt-test`: that code guards people's files.
 - **A risky kernel** gets a build of its own: `RB_TRIAL=<name>` with `kernel-mainline/build.sh` and `image.sh`, started with `fastboot boot`.
 
@@ -86,15 +86,4 @@ On both kernels the slowest part had been RobustBoot's own checks with busybox's
 - gzip on all cores slows down run by run: probably heat, not proven.
 - "a53mux: RCG did not update its configuration" in the kept log when a system is started from 7.4.
 
-## Who wrote what
-The Credits screen names the projects; the people behind the parts we carry, each also named in the file or its commit:
-
-| Part | By |
-|---|---|
-| Linux | Linus Torvalds and the Linux developers |
-| `msm8940.dtsi`, santoni's and ugg's trees | Dang Huynh, Barnabas Czeman (msm89x7-mainline) |
-| charger (`qcom-smbchg`), PMIC register helpers | Yassine Oudjana, Alejandro Tafalla, Vladimir Lypak, Barnabas Czeman |
-| fuel gauge (`pmi8994_fg`) | Casey Connolly, Joel Selvaraj, Yassine Oudjana, Barnabas Czeman |
-| dummy USB extcon | Minecrell |
-| `dm-default-key` | Paul Lawrence, Paul Crowley, Eric Biggers (Google) |
-| clock fixes, watchdog at start, `/dev/qseecom`, f2fs marking | RobustBoot |
+Who wrote which part of the kernel: [RobustBoot-linux, CREDITS](https://github.com/srisurya97/RobustBoot-linux/blob/robustboot-mainline/Documentation/robustboot/CREDITS.md).

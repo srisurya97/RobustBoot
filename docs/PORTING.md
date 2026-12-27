@@ -1,6 +1,6 @@
 # Adding a device to RobustBoot
 
-RobustBoot is a system of its own ([ARCHITECTURE.md](../design/ARCHITECTURE.md)). That keeps a port small: a phone needs a **kernel that boots it**
+RobustBoot is a system of its own ([ARCHITECTURE.md](ARCHITECTURE.md)). That keeps a port small: a phone needs a **kernel that boots it**
 and a **profile of facts**, nothing else.
 
 ## The rule
@@ -98,12 +98,12 @@ cannot run. What is measured on a phone is in its `NOTES.md`.
 5. **Full backup** before anything else: `tools/host/rb-backup.sh <vendor>/<codename> <serial> <dir>` (it first
    verifies the phone matches). Keep it off git: it holds the phone's identity data.
 6. Kernel, one per family. Linux itself, when it has the phone's device tree: as `families/xiaomi/mi8937/kernel-mainline/`
-   ([MAINLINE.md](../kernel/MAINLINE.md)). Else the maker's: `tools/kernel/run.sh <id> sync`, `build rom`, `diff rom` (the ROM profile must
+   ([KERNEL.md](KERNEL.md)). Else the maker's: `tools/kernel/run.sh <id> sync`, `build rom`, `diff rom` (the ROM profile must
    reproduce the phone's config), then `build robustboot`; the result is in `build/kernel-dist/<family>/robustboot/`.
 7. rb-tools for the CPU target (an existing bundle works when `RB_TOOLS_ARCH`/`RB_TOOLS_MARCH` match) and RobustUI
    (`core/rb-ui/build.sh`).
 8. Image: `tools/host/make-image.sh <vendor>/<codename> <Image.gz-dtb> <rb-ui> <model.txt> <out.img>`. A family
-   member also goes into the family image (`<vendor>/<family>`, docs/design/ARCHITECTURE.md): `DEVICE_DT_COMPATIBLE` is
+   member also goes into the family image (`<vendor>/<family>`, docs/ARCHITECTURE.md): `DEVICE_DT_COMPATIBLE` is
    how that image tells the phones apart, so it must be the device tree's own name.
 9. **RAM test first**: `fastboot boot <out.img>`. Check screen, touch, keys, adb, Wi-Fi scan, Storage. Only then
    flash it to recovery, and only then set `DEVICE_STATUS=verified`.
@@ -111,4 +111,4 @@ cannot run. What is measured on a phone is in its `NOTES.md`.
 ## Changing the framework
 - New generic behaviour goes in `core/` or `tools/`. If it needs a per-device fact, add a key with a safe default,
   document it in `devices/_template/device.env`, and set it in every family or device that needs another value.
-- What else holds for any change: [CONTRIBUTING.md](../../CONTRIBUTING.md).
+- Recipes for screens, operations and tools: [HOW-TO.md](HOW-TO.md). What holds for any change: [CONTRIBUTING.md](../CONTRIBUTING.md).

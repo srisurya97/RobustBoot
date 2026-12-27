@@ -1,0 +1,28 @@
+RobustBoot | <VERSION> | Recovery + Boot Menu | mi8937
+
+📱Device: Redmi 4X (santoni), Note 5A Prime / Y1 (ugg)
+👨‍💻Author: @VSS997
+📅Build Date: <December 27, 2026>
+🐧Kernel: Mainline Linux 7.4
+⚙️Base: RobustBoot
+
+📋Changelog:
+- <short, one line each, at most seven>
+
+📝Credits
+• Thanks @me_cafebabe for Mi8937 trees
+• Thanks @adiyat580 for ugg testing
+• LineageOS
+
+🗒Notes:
+- santoni: try with fastboot boot, then flash to recovery
+- ugg: <works / not tried yet: fastboot boot first, please tell us>
+- RobustBoot in boot too? Tap update on Home after flashing
+- If it says DO NOT RESTART, leave the phone on and ask here first
+- Backup first, use at your own risk
+- Send logs privately
+
+⬇️Download: github.com/srisurya97/RobustBoot/releases/tag/v<VERSION>-mainline-7.4
+🌐Browser plugin: github.com/srisurya97/RobustBrowserLite/releases/tag/v<x.y.z>
+🏠Website: srisurya97.github.io/RobustBoot
+🔗Source: github.com/srisurya97/RobustBoot
