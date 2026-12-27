@@ -171,7 +171,7 @@ static lv_obj_t *build_splash(void) {
     lv_obj_set_flex_align(vb, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     struct utsname u;   /* the running kernel, its number only; in the preview the model's */
     char kv[48]; snprintf(kv, sizeof kv, "%s", live && !uname(&u) ? u.release : rb_get("kernel", "")); kv[strspn(kv, "0123456789.")] = 0;
-    char ver[96]; snprintf(ver, sizeof ver, kv[0] ? "version %s, Linux %s" : "version %s", rb_version(), kv);
+    char ver[96]; snprintf(ver, sizeof ver, kv[0] ? "Ver %s, Linux %s" : "Ver %s", rb_version(), kv);
     btext(vb, ver, F_SMALL, th_mix(C_BG, C_TEXT, 40), false);
     btext(vb, "built by srisurya", F_SMALL, th_mix(C_BG, C_TEXT, 40), false);
     /* the start log: what is being done, the newest lines (above the footer) */

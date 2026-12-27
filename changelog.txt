@@ -7,6 +7,7 @@ Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-l
 Changed
 - Add-ons are called plugins now, on every screen. Zips made for 0.7.1 work as before.
 - The start screen shows the kernel's version beside RobustBoot's.
+- Keyboard: "abc" on the symbols page lies where "1#" was; the same place leads there and back.
 - Linux 7.4 has the port lock (Landlock): a plugin such as the browser gives up all ports but the web's, a second wall
   between a web page and adb or the remote screen.
 Display, backlight and USB, Linux 7.4
