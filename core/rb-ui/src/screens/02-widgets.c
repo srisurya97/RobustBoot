@@ -281,12 +281,13 @@ static const char *const KB_UPPER[] = {
     "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n",
     "abc", "Z", "X", "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, "\n",
     "1#", "/", "-", " ", ".", LV_SYMBOL_NEW_LINE, ""};
+/* abc lies where 1# was: the same place leads there and back */
 static const char *const KB_SYMBOLS[] = {
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n",
     "@", "#", "$", "_", "&", "-", "+", "(", ")", "/", "\n",
     "*", "\"", "'", ":", ";", "!", "?", "=", "%", "\n",
-    "abc", "|", "~", "`", "^", "\\", "<", ">", LV_SYMBOL_BACKSPACE, "\n",
-    "[", "]", "{", "}", " ", ",", LV_SYMBOL_NEW_LINE, ""};
+    "[", "]", "{", "}", "<", ">", "\\", "|", LV_SYMBOL_BACKSPACE, "\n",
+    "abc", ",", "~", " ", "`", "^", LV_SYMBOL_NEW_LINE, ""};
 static const lv_buttonmatrix_ctrl_t KB_CTRL[] = {   /* the letter pages */
     KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1),
     KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1),
@@ -297,8 +298,8 @@ static const lv_buttonmatrix_ctrl_t KB_CTRL_SYM[] = {
     KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1),
     KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1),
     KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1), KB_K(1),
-    KB_F(3), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_F(3),
-    KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_T | 6, KB_K(2), KB_F(3)};
+    KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_K(2), KB_F(4),
+    KB_F(3), KB_K(2), KB_K(2), KB_T | 6, KB_K(2), KB_K(2), KB_F(3)};
 static void kb_shift_once(lv_event_t *e) {   /* Shift is for one letter, as on a phone */
     lv_obj_t *kb = lv_event_get_target(e);
     if (lv_keyboard_get_mode(kb) != LV_KEYBOARD_MODE_TEXT_UPPER) return;
@@ -392,7 +393,7 @@ static int cpu_temp(void) {
 static lv_obj_t *sb_temp, *sb_bat, *sb_clock;
 static lv_timer_t *sb_timer;
 static void label_to(lv_obj_t *l, const char *t) { if (l && strcmp(lv_label_get_text(l), t)) lv_label_set_text(l, t); }
-static lv_obj_t *sb_load;   /* an add-on's download, on every screen */
+static lv_obj_t *sb_load;   /* a plugin's download, on every screen */
 static void addon_state(char *out, size_t n);
 static void addon_open_cb(lv_event_t *e);
 static void sb_gone(lv_event_t *e) {

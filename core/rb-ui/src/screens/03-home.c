@@ -2,7 +2,7 @@
 /* ---------- Home ---------- */
 
 static void addons_word(char *out, size_t n);   /* 27b-addon.c */
-static bool addons_can(void) {   /* the kernel can lock an add-on in: ids and processes of its own. Android's 4.19 cannot */
+static bool addons_can(void) {   /* the kernel can lock a plugin in: ids and processes of its own. Android's 4.19 cannot */
     return !access("/proc/self/ns/user", F_OK) && !access("/proc/self/ns/pid", F_OK);
 }
 static bool home_low;   /* more than six cards: low ones */
@@ -323,7 +323,7 @@ static lv_obj_t *build_home(void) {
     home_card(s, &fill, LV_SYMBOL_USB, "ADB", adb, C_ACCENT, SCR_ADB);
     home_card(s, &fill, LV_SYMBOL_TRASH, "wipe", "reset, cache, data", C_RED, SCR_WIPE);
     char ad[64]; addons_word(ad, sizeof ad);
-    if (addons_can()) home_card(s, &fill, RB_SYMBOL_ADDON, "add-ons", ad, C_ACCENT, SCR_ADDONS);
+    if (addons_can()) home_card(s, &fill, RB_SYMBOL_ADDON, "plugins", ad, C_ACCENT, SCR_ADDONS);
     lv_obj_t *strip = row(s, 14);
     tool_button(strip, LV_SYMBOL_WIFI, "Wi-Fi", SCR_WIFI);
     tool_button(strip, LV_SYMBOL_FILE, "logs", SCR_LOGS);

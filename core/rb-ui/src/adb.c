@@ -104,7 +104,7 @@ static void fw_clear(void) {
     IPT("::", "-F", "rb_adb");
 }
 
-/* while an add-on that may use the network runs: nothing on the phone itself reaches adb, which would let it be root */
+/* while a plugin that may use the network runs: nothing on the phone itself reaches adb, which would let it be root */
 void rb_adb_guard(bool on) {
     static const char *const A[2] = {"0.0.0.0", "::"};
     char p[8];

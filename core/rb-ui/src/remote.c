@@ -226,7 +226,7 @@ bye:
     close(s);
     return NULL;
 }
-/* an add-on (its own user ids, core/rb-addon) is not to press RobustBoot's buttons: whose connection is it? */
+/* a plugin (its own user ids, core/rb-addon) is not to press RobustBoot's buttons: whose connection is it? */
 static bool from_addon(int s) {
     struct sockaddr_in6 a;
     socklen_t n = sizeof a;

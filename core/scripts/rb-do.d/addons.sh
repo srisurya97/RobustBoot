@@ -1,20 +1,20 @@
-# Part of rb-do.sh, which reads it: add-ons of RobustBoot itself (docs/design/ADDONS.md): files in a folder, no partition is changed.
+# Part of rb-do.sh, which reads it: plugins of RobustBoot itself (docs/design/ADDONS.md): files in a folder, no partition is changed.
 addon_place() {   # RobustBoot's own folder in /cache, or RobustBoot/addons on a storage
     case $1 in
     /cache/robustboot/addons) grep -q ' /cache ' /proc/mounts || fail "/cache is not mounted" ;;
-    */RobustBoot/addons) on_storage "$1" || fail "refused: add-ons are kept on a storage (SD card, USB, internal) or in RobustBoot's own folder" ;;
-    *) fail "refused: not a place for add-ons" ;;
+    */RobustBoot/addons) on_storage "$1" || fail "refused: plugins are kept on a storage (SD card, USB, internal) or in RobustBoot's own folder" ;;
+    *) fail "refused: not a place for plugins" ;;
     esac
 }
 addon_dir() {   # an installed one's folder: only that is ever changed or removed
     _ap=${1%/*}; _ai=${1##*/}; addon_place "$_ap"
-    case $_ai in ""|[!a-z]*|*[!a-z0-9-]*) fail "refused: not an add-on" ;; esac
+    case $_ai in ""|[!a-z]*|*[!a-z0-9-]*) fail "refused: not a plugin" ;; esac
     [ -f "$1/addon.prop" ] || fail "it is not there any more"
 }
 op_addon_add() {   # zip place
-    say "title Add an add-on"; [ -f "$1" ] || fail "the zip is no longer there"; addon_place "$2"
+    say "title Add a plugin"; [ -f "$1" ] || fail "the zip is no longer there"; addon_place "$2"
     say "step Reading what it is"
-    _al=$(sh /system/bin/rb-addon.sh look "$1") || fail "this zip is not an add-on"
+    _al=$(sh /system/bin/rb-addon.sh look "$1") || fail "this zip is not a plugin"
     av() { echo "$_al" | sed -n "s/^$1=//p" | head -1; }
     _an=$(av no); [ -z "$_an" ] || fail "$(av name): $_an"
     _ai=$(av id); _as=$(av size); say "title Add $(av name) $(av version)"
@@ -34,7 +34,7 @@ op_addon_add() {   # zip place
     say "ok every byte is as its maker packed it"
     [ ! -e "$2/$_ai" ] || mv "$2/$_ai" "$2/.old" || { rm -rf "$2/.new"; fail "the old one could not be put aside"; }
     mv "$2/.new" "$2/$_ai" || { mv "$2/.old" "$2/$_ai" 2>/dev/null; fail "it could not get its place"; }
-    rm -rf "$2/.old"; sync; say "done $(av name) $(av version) is installed: Home, add-ons"
+    rm -rf "$2/.old"; sync; say "done $(av name) $(av version) is installed: Home, plugins"
 }
 op_addon() {   # folder on|off|remove
     addon_dir "$1"; _an=$(sed -n 's/^name=//p' "$1/addon.prop" | head -1)

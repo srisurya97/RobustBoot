@@ -23,7 +23,7 @@
 #                                                      format with the filesystem it has (raw: zeros, small ones only)
 #   rb-do.sh wipe dalvik                               the ART cache (/data/dalvik-cache, /cache/dalvik-cache)
 #   rb-do.sh save-logs <folder> [rb] [kernel] [logcat] [pstore]
-#   rb-do.sh addon-add <zip> <place> | addon <folder> on|off|remove    add-ons of RobustBoot itself (docs/design/ADDONS.md)
+#   rb-do.sh addon-add <zip> <place> | addon <folder> on|off|remove    plugins of RobustBoot itself (docs/design/ADDONS.md)
 #   rb-do.sh extract <archive> | zip <file or folder> | checksum <file>     on a storage, beside the original
 #   rb-do.sh delete-file <path>                        a file or folder on a storage (SD card, USB, internal)
 # install reads: RB_ITEM_ID (the boot item it goes over), RB_KEEP_BOOT (1), RB_KEEP_RECOVERY (1), RB_WIPE_CACHE (0), RB_REBOOT (0), RB_ITEM_NAME (the system's

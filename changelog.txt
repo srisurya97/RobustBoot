@@ -1,0 +1,143 @@
+RobustBoot: what changed, version by version, newest first.
+Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
+
+
+0.7.2 (2026-12-27), Linux 7.4
+-----------------------------
+Changed
+- Add-ons are called plugins now, on every screen. Zips made for 0.7.1 work as before.
+- The start screen shows the kernel's version beside RobustBoot's.
+- Keyboard: "abc" on the symbols page lies where "1#" was; the same place leads there and back.
+- Linux 7.4 has the port lock (Landlock): a plugin such as the browser gives up all ports but the web's, a second wall
+  between a web page and adb or the remote screen.
+Display, backlight and USB, Linux 7.4
+- The maker's own panel values for the whole family: link timing, order and pauses of the supplies, status checks.
+  RobustBoot itself keeps the picture of the phone's bootloader; the systems it starts can use the new part.
+- Redmi 4X: full brightness is as bright as the maker meant it (20 mA instead of 15).
+- USB: the controller gets the clock, memory bandwidth and voltage the maker gives it, while a cable is in.
+- Tried on a Redmi 4X: screen, touch, Wi-Fi, brightness, screen off and on, starting Ubuntu Touch, plugins, port lock.
+  Not tried yet on the Redmi Note 5A Prime / Y1.
+
+
+0.7.1 (2026-12-27), Linux 7.4 and Linux 4.19
+--------------------------------------------
+New
+- Add-ons: one zip, put in with "install", then in "add-ons" on Home: open, stop, turn off, remove.
+- The first add-on is RobustBrowserLite, a light web browser with downloads.
+- Each add-on runs in a sandbox; its page shows who signed it and what it may do.
+- Linux 4.19 image: add-ons too, and a general profile for the family's other phones (msm89x7).
+Changed
+- The boot menu says "boot menu" at the top, and its button says "open RobustBoot".
+- "Save logs" keeps more about the last start, for systems that do not come up.
+- The Magisk modules screen is gone for now.
+- The accent page no longer shows two sample buttons that did nothing.
+
+
+0.7 (2026-12-26), Linux 7.4 and Android's 4.19
+----------------------------------------------
+New
+- Every screen redrawn: large cards, black or white ground, 26 accent colours.
+- Unallocate a partition RobustBoot made, also one in the middle; the partition table keeps no gap.
+- Resize takes free space on both sides; moved files are compared before anything is switched.
+- Partition changes are tried on a copy first and read back; a copy of the table goes to the SD card.
+- Mount on an Android's encrypted data unlocks it as well.
+- A Linux system may be put into userdata itself; RobustBoot then protects it from a factory reset.
+- Logs fill the screen and follow the newest line; the kernel log is live.
+
+
+0.6.3 (2026-12-26)
+------------------
+New
+- Install any Linux system from a zip into a partition of its own, with its own line in the boot menu.
+- /sdcard is the internal storage, mounted there while it is unlocked. Storage shows three entries.
+- A zip on the internal storage can be installed into partitions of its own.
+- About names the license: GNU GPL, version 2.
+Fixed
+- After resizing a partition its name was gone until the next start.
+
+
+0.6.2 (2026-12-25)
+------------------
+New
+- /sdcard/ is the internal storage for adb push as well; the files belong to Android's own user.
+Fixed
+- Redmi Note 5A Prime / Y1: touch with Linux 7.4. The phone finds out first which of two touch chips it has.
+- A second Android: its data partition is added to Android's security rules by the installer.
+
+
+0.6.1 (2026-12-25)
+------------------
+New
+- Encrypted internal storage can be written: copy files in, rename and delete them.
+- Copying says before it starts when a storage can only be read.
+- Also available again with Android's 4.19 kernel.
+
+
+0.6 (2026-12-25), Linux 7.4
+---------------------------
+- Faster screens: a picture takes 7 ms instead of 10.
+- Starts evenly: four processor cores had been left slow by the bootloader.
+- Unused clocks and supplies are really off; every core goes to deep sleep by itself.
+- Internal storage reads faster, USB sticks about 50 % faster.
+- Wi-Fi: its chip starts reliably.
+- The boot menu shows a system even when something about it is unknown.
+- File names in every script on SD cards and sticks; data discs.
+
+
+0.5.9 (2026-12-24, releases 2 and 3 up to 2026-12-25), the first with Linux 7.4
+-------------------------------------------------------------------------------
+New
+- RobustBoot runs on official Linux 7.4 with our changes.
+- Fastbootd: flash from the computer while RobustBoot runs.
+- Compressed backups; a file system in use is frozen while it is read.
+- Files: copy and move between storages.
+- Unlock with pattern and password, not only a PIN. The clock sets itself from the network.
+- The phone's screen on a computer.
+Fixed
+- Starting other systems hands over as the bootloader does: Sailfish OS starts.
+- Release 3: on about 1 in 16 Android installs the files stayed locked, even with the right PIN.
+- Release 3: internal storage works again right after a system was deleted; adb reboot restarts cleanly.
+
+
+0.5.8 (2026-12-23)
+------------------
+- Install ROMs with dynamic partitions; an installer cannot write what it must not.
+- The boot partition is shown in Partitions.
+- Resize partitions on ordinary SD cards and USB drives.
+- Adding a second Android from a zip repaired (0.5.7).
+
+
+0.5.6 (2026-12-22)
+------------------
+- The RobustUI design language; one CPU core while idle (0.5.0).
+- Cancel a running job; delete several files at once.
+- Factory reset and "data" keep the user's files; "internal storage" is everything in /data.
+- The logs of kernels that ran before are kept.
+
+
+0.4.4 (2026-12-22)
+------------------
+- /data and its files open behind Android's screen lock, with its PIN.
+- A real terminal, adb sideload, Wi-Fi and wireless adb remembered after a restart (0.3.9 to 0.4.1).
+
+
+0.3.8 (2026-12-19)
+------------------
+- About shows the image's version and build.
+
+
+0.3.7 (2026-12-19)
+------------------
+- Wireless adb works; reboot from an adb shell works.
+- Redmi Note 5A Prime / Y1: every operation allowed as on the Redmi 4X.
+- Quick taps are no longer lost (0.3.3).
+
+
+0.3.2 (2026-12-19)
+------------------
+- Write guard: the kernel itself refuses writes to the partitions that must not be touched.
+
+
+0.3.1 (2026-12-19)
+------------------
+- The first version on its own base: one image for the Redmi 4X and the Redmi Note 5A Prime / Y1.

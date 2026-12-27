@@ -1,41 +1,41 @@
-# Add-ons: the standard, version 1
+# Plugins: the standard, version 1
 
 **What RobustBoot 0.7.1 has of it:** `type=app` with the rights `screen`, `network`, `downloads` and `background`: packing, signature,
 install, list, switching off, removing, and the sandbox it runs in. Everything marked *reserved* belongs to the standard but is
-not built: an add-on that asks for it is told "it needs a newer RobustBoot" and is not installed. The browser is the first add-on; the
+not built: a plugin that asks for it is told "it needs a newer RobustBoot" and is not installed. The browser is the first plugin; the
 standard is made for any.
 
 ## For the one who uses it
 | | How |
 |---|---|
 | get it in | copy the zip to the SD card, send it from a computer, or download it with the browser |
-| add it | **install**, choose the zip. RobustBoot sees that it is an add-on and shows what it is, who signed it, what it may do and where it will be kept; one button adds it |
-| open it | Home, **add-ons**: its button says open, or stop while it runs |
+| add it | **install**, choose the zip. RobustBoot sees that it is a plugin and shows what it is, who signed it, what it may do and where it will be kept; one button adds it |
+| open it | Home, **plugins**: its button says open, or stop while it runs |
 | its page | tap its name in that list: open or stop, on or off, where its downloads go, remove |
 | update it | add the newer zip the same way; it stays where it is, and so does the chosen folder |
 | remove it | its page, **remove**, tapped twice. What was downloaded stays |
 
-An add-on gives RobustBoot itself something it does not have, such as a browser. It is one zip, installed like any other.
+A plugin gives RobustBoot itself something it does not have, such as a browser. It is one zip, installed like any other.
 It never changes an installed system.
 
 ## Three rules
-1. **No partition is changed.** An add-on is files in a folder. Deleting the folder removes it completely.
-2. **An add-on runs in a sandbox.** It gets what it asks for in its list of rights and nothing else, signed or not.
-3. **RobustBoot works without it.** A broken add-on is switched off; it never stops the start, a backup or an install.
+1. **No partition is changed.** A plugin is files in a folder. Deleting the folder removes it completely.
+2. **A plugin runs in a sandbox.** It gets what it asks for in its list of rights and nothing else, signed or not.
+3. **RobustBoot works without it.** A broken plugin is switched off; it never stops the start, a backup or an install.
 
 ## Kinds
 | `type` | What it is | How it is used | Examples |
 |---|---|---|---|
-| `app` | a program with a screen | a line in add-ons on Home; may also open kinds of files | browser, PDF or video viewer |
-| `service` (*reserved*) | a program without a screen | a switch in "add-ons"; off after every restart unless the user says otherwise | SSH server, sharing files with a computer |
+| `app` | a program with a screen | a line in plugins on Home; may also open kinds of files | browser, PDF or video viewer |
+| `service` (*reserved*) | a program without a screen | a switch in "plugins"; off after every restart unless the user says otherwise | SSH server, sharing files with a computer |
 | `tools` (*reserved*) | commands | in the Terminal, by name; not in RobustBoot's own scripts | `nano`, `rsync`, `htop` |
 | `data` (*reserved*) | files, no program | RobustBoot reads them in the one form it knows for each `provides` | languages, keyboard layouts, fonts |
 
 Every kind has the same zip, signature, rights, place and screen. A new kind is a new row here, not a new format.
 
-**Tried on paper** with add-ons that are not the browser:
+**Tried on paper** with plugins that are not the browser:
 
-| Add-on | type | rights | Fits |
+| Plugin | type | rights | Fits |
 |---|---|---|---|
 | SSH server | service | `listen:22` `storage` | a shell in its own locked view, not RobustBoot's root shell |
 | backups to a home server | app | `screen` `network` `pick` | sends a snapshot the user picked |
@@ -63,7 +63,7 @@ RobustBrowserLite-0.1.zip
 ```
 Only `addon.prop` is signed. It holds the SHA-256 of `addon.img`, so one small signature protects all of it, also after somebody changed
 the file on the SD card: the image is copied into memory and checked there at every start, and runs from that copy. (Checking each
-block when it is read, dm-verity, would save the copy. An add-on of a few MB does not need it, and the copy lets the SD card go while
+block when it is read, dm-verity, would save the copy. A plugin of a few MB does not need it, and the copy lets the SD card go while
 it runs.)
 
 ## addon.prop
@@ -108,7 +108,7 @@ sha256=<64 hex digits>
 | `screen` | its picture inside RobustBoot's frame ("The screen", below), and the touches and keys on it |
 | `network` | going out to the network, not to RobustBoot's own ports (adb, the remote screen) |
 | `listen:<port>` (*reserved*) | being reached from the network at this port; the screen shows it while it is on |
-| `downloads` | one folder the user chooses, for what the user agreed to save; the add-on knows it as `/downloads` and sees no other |
+| `downloads` | one folder the user chooses, for what the user agreed to save; the plugin knows it as `/downloads` and sees no other |
 | `background` | running in the background while another screen of RobustBoot is shown (below); without it the program pauses |
 | `pick` (*reserved*) | files or a folder the user chooses each time in RobustBoot's own list, to read; writing back asks again |
 | `storage` (*reserved*) | a folder of its own that stays; without it everything it writes is gone when it ends |
@@ -116,13 +116,14 @@ sha256=<64 hex digits>
 | `sound` (*reserved*) | playing sound, once RobustBoot has it |
 
 **There is no right for:** partitions and disks, files the user did not pick, the key and PIN of `/data`, saved Wi-Fi passwords, adb,
-flashing, restarting, other add-ons. They are not in its view at all.
+flashing, restarting, other plugins. They are not in its view at all.
 
 How ([core/rb-addon](../../core/rb-addon/rb-addon.c)): user ids of its own, its own view of files, processes, IPC and, without `network`,
 of the network; no way to gain rights, a list of system calls it may not make, limits for memory and processes, and a `/dev` with
-nothing but `null`, `zero`, `random`, `urandom` and `shm`. An add-on with `network` could reach RobustBoot's own ports from inside the
+nothing but `null`, `zero`, `random`, `urandom` and `shm`. A plugin with `network` could reach RobustBoot's own ports from inside the
 phone, so while one runs the firewall closes adb's port for programs on the phone, and the remote screen refuses their connections.
-`tools/sim/addons.sh` starts an add-on that tries to get out, on a simulated phone.
+With Linux 7.4 a plugin can lock itself to certain ports besides (Landlock); RobustBrowserLite does.
+`tools/sim/addons.sh` starts a plugin that tries to get out, on a simulated phone.
 
 ## Signature
 | Found | What happens |
@@ -133,12 +134,12 @@ phone, so while one runs the firewall closes adb's port for programs on the phon
 
 The private key is never in a repository. The public ones RobustBoot knows are in `core/scripts/keys/addons.gpg`.
 
-## So that add-ons last
-- **An add-on made for standard 1 keeps working** in every later RobustBoot that knows standard 1. Fields and rights are added, never
+## So that plugins last
+- **A plugin made for standard 1 keeps working** in every later RobustBoot that knows standard 1. Fields and rights are added, never
   given another meaning.
 - An unknown **field** is ignored. An unknown **type, right or need** stops the install, with the RobustBoot version to get.
 - Nothing in it names a phone or an Android version; what the hardware must have stands in `needs`.
-- Add-ons do not depend on each other: each brings what it uses. (Sharing one engine between several would save room, but one
+- Plugins do not depend on each other: each brings what it uses. (Sharing one engine between several would save room, but one
   update could then break the others.)
 - The lines below only gain new ones; `addon=` in addon.prop says which standard they are from.
 - Making one needs no RobustBoot source: a folder, `addon.prop` and one script (`tools/addon/pack.sh`) that packs,
@@ -151,12 +152,12 @@ The private key is never in a repository. The public ones RobustBoot knows are i
     addon.prop  addon.prop.asc  addon.img
     disable                          switched off (an empty file)
 ```
-RobustBoot suggests its own folder for a small add-on and a storage for a big one; the user can choose. The same add-on in two
+RobustBoot suggests its own folder for a small plugin and a storage for a big one; the user can choose. The same plugin in two
 places: the first in this order counts.
 - **Install**: `addon.prop`, signature, room, check value; into a folder beside it, then renamed: a failed update leaves the old one.
 - **Start**: signature and check value again, from the copy in memory, then the program. Nothing starts by itself at power-up.
 - **It ends or hangs**: RobustBoot takes the screen back.
-- **Screens**: Home has one tile, "add-ons", for all of them. RobustBoot has no list of known ones: a line there comes with an add-on's
+- **Screens**: Home has one tile, "plugins", for all of them. RobustBoot has no list of known ones: a line there comes with a plugin's
   folder and goes with it, with the `name`, `version` and `description` from its `addon.prop`.
 
 ## The screen
@@ -164,29 +165,29 @@ The same for every `app`, drawn by RobustBoot, so that all of them look and work
 
 | From top to bottom | What |
 |---|---|
-| title row | the add-on's `name`, then download, Wi-Fi, USB, temperature, battery and clock, as on every screen |
-| frame | a line with round corners; inside it the add-on's own picture, in the size it is told at its start |
-| bar | back and home. Back goes to the add-on first; when it has nowhere to go back to, it says "home" |
-| keyboard | RobustBoot's own, over the lower part, when the add-on asks for text |
+| title row | the plugin's `name`, then download, Wi-Fi, USB, temperature, battery and clock, as on every screen |
+| frame | a line with round corners; inside it the plugin's own picture, in the size it is told at its start |
+| bar | back and home. Back goes to the plugin first; when it has nowhere to go back to, it says "home" |
+| keyboard | RobustBoot's own, over the lower part, when the plugin asks for text |
 
-The add-on draws no title, frame, bar or keyboard of its own.
+The plugin draws no title, frame, bar or keyboard of its own.
 
 ## In the background
-Leaving an add-on's screen does not end it.
+Leaving a plugin's screen does not end it.
 
 | Moment | What happens |
 |---|---|
-| the user goes to another screen | the add-on hears "hide": it draws nothing. With `background` it goes on, otherwise it is paused |
+| the user goes to another screen | the plugin hears "hide": it draws nothing. With `background` it goes on, otherwise it is paused |
 | it is busy, such as with a download | it reports name and percent; RobustBoot shows a small line on every screen, a tap leads back |
 | the user comes back | "show": the screen as it is by then |
-| a storage is to be unmounted, formatted or restored, or the phone is to restart | RobustBoot says what is running and asks; then "release": the add-on closes all files and answers within 5 s, or is ended. Downloads can go on later |
-| a backup or an install runs | it has priority: the add-on runs lower, and ends first if memory runs out |
+| a storage is to be unmounted, formatted or restored, or the phone is to restart | RobustBoot says what is running and asks; then "release": the plugin closes all files and answers within 5 s, or is ended. Downloads can go on later |
+| a backup or an install runs | it has priority: the plugin runs lower, and ends first if memory runs out |
 
 ## Talking to RobustBoot
-Lines of text: to the add-on on its standard input, from it on its standard output. Its pictures lie in one file in memory
+Lines of text: to the plugin on its standard input, from it on its standard output. Its pictures lie in one file in memory
 (two of them, 32-bit XRGB, one after the other), not in the lines.
 
-| To the add-on | Meaning |
+| To the plugin | Meaning |
 |---|---|
 | `--frame <file> --size <w>x<h> --accent <rrggbb> [--white] [--place <words>] [--downloads <folder>] --paced --framed` | what it is started with |
 | `touch <x> <y> <0 or 1>` | a finger, in the picture's own points |
@@ -213,12 +214,11 @@ Unknown lines are ignored, on both sides.
 | Point | Why |
 |---|---|
 | the switch "start with RobustBoot" for a service | the only case where something runs before it is tapped; asks separately, never before the boot menu |
-| the kernel's own lock for ports (Landlock) | not in the kernel's settings yet; the firewall and the remote screen's own check do it until then |
 
 ## Kernels before Linux 5.12 (Android's 4.19)
 The room is the same: own files, ids, processes, network rule, memory limit and refused calls. Different is only how the download
 folder gets in: such a kernel cannot give a folder ids of its own. RobustBoot then hands over the folder as it is, through a shared
 mount that only the room receives. It works for FAT and exFAT (mounted there so that everybody may write: these have no owners) and
 for Android's shared storage (one more id, `media_rw`, is added to the room). A folder on an ext4 or f2fs card is refused, and
-the add-on is told that it has none. A kernel without namespaces for users and processes gets no add-ons at all: no tile on Home,
+the plugin is told that it has none. A kernel without namespaces for users and processes gets no plugins at all: no tile on Home,
 and install says why.

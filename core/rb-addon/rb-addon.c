@@ -1,4 +1,4 @@
-/* rb-addon: runs an add-on in a locked room (docs/design/ADDONS.md). The program is not trusted, signed or not.
+/* rb-addon: runs a plugin in a locked room (docs/design/ADDONS.md). The program is not trusted, signed or not.
  *   rb-addon <id> <image> <program> <rights> <memory MiB> <frame file> <folder file> [arguments]
  * image: an EROFS image, already checked by rb-addon.sh. folder file: one line, the folder the user gave it for downloads.
  * What it sees, by the kernel:
@@ -45,7 +45,7 @@ extern int umount2(const char *, int);
 #define MNT_DETACH 2
 #endif
 #define ROOM "/tmp/.rb-addon-room"
-#define IDS 0x10000000u        /* add-ons' user ids: from here, 65536 for each */
+#define IDS 0x10000000u        /* plugins' user ids: from here, 65536 for each */
 
 static void die(const char *what) { fprintf(stderr, "rb-addon: not started: %s: %s\n", what, strerror(errno)); _exit(9); }
 #define DO(x) do { if (x) die(#x); } while (0)
@@ -110,7 +110,7 @@ static void copy_text(const char *from, const char *to) {   /* a small file: res
 static void room(const char *img, const char *frame, bool net) {
     static char line[4096], *at[1024];
     int n = 0;
-    umask(022);              /* whoever starts this may have a stricter one: the add-on could not enter its own folders */
+    umask(022);              /* whoever starts this may have a stricter one: the plugin could not enter its own folders */
     DO(mount(NULL, "/", NULL, MS_REC | (*GATE ? MS_SLAVE : MS_PRIVATE), NULL));
     FILE *mi = fopen("/proc/self/mountinfo", "re");
     DO(!mi);
@@ -187,7 +187,7 @@ static void inside(const char *img, const char *start, const char *rights, const
     int n = 0;
     bool net = has(rights, "network");
     room(img, frame, net);
-    DO(sethostname("add-on", 6));
+    DO(sethostname("plugin", 6));
     DO(unshare(CLONE_NEWUSER));
     DO(write(to, "u", 1) != 1 || read(from, &c, 1) != 1);     /* outside, the ids and /downloads are being set */
     DO(setgroups(0, NULL) || setresgid(0, 0, 0) || setresuid(0, 0, 0));

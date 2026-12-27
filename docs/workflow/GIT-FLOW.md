@@ -26,6 +26,8 @@ The work branch has the same name in both repositories. The tested one is `main`
 4. **`main` gets only what was built and tried** ([RELEASING.md](RELEASING.md)).
 5. **Tags never move.** A mistake in a release is repaired by a new version.
 6. Any other branch is a short trial and is deleted once merged.
+7. **`changelog.txt`**, in every repository but the web pages', gets a line with each change a user or developer notices, under "Next version". A
+   release gives that section its number and date.
 
 ## Where does my change go?
 | Change | Repository |

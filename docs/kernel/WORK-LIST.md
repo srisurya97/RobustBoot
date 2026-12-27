@@ -27,8 +27,9 @@ RobustBoot's own kernel (`families/xiaomi/mi8937/kernel-mainline/`). What mainli
 ## C. The whole phone (the kernel fork; to try it: its `tools/testing/santoni`)
 - [x] C1 starts from the bootloader (`fastboot boot`, 15 s to adb) and from RobustBoot's boot menu, log on the screen, small init, adb over USB
 - [x] C2a display: DPU, DSI, the ebbgDJN panel by the bootloader's name for it; 60 frames/s, 0 underruns, no warnings
-- [~] C2b off and on 25 of 25, 0 underruns, brightness follows; the panel itself asked (its status over DSI): open
+- [x] C2b off and on 25 of 25, 0 underruns, brightness follows; the panel is asked at its start and every 5 s, and started again when it does not run (2026-12-27)
 - [ ] C2c the other two panels (hx8394f BOE, ili9881c EBBG): untested, no such phone here
+- [~] C2d the maker's own values for all 19 panels of Xiaomi's phones (santoni, ugg, land, prada, riva, rolex): supply order and pauses, link timing, spread spectrum, status; for the chips in general the PHY and PLL set up as the maker does. Tried on santoni with ebbgDJN; the others are only built
 - [x] C3 touch (five fingers, whole screen) and the three keys, tried by hand
 - [x] C4 GPU (Adreno 505, OpenGL ES 3.1): eight pictures equal to the software renderer's; 475 MHz with its own voltage step; glmark2 214; off when idle. (glmark2's own validation fails on the display: it reads a buffer already swapped)
 - [ ] C5 eMMC and SD card: speed against 4.19
