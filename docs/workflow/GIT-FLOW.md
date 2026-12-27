@@ -14,7 +14,7 @@ RobustBoot-linux   robustboot-mainline-<ver> ──► robustboot-mainline ─�
 
 | Branch here | For | Gets merges from |
 |---|---|---|
-| `robustboot-mainline-<ver>` | the daily work; the code is one for all kernels, Android's 4.19 too | nothing, commits go here |
+| `robustboot-mainline-<ver>` | the daily work; the code is one for all kernels, 4.19 too | nothing, commits go here |
 | `main` | tested and released; the web page is published from it | `robustboot-mainline-<ver>` |
 
 The work branch has the same name in both repositories. The tested one is `main` here and `robustboot-mainline` there.

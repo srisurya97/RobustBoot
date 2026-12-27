@@ -1,8 +1,7 @@
 #!/bin/sh
 # smoke.sh: the connected phone runs RobustBoot, and everything that depends on the kernel works. Only looks: it writes
-# nothing but files in /tmp. Run it on 4.19 AND on the mainline kernel before a change goes to main:
-#   tools/host/build.sh 4.19 && fastboot boot ../build/family/robustboot-<family>-4.19-dev.img; tools/device/smoke.sh
-#   the same with `mainline`
+# nothing but files in /tmp. Run it before a change goes to main:
+#   tools/host/build.sh mainline && fastboot boot ../build/family/robustboot-<family>-mainline-dev.img; tools/device/smoke.sh
 # Skipped, not failed: Wi-Fi without a network nearby, /data when it is opened by hand (rb.unlock=manual).
 T=$(mktemp); trap 'rm -f "$T"' EXIT
 cat > "$T" <<'PHONE'

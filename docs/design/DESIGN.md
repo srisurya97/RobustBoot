@@ -25,6 +25,10 @@ screens name a role (`C_CARD`, `C_ACCENT`, `R_CARD`), never a colour or a radius
 - **One CPU core** is enough: 60 frames a second on santoni (`tools/device/bench-ui.sh`). `rb-cores.sh` keeps the other
   cores off while nothing works; `rb-do.sh` turns them on for an operation.
 
+**Orientation** (Settings > Display): 0°, 90°, 180° or 270°, clockwise, kept over a restart. LVGL turns the picture, touches are turned to match, and
+every screen is laid out again for the new width and height. It does not turn by itself: many phones, santoni too, have their accelerometer behind
+a sensor processor that only a full system starts.
+
 Not done: motion settings, spoken names. The brand's own files are in `docs/design/brand/`.
 
 To compare two versions of the screens control by control: `RB_UI_CONTROLS=1 tools/ui/preview.sh ...` lists each one as

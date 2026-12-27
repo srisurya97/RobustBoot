@@ -31,13 +31,28 @@ yet.
 | boot, Volume Down held | RobustBoot **Home** |
 | recovery | **Home** (no boot menu) |
 
-The boot menu never asks for the PIN. Home and every other screen do when the lock is on (Settings > Lock screen).
+The boot menu never asks for the PIN. Home and every other screen do when the lock is on (below).
 In recovery an encrypted /data is opened in the background; files behind a screen lock wait for its PIN in Storage
 (docs/design/UNLOCK.md). Started from boot it stays closed until asked for: a system can then start without a restart first.
 
 ## 5. Starting a system
-`rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree into memory, closes everything and jumps to
-it (kexec). No partition is written: RobustBoot in boot and recovery stays. When /data was unlocked or Wi-Fi was on in
-this start, RobustBoot restarts itself first and starts the system first thing (docs/design/BOOT-MENU.md, "A fresh start").
+By kexec, without writing a partition: [BOOT-MENU.md](BOOT-MENU.md), "Starting a system".
 
 If rb-ui stops, `rb-ui-start.sh` starts it again (at once the first times, then every 10 s); adb stays up meanwhile.
+
+## The lock screen
+Settings > Lock screen:
+- **Lock RobustBoot** on/off. Turning it on without a PIN asks for one first (4 to 8 digits).
+- **Lock after** 15 s, 1 min, 5 min or 15 min without a touch.
+- **Change PIN**.
+
+With the lock on, RobustBoot starts locked and locks again after the chosen time. While locked only the lock screen
+and the boot menu are built: the menu starts systems without the PIN (each system has its own lock), but its
+"RobustBoot" button asks for it. Five wrong PINs: wait 30 s.
+
+What it protects: someone holding the phone cannot use RobustBoot's tools (wipe, flash, backups, files). What it
+cannot protect: with the bootloader unlocked, a computer can `fastboot boot` other software. The phone's data keeps
+its own encryption either way.
+
+The PIN itself is not stored: a salt and a hash of it are in `/cache/robustboot/settings.conf`. The hash is a simple one, made
+slow by repeating (`18-lock-screen.c`): it keeps people at the phone out, not somebody who copied that file.

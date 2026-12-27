@@ -1,6 +1,6 @@
 # Plugins: the standard, version 1
 
-**What RobustBoot 0.7.1 has of it:** `type=app` with the rights `screen`, `network`, `downloads` and `background`: packing, signature,
+**What RobustBoot has of it (0.7.1 and newer):** `type=app` with the rights `screen`, `network`, `downloads` and `background`: packing, signature,
 install, list, switching off, removing, and the sandbox it runs in. Everything marked *reserved* belongs to the standard but is
 not built: a plugin that asks for it is told "it needs a newer RobustBoot" and is not installed. The browser is the first plugin; the
 standard is made for any.
@@ -54,7 +54,7 @@ Every kind has the same zip, signature, rights, place and screen. A new kind is 
 
 ## The zip
 ```
-RobustBrowserLite-0.1.zip
+RobustBrowserLite-0.1.2.zip
 ├── addon.prop          what it is, and the check value of addon.img
 ├── addon.prop.asc      the signature of addon.prop
 ├── addon.img           its files: one EROFS image, LZ4 or LZMA
@@ -72,8 +72,8 @@ addon=1
 type=app
 id=browser
 name=RobustBrowserLite
-version=0.1
-versionCode=1
+version=0.1.2
+versionCode=3
 author=srisurya
 description=pages and downloads
 arch=arm64
@@ -122,7 +122,7 @@ How ([core/rb-addon](../../core/rb-addon/rb-addon.c)): user ids of its own, its 
 of the network; no way to gain rights, a list of system calls it may not make, limits for memory and processes, and a `/dev` with
 nothing but `null`, `zero`, `random`, `urandom` and `shm`. A plugin with `network` could reach RobustBoot's own ports from inside the
 phone, so while one runs the firewall closes adb's port for programs on the phone, and the remote screen refuses their connections.
-With Linux 7.4 a plugin can lock itself to certain ports besides (Landlock); RobustBrowserLite does.
+With RobustBoot 0.7.2 on Linux 7.4 a plugin can lock itself to certain ports besides (Landlock); RobustBrowserLite does.
 `tools/sim/addons.sh` starts a plugin that tries to get out, on a simulated phone.
 
 ## Signature
@@ -215,7 +215,7 @@ Unknown lines are ignored, on both sides.
 |---|---|
 | the switch "start with RobustBoot" for a service | the only case where something runs before it is tapped; asks separately, never before the boot menu |
 
-## Kernels before Linux 5.12 (Android's 4.19)
+## Kernels before Linux 5.12 (4.19)
 The room is the same: own files, ids, processes, network rule, memory limit and refused calls. Different is only how the download
 folder gets in: such a kernel cannot give a folder ids of its own. RobustBoot then hands over the folder as it is, through a shared
 mount that only the room receives. It works for FAT and exFAT (mounted there so that everybody may write: these have no owners) and
