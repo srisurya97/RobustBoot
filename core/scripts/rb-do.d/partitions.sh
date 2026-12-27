@@ -97,7 +97,10 @@ fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesyst
 meta_check() {
     _md=$(dev_of oem) && [ -n "$(fs_of $_md)" ] && ! grep -q " /metadata " /proc/mounts || return 0
     _mm=/tmp/rb-meta.$$; mkdir -p $_mm
-    run mount -t $(fs_of $_md) -o ro $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
+    # not replaying its journal: the partition is read-only in the kernel, and a system that stopped halfway leaves one
+    # to replay ("Read-only file system": ugg, 2026-12-27)
+    case $(fs_of $_md) in ext4) _mo=ro,noload ;; f2fs) _mo=ro,norecovery ;; *) _mo=ro ;; esac
+    run mount -t $(fs_of $_md) -o $_mo $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
     run umount $_mm; rmdir $_mm
 }
 remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does

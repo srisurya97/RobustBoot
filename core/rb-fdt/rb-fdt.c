@@ -1,10 +1,14 @@
 /* rb-fdt: the device tree a system started by kexec gets (core/scripts/rb-kexec-boot.sh).
- *   rb-fdt <running tree: /sys/firmware/fdt> <device trees, one after another> <out>
+ *   rb-fdt <running tree: /sys/firmware/fdt> <device trees, one after another> <out> [second bootloader]
  * What the bootloader does at a normal start: from the trees appended to the system's kernel it takes the one for this
  * phone, then fills in the memory and what it knows about this start. Which tree fits is read from the running one (the
  * bootloader chose that by the same ids): a common qcom,msm-id and a common qcom,board-id; when several fit, the one
  * sharing the most names in "compatible". The memory's "reg" and the bootloader's numbers in /chosen are copied from it;
  * kexec sets the command line and the ramdisk. So RobustBoot's own kernel can be of any series.
+ * A system made for a second bootloader (lk2nd) counts on it for two more things, which panel the phone has and the touch
+ * controller that belongs to it. That bootloader's own device trees say it: a node with the panel's name (as the first
+ * bootloader gives it, "mdss_mdp.panel=1:dsi:0:<name>:...") holds the panel's "compatible", its parent the one the system's
+ * tree has in its place, and "touchscreen-compatible" the controller to switch on. Done here as it does them.
  * Exit 0: written (prints the model, then the tree's own command line, which the bootloader puts first); 1: an error; 2: no tree for this phone. */
 #include <stdint.h>
 #include <stdio.h>
@@ -97,6 +101,66 @@ static int common_names(val a, val b) {
 }
 static int same(val a, val b) { return a.len == b.len && (!a.len || !memcmp(a.p, b.p, a.len)); }
 
+/* The second bootloader's table: its trees lie anywhere in the file */
+static struct { const char *was, *is, *ts; } panel;
+static const char *str_of(val v) { return v.len && memchr(v.p, 0, v.len) ? (const char *)v.p : NULL; }
+static int panel_name(const fdt *run, char *out, size_t len) {
+    val a = get(run, "chosen", "bootargs");
+    const char *s = str_of(a), *p = s ? strstr(s, ".panel=") : NULL, *e = p ? p + strcspn(p, " ") : NULL;
+    if (!p || !(p = strstr(p, "dsi:")) || p >= e || !(p = strchr(p + 4, ':')) || p >= e) return 0;
+    size_t n = strcspn(++p, ": ");
+    if (!n || n >= len) return 0;
+    memcpy(out, p, n);
+    out[n] = 0;
+    return 1;
+}
+static int has_name(val v, const char *n) {   /* a list of names holds n */
+    if (!v.len || v.p[v.len - 1]) return 0;
+    for (uint32_t i = 0; i < v.len; i += strlen((const char *)v.p + i) + 1) if (!strcmp((const char *)v.p + i, n)) return 1;
+    return 0;
+}
+/* where the first node with this "compatible" begins (its offset in the structure block), -1: none */
+static int64_t node_with(const fdt *t, const char *compat) {
+    int64_t at[32];
+    int depth = 0;
+    for (uint32_t o = 0;;) {
+        uint32_t was = o;
+        token k = next(t, &o);
+        if (k.kind == BEGIN) { if (depth >= 32) die("damaged device tree"); at[depth++] = was; }
+        else if (k.kind == END) { if (--depth < 0) die("damaged device tree"); }
+        else if (k.kind == FIN) return -1;
+        else if (k.kind == PROP && depth && !strcmp(k.name, "compatible") && has_name(k.v, compat)) return at[depth - 1];
+    }
+}
+static int panel_find(const uint8_t *b, size_t n, const char *name, const fdt *sys) {
+    fdt t;
+    for (size_t f = 0; f + 40 <= n; f++) {
+        if (be(b + f) != MAGIC || !open_fdt(&t, b + f, n - f)) continue;
+        const char *comp[32] = {0};
+        int depth = 0, in = 0;
+        panel.was = panel.is = panel.ts = NULL;
+        for (uint32_t o = 0;;) {
+            token k = next(&t, &o);
+            if (k.kind == BEGIN) {
+                if (++depth >= 32) die("damaged device tree");
+                comp[depth] = NULL;
+                if (!in && !strcmp(k.name, name)) { in = depth; panel.was = comp[depth - 1]; }
+            } else if (k.kind == END) {
+                if (in == depth) {
+                    if (panel.was && panel.is && node_with(sys, panel.was) >= 0) return 1;
+                    in = 0; panel.is = panel.ts = NULL;
+                }
+                if (--depth < 0) die("damaged device tree");
+            } else if (k.kind == PROP && depth) {
+                if (!strcmp(k.name, "compatible")) { comp[depth] = str_of(k.v); if (in == depth) panel.is = comp[depth]; }
+                if (in == depth && !strcmp(k.name, "touchscreen-compatible")) panel.ts = str_of(k.v);
+            } else if (k.kind == FIN) break;
+        }
+        f += t.size - 1;
+    }
+    return 0;
+}
+
 /* The output: header, reservations, structure, names */
 static uint8_t *st, *names;
 static uint32_t st_n, names_n;
@@ -117,7 +181,7 @@ static uint32_t name_of(const char *n) {
 static void prop(const char *n, val v) { cell(PROP); cell(v.len); cell(name_of(n)); bytes(v.p, v.len); }
 
 int main(int argc, char **argv) {
-    if (argc != 4) die("usage: rb-fdt <running tree> <device trees> <out>");
+    if (argc != 4 && argc != 5) die("usage: rb-fdt <running tree> <device trees> <out> [second bootloader]");
     size_t rn, tn;
     uint8_t *rb = load(argv[1], &rn), *tb = load(argv[2], &tn);
     fdt run, t, best = {0};
@@ -140,6 +204,20 @@ int main(int argc, char **argv) {
     if (!same(get(&run, NULL, "#address-cells"), get(&best, NULL, "#address-cells")) ||
         !same(get(&run, NULL, "#size-cells"), get(&best, NULL, "#size-cells"))) die("the trees count memory differently");
 
+    int64_t at_panel = -1, at_ts = -1;
+    char pn[128] = "";
+    if (argc == 5) {
+        size_t ln;
+        uint8_t *lb = load(argv[4], &ln);
+        if (!panel_name(&run, pn, sizeof pn) || !panel_find(lb, ln, pn, &best))
+            fprintf(stderr, "panel: the second bootloader does not know %s: the screen may stay dark\n", pn[0] ? pn : "it");
+        else {
+            at_panel = node_with(&best, panel.was);
+            if (panel.ts) at_ts = node_with(&best, panel.ts);
+            fprintf(stderr, "panel: %s%s%s\n", panel.is, at_ts >= 0 ? ", touch: " : "", at_ts >= 0 ? panel.ts : "");
+        }
+    }
+
     /* the bootloader's numbers about this start (chargers, power-on reason), not its command line or ramdisk */
     static const char *const from_lk[] = {"pureason"};
     val extra = get(&run, "chosen", from_lk[0]);
@@ -149,29 +227,44 @@ int main(int argc, char **argv) {
         rsv_n += 16;
     } while (memcmp(best.b + best.rsv + rsv_n - 16, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16));
 
-    st = calloc(1, best.st_len + mem.len + extra.len + 256);
+    st = calloc(1, best.st_len + mem.len + extra.len + 1024);
     names = calloc(1, best.str_len + 256);
     if (!st || !names) die("no memory");
     memcpy(names, best.b + best.str, names_n = best.str_len);
-    int depth = 0, in_mem = 0, in_chosen = 0, did_mem = 0, did_chosen = 0;
+    int depth = 0, in_mem = 0, in_chosen = 0, did_mem = 0, did_chosen = 0, d_panel = 0, d_ts = 0;
     for (uint32_t o = 0;;) {
+        uint32_t was = o;
         token k = next(&best, &o);
         if (k.kind == NOP) continue;
         if (k.kind == PROP) {
             if (depth == 2 && in_mem && !strcmp(k.name, "reg")) continue;
             if (depth == 2 && in_chosen && !strcmp(k.name, from_lk[0])) continue;
+            if (d_ts && depth == d_ts && !strcmp(k.name, "status")) continue;   /* without one, a device is on */
+            if (d_panel && depth == d_panel && !strcmp(k.name, "compatible")) {   /* the panel's own first, then the old one */
+                char two[512];
+                size_t a = strlen(panel.is) + 1, z = strlen(panel.was) + 1;
+                if (a + z > sizeof two) die("damaged device tree");
+                memcpy(two, panel.is, a); memcpy(two + a, panel.was, z);
+                prop(k.name, (val){(uint8_t *)two, (uint32_t)(a + z)});
+                continue;
+            }
             prop(k.name, k.v);
             continue;
         }
         cell(k.kind);
         if (k.kind == BEGIN) {
             bytes(k.name, strlen(k.name) + 1);
-            if (++depth != 2) continue;
+            ++depth;
+            if (was == at_panel) d_panel = depth;
+            if (was == at_ts) d_ts = depth;
+            if (depth != 2) continue;
             in_mem = is_memory(k.name) && !did_mem;
             in_chosen = !strcmp(k.name, "chosen");
             if (in_mem) { prop("reg", mem); did_mem = 1; }
             if (in_chosen) { if (extra.len) prop(from_lk[0], extra); did_chosen = 1; }
         } else if (k.kind == END) {
+            if (depth == d_panel) d_panel = 0;
+            if (depth == d_ts) d_ts = 0;
             if (depth-- == 2) in_mem = in_chosen = 0;
         } else break;   /* FIN */
     }

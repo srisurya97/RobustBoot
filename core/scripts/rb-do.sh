@@ -202,6 +202,7 @@ unmount_dev() {   # unmount everything on this device (also through a dm device 
 sha_of_dev() { sha_first "$1" "$2"; }
 
 # The operations, by topic (rb-do.d/<topic>.sh; they share the helpers above and each other's)
+. /system/bin/rb-img.sh || { fail "RobustBoot is damaged: rb-img.sh is missing"; }
 for part_ in wipe-flash backup install boot partitions install-item install-zip ubuntu-touch delete mount resize logs-modules unlock files archives addons; do
     . /system/bin/rb-do.d/$part_.sh || { fail "RobustBoot is damaged: rb-do.d/$part_.sh is missing"; }
 done
@@ -227,7 +228,7 @@ mount|mount-storage) trap sdcard_follow EXIT ;;
     fi
     sdcard_follow
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    rs_parts=""; STILL=""; trap 'bk_go; links_back; restore_open; unlock_parts; super_back; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    rs_parts=""; STILL=""; AS_DEV=""; OWN_DEV=""; trap 'bk_go; props_as phone; links_back; restore_open; unlock_parts; super_back; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
     sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile

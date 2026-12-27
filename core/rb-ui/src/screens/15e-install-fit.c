@@ -178,6 +178,8 @@ static void inst_plan_make(inst_plan *P, int target) {
         for (int i = 0; i < nzw; i++) {   /* each image it writes must fit its partition */
             if (zw_off[i] || ZW[i].logical || ZW[i].files || !ZW[i].bytes) continue;
             uint64_t pb = part_bytes_of(ZW[i].part);
+            if (!pb) { P->ok = false; snprintf(P->why, sizeof P->why, "The zip writes %s, and this phone has no such partition "
+                                               "now: install it as a new system.", ZW[i].part); }
             if (pb && ZW[i].bytes > pb) { P->ok = false; snprintf(P->why, sizeof P->why, "%s's image is %llu MiB; the "
                                           "partition holds %llu MiB.", ZW[i].name, (unsigned long long)(ZW[i].bytes / MB),
                                           (unsigned long long)(pb / MB)); }
@@ -427,11 +429,20 @@ static bool part_exists(const char *name) {
     for (int i = 0; i < DK.nparts; i++) if (!strcmp(DK.part[i].name, name)) return true;
     return false;
 }
+/* The name of an item's own partition for one the zip names (cust -> cus2): no longer than that name, which it replaces
+ * in the fstab in place */
+static void zpart_name(const char *part, int n, char *out, size_t len) {
+    char num[8];
+    int d = snprintf(num, sizeof num, "%d", n), k = (int)strlen(part) - d;
+    snprintf(out, len, "%.*s%s", k > 0 ? k : 0, part, num);
+}
 static int plan_num(void) {
-    char a[16], b[16], c[16];
+    char a[16], b[16], c[16], x[40];
     for (int n = 2; n < 100; n++) {
         snprintf(a, sizeof a, "super%d", n); snprintf(b, sizeof b, "data%d", n); snprintf(c, sizeof c, "md%d", n);
-        if (!part_exists(a) && !part_exists(b) && !part_exists(c)) return n;
+        bool more = false;
+        for (int i = 0; i < nzx; i++) { zpart_name(ZX[i].part, n, x, sizeof x); more |= part_exists(x); }
+        if (!more && !part_exists(a) && !part_exists(b) && !part_exists(c)) return n;
     }
     return 99;
 }
@@ -455,6 +466,7 @@ static void plan_item_id(char *id, size_t len) {
     }
 }
 static const char *plan_fs(const bi_slot *sl) {
+    if (sl->zx) return "none";                                   /* the zip writes an image */
     switch (sl->role) {
     case R_SYSTEM: return "none";                               /* super: the installer writes its own layout */
     case R_DATA: return sl->fs == 1 ? "f2fs-android" : "ext4";   /* Android's data: encryption and quotas on */
@@ -522,8 +534,9 @@ static bool plan_write(const char *zip, char *err, size_t el) {
         const bi_slot *sl = &SL[i];
         if (i < RB_MAX_SLOTS_PW) snm[i][0] = 0;
         if (sl->src < 0) {
-            char nm[24];
-            switch (sl->role) {
+            char nm[40];
+            if (sl->zx) zpart_name(ZX[sl->zx - 1].part, n, nm, sizeof nm);
+            else switch (sl->role) {
             case R_SYSTEM: snprintf(nm, sizeof nm, "super%d", n); break;
             case R_DATA: snprintf(nm, sizeof nm, "data%d", n); break;
             case R_META: snprintf(nm, sizeof nm, "md%d", n); break;
@@ -567,6 +580,8 @@ static bool plan_write(const char *zip, char *err, size_t el) {
             if (zw_off[i] || ZW[i].logical || !strcmp(ZW[i].part, "boot")) continue;
             bool data = !strcmp(ZW[i].part, "userdata") || !strcmp(ZW[i].part, "data");
             int sl = data ? datl : sysl;
+            for (int k = 0; k < nsl && k < RB_MAX_SLOTS_PW; k++)
+                if (SL[k].zx && !strcmp(ZX[SL[k].zx - 1].part, ZW[i].part)) sl = k;
             if (sl < 0) { fclose(f); snprintf(err, el, "The zip writes %s: plan a %s partition for it.", ZW[i].part,
                                               data ? "data" : "system"); return false; }
             fprintf(f, "map=%s %s\n", ZW[i].part, snm[sl]);
@@ -606,7 +621,7 @@ static void rev_go(void) {
     char how[200];
     uint64_t sys = 0;
     zip_need(how, sizeof how, &sys);
-    snprintf(cmd, sizeof cmd, "%sRB_REBOOT=%d sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt", qe, inst_reboot,
+    snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_REBOOT=%d sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt", qe, inst_as_dev, inst_reboot,
              sys ? "install-item" : zip_kind(0) == ZK_UT ? "install-sysimg" : "install-zip");
     op_start(SCR_BOOT, cmd);
     finish_info(nid, bi_name);

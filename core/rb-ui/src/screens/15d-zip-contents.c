@@ -72,6 +72,10 @@ static void zip_writes_load(void) {
     char zh[200];
     uint64_t zs = 0;
     zip_need(zh, sizeof zh, &zs);
+    for (int i = 0; i < nzw; i++) {   /* block images of a zip without a super partition: read by zip_need */
+        if (!strcmp(ZW[i].part, "system") && !ZW[i].logical && !ZW[i].files) ZW[i].bytes = zip_legacy_sys;
+        for (int k = 0; k < nzx; k++) if (!strcmp(ZW[i].part, ZX[k].part)) ZW[i].bytes = ZX[k].bytes;
+    }
     if (!nzw && zip_kind(zs) == ZK_LINUX) {   /* its installer is a shell script: the by-name partitions it names (as rb-do.sh zip_names) */
         snprintf(cmd, sizeof cmd, "unzip -p '%s' META-INF/com/google/android/update-binary 2>/dev/null | head -c 200000 | "
                  "tr -c 'A-Za-z0-9_/.-' '\\n' | grep -a 'by-name/' | sed 's#.*by-name/##' | grep -E '^[A-Za-z0-9_]+$' | sort -u",
@@ -238,6 +242,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
                      "no system partition planned yet", lab, sys_slot >= 0 ? DK.disk[SL[sys_slot].disk].label : "");
         else if (multiboot && is_boot) snprintf(t, sizeof t, "kept as a file for the boot menu (the boot partition is "
                                                 "not touched)");
+        else if (multiboot && zip_legacy_sys) snprintf(t, sizeof t, "written to a partition of its own");
         else if (multiboot) snprintf(t, sizeof t, "not written: %s belongs to the system in boot", w->part);
         else if (w->logical) snprintf(t, sizeof t, "inside super, replacing %s%s %s", target ? target->name : "its",
                                       target ? "'s" : "", w->name);
@@ -262,7 +267,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
                   strstr(t, "unmatched") ? C_AMBER : C_TEXT);
     }
     if (multiboot && !zw_no_where) {
-        for (int i = 0; i < nsl; i++) if (SL[i].role == R_DATA || SL[i].role == R_HOME) {
+        for (int i = 0; i < nsl; i++) if (SL[i].role == R_DATA || SL[i].role == R_HOME || SL[i].role == R_META) {
             rb_human_size(slot_bytes(&SL[i]), a, sizeof a);
             snprintf(t, sizeof t, "also made: its %s, %s, empty", ROLE[SL[i].role], a);
             wrap_text(c, t, F_SMALL, C_MUTED);

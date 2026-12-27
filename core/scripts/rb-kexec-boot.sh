@@ -35,9 +35,18 @@ if [ -e /tmp/rb-keymaster-used ] || [ -e /tmp/rb-wifi-used ]; then
 fi
 say "ok fresh nothing to undo"
 sh /system/bin/rb-cores.sh all   # the next kernel finds every core as at a normal start
-ks=$(u32 8); rs=$(u32 16); ps=$(u32 36); hv=$(u32 40)
-[ "$hv" = 0 ] || fail "boot image header version $hv (only 0 is handled)"
 rm -rf $w; mkdir -p $w
+# A second bootloader in front of the system's own image (rb-img.sh) is not started: RobustBoot does its part, and
+# reads from it which panel the phone has (rb-fdt). Newer headers are turned into the oldest one first.
+. /system/bin/rb-img.sh
+src=$img; loader=""
+if [ "$(img_start "$src")" != 0 ]; then
+    loader=$w/loader; $BB dd if="$src" of=$loader bs=$IMG_BEHIND count=1 2>/dev/null || fail "boot image read"
+    say "ok loader a second bootloader is in front of it: skipped"
+fi
+case $loader$(u32 40) in 0) ;; *) img_plain "$src" $w/plain.img || fail "boot image header version $(u32 40): not handled"; img=$w/plain.img ;; esac
+ks=$(u32 8); rs=$(u32 16); ps=$(u32 36); hv=$(u32 40)
+[ "$hv" = 0 ] || fail "boot image header version $hv (only 0 to 2 are handled)"
 kp=$(( (ks + ps - 1) / ps ))
 $BB dd if="$img" of=$w/kernel bs=$ps skip=1 count=$kp 2>/dev/null && $BB truncate -s $ks $w/kernel || fail "kernel read"
 $BB dd if="$img" of=$w/ramdisk bs=$ps skip=$(( 1 + kp )) count=$(( (rs + ps - 1) / ps )) 2>/dev/null &&
@@ -58,12 +67,12 @@ say "ok unpack $(( $(stat -c %s $w/Image) / 1048576 )) MiB"
 # the running one, which suits kernels of the running one's series.
 [ -s $BOOTFDT ] || fail "the running kernel does not show its device tree"
 rm -f $w/dtb; targs=""
-model=$(/rb/bin/rb-fdt $BOOTFDT $w/kernel $w/dtb 2>$w/fdt.log); rc=$?
+model=$(/rb/bin/rb-fdt $BOOTFDT $w/kernel $w/dtb $loader 2>$w/fdt.log); rc=$?
 if [ $rc = 0 ]; then
     targs=$(echo "$model" | sed -n 2p); model=$(echo "$model" | sed -n 1p)
-    say "ok tree $model"
+    say "ok tree $model"; [ ! -s $w/fdt.log ] || say "ok $(tail -1 $w/fdt.log)"
 else
-    kv=$(sh /system/bin/rb-model.sh --kver "$img" 2>/dev/null); rv=$(uname -r)
+    kv=$(sh /system/bin/rb-model.sh --kver "$src" 2>/dev/null); rv=$(uname -r)
     [ $rc = 2 ] && [ "$(echo "$kv" | cut -d. -f1-2)" = "$(echo "$rv" | cut -d. -f1-2)" ] ||
         fail "no device tree for this phone in it ($(tail -1 $w/fdt.log)); its kernel is $kv"
     cat $BOOTFDT > $w/dtb; say "ok tree the running one (the image has none for this phone)"
@@ -123,8 +132,8 @@ $BB umount /proc/iomem 2>/dev/null; trap - EXIT
 say "ok loaded"
 # When and what: a phone that is back within two minutes did not get it going, and its menu then waits for a choice
 if [ -d $KEEP ]; then
-    nm=$(sed -n 's/^name=//p' "$(dirname "$img")/item" 2>/dev/null)
-    echo "$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null) ${nm:-$(basename "$img")}" > $KEEP/last-start
+    nm=$(sed -n 's/^name=//p' "$(dirname "$src")/item" 2>/dev/null)
+    echo "$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null) ${nm:-$(basename "$src")}" > $KEEP/last-start
 fi
 sync
 say "ok go"

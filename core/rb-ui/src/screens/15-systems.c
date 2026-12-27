@@ -19,7 +19,12 @@ static const char *ROLE_HINT[R_N] = {"the OS itself (an Android super image)", "
 static const int KIND_ROLES[2][5] = {{R_SYSTEM, R_DATA, R_CACHE, R_META, R_OTHER}, {R_ROOT, R_HOME, R_SWAP, R_OTHER, -1}};
 static const char *FSN[3] = {"ext4", "f2fs", "swap"};
 
-typedef struct { int role, disk, src, act, fs, gib; } bi_slot;   /* src: DK index, -1 new; act 0 format, 1 as is */
+typedef struct { int role, disk, src, act, fs, gib, zx; } bi_slot;   /* src: DK index, -1 new; act 0 format, 1 as is;
+                                                                      zx: ZX[zx - 1], one more partition the zip writes */
+/* An Android zip without a super partition may write more than system: vendor to "cust"... Each needs a partition of its
+ * own, as big as its image (zip_need reads them). zip_sdk: the zip's Android version (API level), 0 unknown */
+static struct { char part[32]; uint64_t bytes; } ZX[4];
+static int nzx, zip_sdk;
 static bi_slot SL[8];
 static int nsl;
 static int shrink_part = -1, shrink_gib = 4;   /* one partition shrunk to make room: frees shrink_gib */
@@ -335,9 +340,10 @@ static uint64_t disk_free(int k) {
     if (shrink_part >= 0 && shrink_part < DK.nparts && DK.part[shrink_part].disk == k) f += (uint64_t)shrink_gib << 30;
     return f;
 }
+static uint64_t slot_bytes(const bi_slot *s);
 static uint64_t disk_planned(int k, int skip) {
     uint64_t u = 0;
-    for (int i = 0; i < nsl; i++) if (i != skip && SL[i].src < 0 && SL[i].disk == k) u += (uint64_t)SL[i].gib << 30;
+    for (int i = 0; i < nsl; i++) if (i != skip && SL[i].src < 0 && SL[i].disk == k) u += slot_bytes(&SL[i]);
     return u;
 }
 static uint64_t disk_left(int k, int skip) {
@@ -347,6 +353,7 @@ static uint64_t disk_left(int k, int skip) {
 static uint64_t meta_bytes(void);
 static uint64_t slot_bytes(const bi_slot *s) {
     if (s->src < 0 && s->role == R_META && s->gib == 0) return meta_bytes();   /* metadata: MiB, not GiB */
+    if (s->src < 0 && s->zx > 0 && s->zx <= nzx) return ZX[s->zx - 1].bytes;
     if (s->src < 0) return (uint64_t)s->gib << 30;
     return s->src < DK.nparts ? DK.part[s->src].bytes : 0;
 }
@@ -354,6 +361,7 @@ static int slot_of_part(int idx) {
     for (int i = 0; i < nsl; i++) if (SL[i].src == idx) return i;
     return -1;
 }
+static const char *slot_role(const bi_slot *s) { return s->zx > 0 && s->zx <= nzx ? ZX[s->zx - 1].part : ROLE[s->role]; }
 static bool has_role(int r) {
     for (int i = 0; i < nsl; i++) if (SL[i].role == r) return true;
     return false;
@@ -368,7 +376,7 @@ static bool slot_super(const bi_slot *s) { return bi_kind == 0 && s->role == R_S
 static void slot_text(const bi_slot *s, char *out, int len) {
     char a[32];
     rb_human_size(slot_bytes(s), a, sizeof a);
-    if (s->src < 0) snprintf(out, len, "new %s %s on the %s", a, slot_super(s) ? "(super)" : FSN[s->fs],
+    if (s->src < 0) snprintf(out, len, "new %s %s on the %s", a, slot_super(s) ? "(super)" : s->zx ? "" : FSN[s->fs],
                              DK.disk[s->disk].label);
     else if (s->act == 1) snprintf(out, len, "%s (%s) as it is", pname(&DK.part[s->src]), a);
     else if (slot_super(s)) snprintf(out, len, "%s (%s), erased for super", pname(&DK.part[s->src]), a);
@@ -382,7 +390,7 @@ static void bi_where(char *out, int len) {
     for (int i = 0; i < nsl; i++) {
         rb_human_size(slot_bytes(&SL[i]), a, sizeof a);
         size_t l = strlen(out);
-        snprintf(out + l, len - l, "%s%s %s", i ? ", " : "", ROLE[SL[i].role], a);
+        snprintf(out + l, len - l, "%s%s %s", i ? ", " : "", slot_role(&SL[i]), a);
     }
 }
 

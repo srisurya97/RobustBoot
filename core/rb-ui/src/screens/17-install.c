@@ -91,6 +91,14 @@ static lv_obj_t *build_install_one(void) {
     if (zk != ZK_OTHER) text(h, zip_os(zk), F_BIG, C_TEXT);   /* which system it is */
     wrap_text(h, need ? how : "RobustBoot cannot tell what this zip installs.", F_SMALL, C_MUTED);
 
+    const char *od = zip_other_device();
+    if (od[0]) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Made for %s; this phone is %s. That can be the name of a whole family: install it "
+                 "only if its maker says it is for this phone too.", od, rb_get("codename", "another"));
+        wrap_text(h, t, F_SMALL, C_AMBER);
+        flag_switch(h, "install it anyway", NULL, &inst_as_dev);
+    }
+
     /* Into */
     lv_obj_t *ic = card(s);
     text(ic, "install into", F_BIG, C_TEXT);
@@ -291,7 +299,7 @@ static lv_obj_t *build_inst_review(void) {
         size_t l = strlen(t);
         snprintf(t + l, sizeof t - l, ". Not a critical or do-not-touch partition.");
         char w[64];
-        snprintf(w, sizeof w, "partition: %s", ROLE[SL[i].role]);
+        snprintf(w, sizeof w, "partition: %s", slot_role(&SL[i]));
         checkpoint(c, SL[i].src >= 0 && SL[i].act == 0 ? 0 : 1, w, t);
     }
     /* 3. the shrink */

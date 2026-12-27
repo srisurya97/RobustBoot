@@ -204,6 +204,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ -s $w/update-binary ] || ! $BB unzip -l "$z" 2>/dev/null | grep -q ' payload\.bin$' ||
         fail "this ROM is made for phones with A/B slots (payload.bin); this phone has none. Look for the A-only version of it"
     [ -s $w/update-binary ] || fail "not an installer zip (no update-binary)"
+    device_check "$z"
     chmod 755 $w/update-binary
     say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
     b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img /tmp/rb-keep-recovery.img
@@ -325,11 +326,26 @@ flush_checked() {   # errors before
     [ $_fe = 0 ] && say "ok all of it is written" || say "ok note: the storage reported an error (see the log)"
     return $_fe
 }
+# A zip's script may allow certain phones only. One made for a whole family names the family ("mi89x7"), not this phone:
+# whoever installs it decides (RB_AS_DEVICE=1, the install screen's switch); the installer then finds that name.
+device_check() {   # zip: stops here, before anything is written, not halfway in the zip's own installer
+    AS_DEV=$(zip_other_device "$1" | head -1)
+    [ -n "$AS_DEV" ] || return 0
+    [ "$RB_AS_DEVICE" = 1 ] || fail "this zip is made for $(zip_other_device "$1" | tr '\n' ' ')and this phone is $(getprop ro.product.device). If its maker says it is for this phone too, turn on \"install it anyway\". Nothing was changed"
+    say "ok made for $AS_DEV, installed on $(getprop ro.product.device) as you chose"
+}
+props_as() {   # the phone's name for the installer, and back
+    [ -n "$AS_DEV" ] || return 0
+    [ -n "$OWN_DEV" ] || { OWN_DEV=$(getprop ro.product.device); OWN_BLD=$(getprop ro.build.product); }
+    if [ "$1" = zip ]; then setprop ro.product.device $AS_DEV; setprop ro.build.product $AS_DEV
+    else setprop ro.product.device "$OWN_DEV"; setprop ro.build.product "$OWN_BLD"; AS_DEV=""; fi
+}
 run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir, in a namespace where by-name is it
     mkfifo $w/pipe; _ioe=$(io_errors)
     umount_guard $w/bin; mounts_keep
     updater_reader $w/pipe &
     reader=$!
+    props_as zip
     if [ -n "$2" ]; then
         for bd in /dev/block/bootdevice/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name; do
             [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && fail "$bd is a folder of its own: the installer would see the real partitions"
@@ -367,6 +383,7 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         mounts_restore
     fi
     wait $reader
+    props_as phone
     rm -f $w/pipe
     flush_checked $_ioe || { [ $_r = 0 ] && _r=5; }
     return $_r

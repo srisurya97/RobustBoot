@@ -2,6 +2,22 @@ RobustBoot: what changed, version by version, newest first.
 Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
 
 
+Next version (not released)
+---------------------------
+New
+- Android zips without a super partition install as a new system too: every partition the zip writes (system, vendor on
+  cust) and its metadata get a partition of their own, as big as the zip needs.
+- Boot images with a second bootloader (lk2nd) in front: RobustBoot finds the system's own image behind it, and tells it
+  the phone's panel and touch controller as that bootloader would.
+- Boot images of header version 1 and 2, and lz4 ramdisks.
+- A zip made for another phone name is stopped before anything is written, with a switch to install it anyway: some zips
+  carry the name of a whole phone family.
+Fixed
+- "/metadata (oem) does not mount ... nothing was erased" when wiping internal storage after Android was switched off hard.
+- A zip was refused for "a raw device path" that was only a word inside Android's own installer program.
+- Installing into the phone's own partitions says so when the phone has no partition the zip writes.
+
+
 0.7.2 (2026-12-27), Linux 7.4 and Linux 4.19
 --------------------------------------------
 Changed

@@ -4,10 +4,6 @@ ITEMS=/cache/robustboot/items
 MADE=/cache/robustboot/made   # the partitions RobustBoot made, one name a line
 SET=/cache/robustboot/settings.conf
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
-img_bytes() {   # a header v0 boot image's real length (header + kernel + ramdisk + second, page aligned)
-    ks=$(u32 $1 8); rs=$(u32 $1 16); ss=$(u32 $1 24); ps=$(u32 $1 36)
-    echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps + (ss + ps - 1) / ps * ps ))
-}
 # The command line is in two header fields: cmdline (512 bytes at 64: the first 511 characters) and extra_cmdline
 # (1024 bytes at 608: the rest). Both are read; but santoni's bootloader passes only the first, so RobustBoot's own
 # is built short (make-recovery) and img_set_cmdline refuses anything longer than 511.
