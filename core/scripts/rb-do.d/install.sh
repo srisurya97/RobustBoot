@@ -204,6 +204,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     [ -s $w/update-binary ] || ! $BB unzip -l "$z" 2>/dev/null | grep -q ' payload\.bin$' ||
         fail "this ROM is made for phones with A/B slots (payload.bin); this phone has none. Look for the A-only version of it"
     [ -s $w/update-binary ] || fail "not an installer zip (no update-binary)"
+    device_check "$z"
     chmod 755 $w/update-binary
     say "ok update-binary, $(( $(stat -c %s $w/update-binary) / 1024 )) KiB"
     b=$(dev_of boot); rm -f /tmp/rb-keep-boot.img /tmp/rb-keep-recovery.img
@@ -224,6 +225,8 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         write_verify $ITEMS/$id/boot.img $b
         say "ok boot holds it while the installer runs"
     fi
+    case " $RB_FORMAT " in *" userdata:f2fs-android "*)
+        k_=$(zip_data_fs "$z"); [ "$k_" != ext4 ] || { RB_FORMAT=$(echo "$RB_FORMAT" | sed 's/userdata:f2fs-android/userdata:ext4/'); say "ok its data: ext4, as its fstab says"; } ;; esac
     pre_format
     say "step Running it"
     say "watch $(disk_of $BYNAME/boot)"
@@ -291,6 +294,16 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     fi
     install_finish "installed"
 }
+data_kind() {   # fstab: what to format /data as: the first kind it lists, as Android's own first start would
+    case $(awk '$1 !~ /^#/ && $2 == "/data" {print $3; exit}' "$1") in ext4) echo ext4 ;; f2fs) echo f2fs-android ;; esac
+}
+zip_data_fs() {   # an Android zip without a super partition: the same, from its boot image; nothing when it does not say
+    $BB unzip -l "$1" 2>/dev/null | grep -q ' system\.transfer\.list$' || return 0
+    _zk=/tmp/rb-zkind; rm -rf $_zk; mkdir -p $_zk/x
+    $BB unzip -p "$1" boot.img > $_zk/boot 2>/dev/null
+    ( ST=/dev/null; [ -s $_zk/boot ] && img_plain $_zk/boot $_zk/plain && _zl=$(ramdisk_fstab $_zk/plain $_zk/x) && data_kind $_zk/x/$_zl ) 2>>$LOG
+    rm -rf $_zk
+}
 pre_format() {   # RB_FORMAT: name:fs ..., like TWRP's wipe before an install (chosen on the install screen)
     for spec in $RB_FORMAT; do
         fd=$(dev_of ${spec%%:*}) || fail "no partition ${spec%%:*}"; guard $fd
@@ -306,6 +319,7 @@ install_finish() {   # message: the install screen's options afterwards (RB_WIPE
 }
 
 # The installer's messages (fd 3): ui_print lines become steps, progress / set_progress become "progress <percent>"
+# A line without a word in it (letters drawn with | and _) goes to the log only.
 # (edify: progress <part of the bar> <seconds> starts a new part; set_progress <0..1> is how far into that part)
 fake_byname() {   # $w/by-name: the phone's partition links, for the installer to see changed ones
     f=$w/by-name; mkdir -p $f
@@ -325,11 +339,26 @@ flush_checked() {   # errors before
     [ $_fe = 0 ] && say "ok all of it is written" || say "ok note: the storage reported an error (see the log)"
     return $_fe
 }
+# A zip's script may allow certain phones only. One made for a whole family names the family ("mi89x7"), not this phone:
+# whoever installs it decides (RB_AS_DEVICE=1, the install screen's switch); the installer then finds that name.
+device_check() {   # zip: stops here, before anything is written, not halfway in the zip's own installer
+    AS_DEV=$(zip_other_device "$1" | head -1)
+    [ -n "$AS_DEV" ] || return 0
+    [ "$RB_AS_DEVICE" = 1 ] || fail "this zip is made for $(zip_other_device "$1" | tr '\n' ' ')and this phone is $(getprop ro.product.device). If its maker says it is for this phone too, turn on \"install it anyway\". Nothing was changed"
+    say "ok made for $AS_DEV, installed on $(getprop ro.product.device) as you chose"
+}
+props_as() {   # the phone's name for the installer, and back
+    [ -n "$AS_DEV" ] || return 0
+    [ -n "$OWN_DEV" ] || { OWN_DEV=$(getprop ro.product.device); OWN_BLD=$(getprop ro.build.product); }
+    if [ "$1" = zip ]; then setprop ro.product.device $AS_DEV; setprop ro.build.product $AS_DEV
+    else setprop ro.product.device "$OWN_DEV"; setprop ro.build.product "$OWN_BLD"; AS_DEV=""; fi
+}
 run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir, in a namespace where by-name is it
     mkfifo $w/pipe; _ioe=$(io_errors)
     umount_guard $w/bin; mounts_keep
     updater_reader $w/pipe &
     reader=$!
+    props_as zip
     if [ -n "$2" ]; then
         for bd in /dev/block/bootdevice/by-name /dev/block/platform/*/by-name /dev/block/platform/*/*/by-name; do
             [ -d "$bd" ] && [ "$(readlink -f $bd)" != "$(readlink -f $BYNAME)" ] && fail "$bd is a folder of its own: the installer would see the real partitions"
@@ -367,6 +396,7 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
         mounts_restore
     fi
     wait $reader
+    props_as phone
     rm -f $w/pipe
     flush_checked $_ioe || { [ $_r = 0 ] && _r=5; }
     return $_r
@@ -414,7 +444,7 @@ updater_reader() {
         function pct(p) { p = int(cur * 100); if (p > 100) p = 100; if (p != last) { print "progress " p >> st; fflush(st); last = p } }
         { print "updater: " $0 >> lg; fflush(lg)
           a = $0; sub(/^ */, "", a); sub(/^[^ ]* ?/, "", a)
-          if ($1 == "ui_print" && a ~ /[^ ]/) { print "ok " a >> st; fflush(st) }
+          if ($1 == "ui_print" && a ~ /[[:alnum:]][[:alnum:]]|[^ -~]/) { print "ok " a >> st; fflush(st) }
           else if ($1 == "progress") { base += seg; seg = $2 + 0; cur = base; pct() }
           else if ($1 == "set_progress") { cur = base + seg * ($2 + 0); pct() } }' < "$1"
 }

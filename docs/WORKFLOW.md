@@ -32,6 +32,7 @@ git switch robustboot-mainline-7.4 && git pull --ff-only
 tools/check-devices.sh                          # must say ALL OK
 tools/host/build.sh mainline                    # -> ../build/family/robustboot-mi8937-mainline-dev.img
 tools/sim/run.sh <image> xiaomi/santoni         # 0 failed; also xiaomi/ugg
+SIM_ROM=<zip> tools/sim/run.sh <image> xiaomi/santoni rom    # a real Android zip without a super partition
 #   try it on a phone (BRINGUP.md, "Flash")
 git commit && git push
 ```

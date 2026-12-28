@@ -6,7 +6,7 @@ encrypted_by() {   # partition: a system's metadata encryption has it (its key i
         u=$(sed -n 's/^uses=//p' $it); case ",$u," in *",$1:data,"*) ;; *) continue ;; esac
         mp=$(echo "$u" | tr ',' '\n' | sed -n 's/:meta$//p' | head -1); [ -n "$mp" ] || continue
         md=$(dev_of $mp) || continue; tm=/tmp/rb-meta.$$; mkdir -p $tm
-        if mount -t ext4 -o ro $md $tm 2>/dev/null; then
+        if mount -t ext4 -o ro,noload $md $tm 2>/dev/null; then
             [ -e $tm/vold/metadata_encryption/key ] && k=1 || k=""
             umount $tm
             [ -n "$k" ] && { echo "$1 is encrypted by $(sed -n 's/^name=//p' $it) (its key is in $mp): it opens with Unlock in Storage. Its files are safe."; rmdir $tm; return; }

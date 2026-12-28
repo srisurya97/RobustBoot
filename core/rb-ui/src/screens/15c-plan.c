@@ -14,7 +14,7 @@ static void slot_new(lv_event_t *e) {
     for (int k = 0; k < 5 && KIND_ROLES[bi_kind][k] >= 0; k++)
         if (!has_role(KIND_ROLES[bi_kind][k])) { r = KIND_ROLES[bi_kind][k]; break; }
     uint64_t left = disk_left(bi_disk, -1) >> 30;
-    ST = (bi_slot){r, bi_disk, src, 0, r == R_SWAP ? 2 : 0, (int)(left < 4 ? left : 4)};
+    ST = (bi_slot){r, bi_disk, src, 0, r == R_SWAP ? 2 : 0, (int)(left < 4 ? left : 4), 0};
     lv_async_call(go_now, (void *)(intptr_t)SCR_BI_SLOT);
 }
 
@@ -22,7 +22,7 @@ static void slot_new(lv_event_t *e) {
  * Android zip: system = the op list's total + 10% (whole GiB), userdata 4 GiB. Other zips: root = 1.5 x the
  * unpacked size, home 2 GiB. When the disk has too little free room, the largest partition that may be shrunk gives
  * the difference (it keeps at least 1 GiB). */
-typedef struct { int kind, n, role[3], gib[3], shrink, shrink_gib; } suggestion;
+typedef struct { int kind, n, role[8], gib[8], zx[8], shrink, shrink_gib; } suggestion;
 static uint64_t zip_need(char *how, int hl, uint64_t *sysp);
 
 /* Android's metadata partition (the /data encryption key): its size from the catalogue (os-types.conf), else 16 MiB */
@@ -32,6 +32,25 @@ static uint64_t meta_bytes(void) {
     int n = rb_ostypes(&T);
     uint32_t m = ZK_ANDROID >= 0 && ZK_ANDROID < n ? T[ZK_ANDROID].meta_mib : 0;
     return (uint64_t)(m ? m : 16) << 20;
+}
+/* Where new partitions go, all of them together (rb-do.sh part_apply): into the disk's largest free space, or right after a
+ * partition that is made smaller. The room there is, without the alignment; after < 0: the largest free space. */
+static uint64_t room_free(int k, int after) {
+    uint64_t best = 0;
+    for (int i = 0; i < DK.nparts; i++) {
+        if (DK.part[i].disk != k || !DK.part[i].gap) continue;
+        if (after >= 0) { if (i == after + 1) best = DK.part[i].bytes; }
+        else if (DK.part[i].bytes > best) best = DK.part[i].bytes;
+    }
+    return best > (1u << 20) ? best - (1u << 20) : 0;
+}
+/* how many partitions the plan makes beyond what the disk's table can still name (0: enough entries) */
+static int entries_short(int k) {
+    if (k < 0 || k >= DK.ndisks || !DK.disk[k].entries) return 0;
+    int n = 0;
+    for (int i = 0; i < DK.nparts; i++) n += DK.part[i].disk == k && !DK.part[i].gap && !(don_manual && whole_set(i));
+    for (int i = 0; i < nsl; i++) n += SL[i].src < 0 && SL[i].disk == k;
+    return n > DK.disk[k].entries ? n - DK.disk[k].entries : 0;
 }
 static bool suggest_any;   /* Room: the new partitions planned even when no one partition gives the room */
 static bool suggest_with(suggestion *g, int data_gib) {
@@ -52,6 +71,8 @@ static bool suggest_with(suggestion *g, int data_gib) {
         g->role[0] = R_SYSTEM; g->gib[0] = (int)((zip_legacy_sys + G - 1) / G);   /* a fixed size: exactly that */
         g->role[1] = R_DATA;   g->gib[1] = data_gib ? data_gib : 2;
         g->n = 2;
+        for (int i = 0; i < nzx; i++) { g->role[g->n] = R_OTHER; g->zx[g->n++] = i + 1; }   /* ZX: vendor... */
+        if (zip_sdk >= 29) g->role[g->n++] = R_META;   /* since Android 10 there is /metadata */
     } else if (zip_kind(0) == ZK_LINUX) {   /* one partition: the image, and room for the user's files */
         g->kind = 1;
         g->role[0] = R_ROOT; g->gib[0] = (int)((need + G - 1) / G) + data_gib;
@@ -65,14 +86,13 @@ static bool suggest_with(suggestion *g, int data_gib) {
     }
     int total = 0;
     for (int i = 0; i < g->n; i++) total += g->gib[i];
-    uint64_t gaps = 0;
-    for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
     uint64_t want = (uint64_t)total * G;
     for (int i = 0; i < g->n; i++) if (g->role[i] == R_META && !g->gib[i]) want += meta_bytes() + (1u << 20);
-    int deficit = (int)(want > gaps ? (want - gaps + G - 1) / G : 0);
-    if (deficit && add_force == -1) return false;   /* free space only, and it is not enough */
-    if (deficit) {
-        int best = -1;
+    for (int i = 0; i < g->n; i++) if (g->zx[i]) want += ZX[g->zx[i] - 1].bytes + (1u << 20);
+    bool fits = want <= room_free(bi_disk, -1);
+    if (!fits && add_force == -1) return false;   /* free space only, and it is not enough */
+    if (!fits) {
+        int best = -1, best_gib = 0;
         for (int i = 0; i < DK.nparts; i++) {
             const rb_dpart *p = &DK.part[i];
             if (add_force >= 0 && i != add_force) continue;
@@ -83,26 +103,32 @@ static bool suggest_with(suggestion *g, int data_gib) {
                 sys_of_other |= r && !strcmp(r, "sys");
             }
             char w[200];
-            uint64_t mn = keep_min(p, keep_ok(p, w, sizeof w));
+            uint64_t mn = keep_min(p, keep_ok(p, w, sizeof w)), at = room_free(bi_disk, i);
+            int deficit = want > at ? (int)((want - at + G - 1) / G) : 1;
             if (sys_of_other || p->bytes < mn || (int)((p->bytes - mn) >> 30) < deficit) continue;
-            if (best < 0 || p->bytes > DK.part[best].bytes) best = i;
+            if (best < 0 || p->bytes > DK.part[best].bytes) { best = i; best_gib = deficit; }
         }
         if (best < 0) { if (suggest_any) { g->shrink = -1; return true; } return false; }
         g->shrink = best;
-        g->shrink_gib = deficit;
+        g->shrink_gib = best_gib;
     }
     return true;
 }
 
-/* userdata 4 GiB if it fits, else the 2 GiB minimum; how much was needed is kept for the "does not fit" message */
+/* userdata 4 GiB if the free space holds it, else 3 or 2 there; only then room is taken from a partition (4, else the 2 GiB minimum); how much was needed is kept for the "does not fit" message */
 static int suggest_need_gib;
 static int add_data_gib;   /* the userdata (home) size the user chose in Install's Room step; 0: the planner's */
 static bool suggest(suggestion *g) {
     if (add_data_gib > 0) return suggest_with(g, add_data_gib);
+    if (add_force == -2) {   /* nothing is taken from another system while the free space holds a smaller one */
+        bool in_free = false;
+        add_force = -1;
+        for (int d = 3; d >= 2 && !in_free && !suggest_with(g, 4); d--) in_free = suggest_with(g, d);
+        add_force = -2;
+        if (in_free) return true;
+    }
     if (suggest_with(g, 4)) {   /* one partition for all of it: free space too small for another system goes to it as well */
-        uint64_t gaps = 0;
-        for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
-        int rest = (int)(gaps >> 30) - g->gib[0];
+        int rest = (int)(room_free(bi_disk, -1) >> 30) - g->gib[0];
         if (g->n == 1 && g->shrink < 0 && rest > 0 && rest < 4) g->gib[0] += rest;
         return true;
     }
@@ -154,13 +180,12 @@ static void plan_from_zip(void) {
     const rb_entry *e = chosen("zip");
     snprintf(plan_zip, sizeof plan_zip, "%s", e ? e->name : "the zip");
     bi_kind = g.kind;
-    for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i]};
+    for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i], g.zx[i]};
     shrink_part = g.shrink;
     if (plan_use_existing()) {   /* partitions there already: used, and the new ones may fit in free space now */
-        uint64_t want = 0, gaps = 0;
+        uint64_t want = 0;
         for (int i = 0; i < nsl; i++) if (SL[i].src < 0) want += slot_bytes(&SL[i]) + (1u << 20);
-        for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
-        if (want <= gaps) g.shrink = shrink_part = -1;
+        if (want <= room_free(bi_disk, -1)) g.shrink = shrink_part = -1;
     }
     if (g.shrink >= 0) {
         char w[200];
@@ -184,7 +209,7 @@ static void part_actions(lv_obj_t *parent) {
         text(ac, t, F_BIG, C_TEXT);
         int sl = slot_of_part(bi_part);
         if (sl >= 0) {
-            snprintf(t, sizeof t, "planned as %s", ROLE[SL[sl].role]);
+            snprintf(t, sizeof t, "planned as %s", slot_role(&SL[sl]));
             lv_obj_t *eb = button(ac, t, C_CARD2, C_TEXT, 64);
             lv_obj_add_event_cb(eb, slot_open, LV_EVENT_CLICKED, (void *)(intptr_t)sl);
         } else if (bi_part != shrink_part) {
@@ -209,17 +234,17 @@ static void part_actions(lv_obj_t *parent) {
             }
             if (shrink_gib > maxg) shrink_gib = maxg;
             /* how much to shrink: what the new partitions still need beyond the free space, and the most it gives */
-            uint64_t gaps = 0, newb = 0;
-            for (int j = 0; j < DK.nparts; j++) if (DK.part[j].disk == p->disk && DK.part[j].gap) gaps += DK.part[j].bytes;
+            uint64_t gaps = room_free(p->disk, -1), newb = 0;   /* the free space they can go into: the largest, or the one after it */
             for (int j = 0; j < nsl; j++)
                 if (SL[j].src < 0 && SL[j].disk == p->disk) newb += slot_bytes(&SL[j]) + (1ull << 20);   /* + alignment */
+            if (newb > gaps) gaps = room_free(p->disk, bi_part);
             int need_gib = newb > gaps ? (int)((newb - gaps + (1ull << 30) - 1) >> 30) : 0;
             char nb_[32], gb_[32], km_[32];
             rb_human_size(newb, nb_, sizeof nb_);
             rb_human_size(gaps, gb_, sizeof gb_);
             rb_human_size(kmin, km_, sizeof km_);
             if (need_gib > 0)
-                snprintf(t, sizeof t, "Needed: at least %d GiB. The new partitions take %s and the disk has %s free.",
+                snprintf(t, sizeof t, "Needed: at least %d GiB. The new partitions take %s; free right after it: %s.",
                          need_gib, nb_, gb_);
             else if (newb)
                 snprintf(t, sizeof t, "Needed: nothing. The %s free already holds the new partitions (%s).", gb_, nb_);
@@ -341,7 +366,7 @@ static void parts_pick_cards(lv_obj_t *lc, const char *title) {
         snprintf(fsd, sizeof fsd, "%s%s", fs, meta ? ", encrypted" : "");
         int sl = slot_of_part(i);
         if (lk) snprintf(t, sizeof t, LV_SYMBOL_CLOSE " %s", lk);
-        else if (sl >= 0) snprintf(t, sizeof t, "planned: %s", ROLE[SL[sl].role]);
+        else if (sl >= 0) snprintf(t, sizeof t, "planned: %s", slot_role(&SL[sl]));
         else if (user) snprintf(t, sizeof t, "%s, used by %s", fsd, user);
         else snprintf(t, sizeof t, "%s, %s", fsd, p->dev);
         wrap_text(col, t, F_SMALL, lk ? C_MUTED : sl >= 0 ? C_AMBER : user ? C_ACCENT : C_MUTED);
@@ -409,7 +434,7 @@ static lv_obj_t *build_bi_disk(void) {
         here++;
         lv_obj_t *r = list_row(row(pc, 16));
         dot(r, C_ACCENT);
-        lv_obj_set_width(text(r, ROLE[SL[i].role], F_ROW, C_TEXT), 140);
+        lv_obj_set_width(text(r, slot_role(&SL[i]), F_ROW, C_TEXT), 140);
         slot_text(&SL[i], t, sizeof t);
         lv_obj_t *w = wrap_text(r, t, F_SMALL, C_TEXT);
         lv_obj_set_flex_grow(w, 1);
@@ -563,6 +588,37 @@ static lv_obj_t *build_bi_slot(void) {
 /* What the zip queued in Install needs, read from the zip itself (read-only, on the phone): an Android zip's
  * dynamic_partitions_op_list sizes every system partition it creates (the zip decides those sizes); *sys gets that
  * total. Any other zip: its unpacked size. 0 when it cannot be read (previews). */
+/* The size a block image needs: the highest block any command of its transfer list touches */
+static uint64_t zip_image_bytes(const char *zip, const char *list) {
+    char cmd[800], line[64];
+    snprintf(cmd, sizeof cmd, "unzip -p '%s' '%s' 2>/dev/null | awk 'NR>4 {for (f = 2; f <= NF; "
+             "f++) if ($f ~ /^[0-9]+,[0-9,]+$/) {n = split($f, a, \",\"); for (i = 3; i <= n; i += 2) if (a[i] + 0 > m)"
+             " m = a[i] + 0}} END {print m + 0}'", zip, list);
+    FILE *f = popen(cmd, "r");
+    unsigned long long blk = 0;
+    if (f && fgets(line, sizeof line, f)) sscanf(line, "%llu", &blk);
+    if (f) pclose(f);
+    return blk * 4096;
+}
+/* ZX: what such a zip writes besides system, from its script: block_image_update("/dev/block/.../cust",
+ * package_extract_file("vendor.transfer.list"), ...) */
+static void zip_more_parts(const char *zip) {
+    char cmd[400], l[600], rom[64];
+    zip_rom(rom, sizeof rom, &zip_sdk);
+    snprintf(cmd, sizeof cmd, "unzip -p '%s' META-INF/com/google/android/updater-script 2>/dev/null", zip);
+    FILE *f = popen(cmd, "r");
+    static const char BIO[] = "block_image_update(\"", PEF[] = "package_extract_file(\"";
+    while (f && fgets(l, sizeof l, f) && nzx < 4) {
+        char dev[96], list[64], *p = strstr(l, BIO), *q = p ? strstr(p, PEF) : NULL, *b;
+        if (!q || sscanf(p + strlen(BIO), "%95[^\"]", dev) != 1 || sscanf(q + strlen(PEF), "%63[A-Za-z0-9_.-]", list) != 1) continue;
+        if (!(b = strstr(dev, "by-name/")) || !strcmp(b += 8, "system") || !b[0] || strlen(b) > 31) continue;
+        uint64_t n = zip_image_bytes(zip, list);
+        if (!n) continue;
+        snprintf(ZX[nzx].part, sizeof ZX[0].part, "%s", b);
+        ZX[nzx++].bytes = n;
+    }
+    if (f) pclose(f);
+}
 static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
     how[0] = 0;
     if (sysp) *sysp = 0;
@@ -588,6 +644,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
     }
     uint64_t sys = 0;
     zip_legacy_sys = 0;
+    nzx = zip_sdk = 0;
     int parts = 0;
     if (rb_ostype_of_name(e->name) >= 0) {   /* a set of .tar.xz archives in this folder: their unpacked size */
         snprintf(cmd, sizeof cmd, "cd '%s' && for f in ubports-*.tar.xz '%s'; do [ -f \"$f\" ] && /rb/bin/xz --robot -l \"$f\"; done "
@@ -630,18 +687,15 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp) {
         /* an older Android zip: system as a block image. The partition it expects reaches the highest block any
          * command of its transfer list touches (erase, new, zero, move...: ranges "n,a,b,c,d", ends b, d...);
          * line 2 counts only the blocks written, less than that */
-        snprintf(cmd, sizeof cmd, "unzip -p '%s' system.transfer.list 2>/dev/null | awk 'NR>4 {for (f = 2; f <= NF; "
-                 "f++) if ($f ~ /^[0-9]+,[0-9,]+$/) {n = split($f, a, \",\"); for (i = 3; i <= n; i += 2) if (a[i] + 0 > m)"
-                 " m = a[i] + 0}} END {print m + 0}'", path);
-        f = popen(cmd, "r");
-        unsigned long long blk = 0;
-        if (f && fgets(line, sizeof line, f)) sscanf(line, "%llu", &blk);
-        if (f) pclose(f);
-        if (blk) {
-            zip_legacy_sys = blk * 4096;
-            need = zip_legacy_sys + (2ull << 30);
-            rb_human_size(zip_legacy_sys, sb, sizeof sb);
-            snprintf(how, hl, "an Android system of %s (one image); its userdata needs at least 2 GiB", sb);
+        uint64_t img = zip_image_bytes(path, "system.transfer.list");
+        if (img) {
+            zip_legacy_sys = img;
+            zip_more_parts(path);
+            for (int i = 0; i < nzx; i++) img += ZX[i].bytes;
+            need = img + (2ull << 30);
+            rb_human_size(img, sb, sizeof sb);
+            snprintf(how, hl, nzx ? "an Android system of %s, without a super partition; its userdata needs at least 2 GiB" :
+                     "an Android system of %s (one image); its userdata needs at least 2 GiB", sb);
         }
     }
     last_legacy = zip_legacy_sys;

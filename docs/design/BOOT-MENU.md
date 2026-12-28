@@ -40,6 +40,7 @@ A system in the menu is a folder: no system and no partition is assumed.
 | Kind | Recognised by | Shown as | Partitions of its own |
 |---|---|---|---|
 | Android | `dynamic_partitions_op_list` in the zip | the ROM's name | system, data, metadata |
+| Android without a super partition | `system.transfer.list` in the zip | the ROM's name | system, data, every other partition its updater-script writes, metadata since Android 10 |
 | Sailfish OS | `hybris-boot.img` in the zip | after installing: the name and version in its `os-release` | system, data |
 | Ubuntu Touch | the file name, `device-*.tar.xz` | Ubuntu Touch | system, data |
 | Linux | `rootfs.img` in the zip | the name in the zip's own `os-release` | one |
@@ -52,6 +53,17 @@ A system in the menu is a folder: no system and no partition is assumed.
 
 After the installer RobustBoot writes the item's partition into that `root=` and into `/etc/fstab`, and grows the file system to fill it. Installing over another
 system replaces it: everything in it is erased, and the screen says so.
+
+**An Android zip without a super partition** writes to partitions by name (`system`, vendor often to `cust`), and its fstab mounts
+those names. The new system's partitions carry names of the same length or shorter (`cus2` for `cust`), so RobustBoot puts them
+into the fstab in place: in a second archive behind the boot ramdisk, and in vendor's own `/etc/fstab.*`. All of this is checked
+before the partition table is touched.
+- **A second bootloader** (lk2nd) may lie at the start of its boot image, with the system's own image 512 KiB behind it. The item
+  keeps both. RobustBoot starts the system's image itself and reads the panel table in that bootloader's device trees: `rb-fdt` puts
+  the phone's real panel into the system's tree and switches its touch controller on, as that bootloader would.
+- **A zip for another phone name** is stopped before anything is written, unless "install it anyway" is on; then the installer
+  finds the name it asks for, and only while it runs.
+- **Not possible yet**: updating such a system in place. Installing the newer zip as a new system works.
 
 ## Starting a system
 `core/scripts/rb-kexec-boot.sh` loads the system's kernel, ramdisk and its own device tree for this phone into memory and jumps

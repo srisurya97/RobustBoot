@@ -178,6 +178,8 @@ static void inst_plan_make(inst_plan *P, int target) {
         for (int i = 0; i < nzw; i++) {   /* each image it writes must fit its partition */
             if (zw_off[i] || ZW[i].logical || ZW[i].files || !ZW[i].bytes) continue;
             uint64_t pb = part_bytes_of(ZW[i].part);
+            if (!pb) { P->ok = false; snprintf(P->why, sizeof P->why, "The zip writes %s, and this phone has no such partition "
+                                               "now: install it as a new system.", ZW[i].part); }
             if (pb && ZW[i].bytes > pb) { P->ok = false; snprintf(P->why, sizeof P->why, "%s's image is %llu MiB; the "
                                           "partition holds %llu MiB.", ZW[i].name, (unsigned long long)(ZW[i].bytes / MB),
                                           (unsigned long long)(pb / MB)); }
@@ -277,7 +279,7 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
     FILE *f = fopen("/tmp/rb-plan.txt", "w");
     if (!f) return false;
     char nm[48] = "";
-    if (P->zk == ZK_LINUX) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
+    if (P->zk == ZK_LINUX || (P->zk == ZK_ANDROID && !zk_updates(P->zk, inst_target))) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
     fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, b->id, nm[0] ? nm : b->name);
     if (P->bootpart) fprintf(f, "bootpart=1\n");
     if (P->zk == ZK_UT) {   /* install-sysimg: system made fresh (ext4); data kept only when it is ext4 already */
@@ -351,7 +353,7 @@ static void fit_card(lv_obj_t *s) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Repartitioning: %s's partitions do not fit the zip. Removed:", b->name);
         size_t l = strlen(t);
         for (int i = 0; i < IP.ndels; i++) l += snprintf(t + l, sizeof t - l, " %s", IP.dels[i]);
-        snprintf(t + l, sizeof t - l, ". Made in their space: system %llu MiB%s, data the rest.",
+        snprintf(t + l, sizeof t - l, ". Made in their space and the free space beside it: system %llu MiB%s, data the rest.",
                  (unsigned long long)(IP.new_sys >> 20), IP.new_meta ? ", metadata 64 MiB" : "");
         wrap_text(c, t, F_SMALL, C_AMBER);
         fit_bar(c, "all of it", IP.need_tot, IP.room_tot, col);
@@ -381,8 +383,9 @@ static void fit_card(lv_obj_t *s) {
                      : "Another ROM than %s: it seldom starts with that one's data.", b->name);
         else sub[0] = 0;
         /* on at first when the zip needs it (another filesystem there than the zip expects); the user may turn it off */
-        if (!inst_fmt_set) { if (sub[0]) inst_fmt_data = true; inst_fmt_set = true; }
-        flag_switch(c, t, sub[0] ? sub : NULL, &inst_fmt_data);
+        if (!inst_fmt_set) { if (sub[0]) { inst_fmt_data = true; lv_async_call(go_now, (void *)(intptr_t)current); } inst_fmt_set = true; }
+        lv_obj_t *r = flag_switch(c, t, sub[0] ? sub : NULL, &inst_fmt_data);
+        lv_obj_add_event_cb(lv_obj_get_child(r, -1), zw_toggle_redraw, LV_EVENT_VALUE_CHANGED, NULL);
     }
     if (IP.own) {   /* TWRP's way, for this system alone: its partitions removed and made again for the zip */
         snprintf(t, sizeof t, "remake %s's partitions for this zip", b->name);
@@ -427,11 +430,20 @@ static bool part_exists(const char *name) {
     for (int i = 0; i < DK.nparts; i++) if (!strcmp(DK.part[i].name, name)) return true;
     return false;
 }
+/* The name of an item's own partition for one the zip names (cust -> cus2): no longer than that name, which it replaces
+ * in the fstab in place */
+static void zpart_name(const char *part, int n, char *out, size_t len) {
+    char num[8];
+    int d = snprintf(num, sizeof num, "%d", n), k = (int)strlen(part) - d;
+    snprintf(out, len, "%.*s%s", k > 0 ? k : 0, part, num);
+}
 static int plan_num(void) {
-    char a[16], b[16], c[16];
+    char a[16], b[16], c[16], x[40];
     for (int n = 2; n < 100; n++) {
         snprintf(a, sizeof a, "super%d", n); snprintf(b, sizeof b, "data%d", n); snprintf(c, sizeof c, "md%d", n);
-        if (!part_exists(a) && !part_exists(b) && !part_exists(c)) return n;
+        bool more = false;
+        for (int i = 0; i < nzx; i++) { zpart_name(ZX[i].part, n, x, sizeof x); more |= part_exists(x); }
+        if (!more && !part_exists(a) && !part_exists(b) && !part_exists(c)) return n;
     }
     return 99;
 }
@@ -455,6 +467,7 @@ static void plan_item_id(char *id, size_t len) {
     }
 }
 static const char *plan_fs(const bi_slot *sl) {
+    if (sl->zx) return "none";                                   /* the zip writes an image */
     switch (sl->role) {
     case R_SYSTEM: return "none";                               /* super: the installer writes its own layout */
     case R_DATA: return sl->fs == 1 ? "f2fs-android" : "ext4";   /* Android's data: encryption and quotas on */
@@ -522,8 +535,9 @@ static bool plan_write(const char *zip, char *err, size_t el) {
         const bi_slot *sl = &SL[i];
         if (i < RB_MAX_SLOTS_PW) snm[i][0] = 0;
         if (sl->src < 0) {
-            char nm[24];
-            switch (sl->role) {
+            char nm[40];
+            if (sl->zx) zpart_name(ZX[sl->zx - 1].part, n, nm, sizeof nm);
+            else switch (sl->role) {
             case R_SYSTEM: snprintf(nm, sizeof nm, "super%d", n); break;
             case R_DATA: snprintf(nm, sizeof nm, "data%d", n); break;
             case R_META: snprintf(nm, sizeof nm, "md%d", n); break;
@@ -567,6 +581,8 @@ static bool plan_write(const char *zip, char *err, size_t el) {
             if (zw_off[i] || ZW[i].logical || !strcmp(ZW[i].part, "boot")) continue;
             bool data = !strcmp(ZW[i].part, "userdata") || !strcmp(ZW[i].part, "data");
             int sl = data ? datl : sysl;
+            for (int k = 0; k < nsl && k < RB_MAX_SLOTS_PW; k++)
+                if (SL[k].zx && !strcmp(ZX[SL[k].zx - 1].part, ZW[i].part)) sl = k;
             if (sl < 0) { fclose(f); snprintf(err, el, "The zip writes %s: plan a %s partition for it.", ZW[i].part,
                                               data ? "data" : "system"); return false; }
             fprintf(f, "map=%s %s\n", ZW[i].part, snm[sl]);
@@ -606,7 +622,7 @@ static void rev_go(void) {
     char how[200];
     uint64_t sys = 0;
     zip_need(how, sizeof how, &sys);
-    snprintf(cmd, sizeof cmd, "%sRB_REBOOT=%d sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt", qe, inst_reboot,
+    snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_REBOOT=%d sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt", qe, inst_as_dev, inst_reboot,
              sys ? "install-item" : zip_kind(0) == ZK_UT ? "install-sysimg" : "install-zip");
     op_start(SCR_BOOT, cmd);
     finish_info(nid, bi_name);

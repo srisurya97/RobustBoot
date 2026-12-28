@@ -23,8 +23,6 @@ ext4_check() {
     [ -z "$_f" ] && echo "$_o" | grep -q "^Padding at end of inode bitmap is not set" || return 1
     say "ok $(basename "$1"): checked; only the inode bitmap's end padding is unset (made by Android's make_ext4fs: harmless)"
 }
-put32() { printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $(($3 & 255)) $((($3 >> 8) & 255)) $((($3 >> 16) & 255)) $((($3 >> 24) & 255)))" |
-    $BB dd of=$1 bs=1 seek=$2 conv=notrunc 2>/dev/null; }
 fstab_dev() {   # fstab mountpoint -> the by-name partition mounted there ("" if none or not by name)
     awk -v m="$2" '$1 !~ /^#/ && $2 == m {print $1; exit}' "$1" | sed -n 's#^/dev/block/\(.*/\)\{0,1\}by-name/##p'
 }
@@ -59,7 +57,7 @@ ramdisk_fstab() {   # boot image, dir: its first-stage fstab (fstab.<androidboot
     _hw=$(img_cmdline $1 | tr ' ' '\n' | sed -n 's/^androidboot.hardware=//p')
     ramdisk_of $1 $2/rd.cpio
     _fs=""
-    for _c in fstab.${_hw:-none} $( (cd $2 && $BB cpio -t < rd.cpio 2>/dev/null) | grep -E '^(first_stage_ramdisk/)?fstab\.' ); do
+    for _c in fstab.${_hw:-none} $( (cd $2 && $BB cpio -t < rd.cpio 2>/dev/null) | grep -E '^(first_stage_ramdisk/|system/etc/)?fstab\.' ); do
         ( cd $2 && $BB cpio -i -d "$_c" < rd.cpio 2>/dev/null )
         [ -s $2/$_c ] && { _fs=$_c; break; }
     done
@@ -127,6 +125,8 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     # partition; its ramdisk gets the patched fstab as a second cpio archive (the kernel unpacks both, the later
     # file wins), so the original ramdisk stays byte for byte
     _bi=$1; _bo=$2; _bw=/tmp/rb-ibuild; rm -rf $_bw; mkdir -p $_bw/x
+    _bs0=$(img_start $_bi); img_head $_bi $_bs0
+    case "$_bs0:$I_hv" in 0:[12]|$IMG_BEHIND:*) img_plain $_bi $_bw/plain || fail "its boot image is not one RobustBoot can read"; _bi=$_bw/plain ;; esac
     _bks=$(u32 $_bi 8); _brs=$(u32 $_bi 16); _bss=$(u32 $_bi 24); _bps=$(u32 $_bi 36)
     [ "$_bss" = 0 ] || fail "the boot image has a second stage: not handled"
     _bkp=$(( (_bks + _bps - 1) / _bps ))
@@ -136,7 +136,7 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     $BB dd if=$_bi bs=$_bps skip=$((1 + _bkp)) count=$(( (_brs + _bps - 1) / _bps )) 2>/dev/null | $BB dd bs=1048576 count=$_brs iflag=count_bytes,fullblock 2>/dev/null > $_bw/rd
     # the overlay in the original's compression (the kernel takes mixed ones too, but keep it plain)
     ( cd $_bw/x && echo $_bf | $BB cpio -o -H newc 2>/dev/null | $BB gzip -9 > ../over.gz )
-    _bpad=$(( (4 - _brs % 4) % 4 ))
+    _bpad=$(( (4 - _brs % 4) % 4 + $(rd_gap $_bw/rd) ))
     { cat $_bw/rd; $BB head -c $_bpad /dev/zero; cat $_bw/over.gz; } > $_bw/rd2
     _bnrs=$(stat -c %s $_bw/rd2)
     { $BB head -c $((_bps + _bkp * _bps)) $_bi; cat $_bw/rd2; $BB head -c $(( (_bps - _bnrs % _bps) % _bps )) /dev/zero; } > $_bo
@@ -146,6 +146,7 @@ item_boot_build() {   # in out super data meta: the zip's boot image, for the it
     img_set_opt $_bo androidboot.super_partition $3
     $BB dd if=$_bo bs=$_bps skip=$((1 + _bkp)) count=$(( (_bnrs + _bps - 1) / _bps )) 2>/dev/null | $BB dd bs=1048576 count=$_brs iflag=count_bytes,fullblock 2>/dev/null | cmp -s - $_bw/rd ||
         fail "the item's ramdisk does not start with the original"
+    [ $_bs0 = 0 ] || { { $BB dd if=$1 bs=$IMG_BEHIND count=1 2>/dev/null; cat $_bo; } > $_bw/both && mv $_bw/both $_bo; }   # its second bootloader
     rm -rf $_bw
 }
 dm_release() {   # unmount and remove every device-mapper device (TWRP's map of the super partition, a failed run's)
@@ -179,6 +180,7 @@ op_install_item() {
     [ -d $ITEMS/$id ] && [ "$RB_REPLACE" != 1 ] && fail "a boot item $id exists already"
 
     say "step Reading the zip"
+    device_check "$z"
     w=/tmp/rb-item; rm -rf $w; mkdir -p $w
     for f in META-INF/com/google/android/update-binary unsparse_super_empty.img dynamic_partitions_op_list boot.img; do
         $BB unzip -p "$z" $f > $w/$(basename $f) 2>>$LOG
@@ -227,7 +229,7 @@ op_install_item() {
     # whatever the result: the installer's mappings and the windows go, the phone's own super is mapped again
     for n in $($RBLP dm-list | awk '{print $1}'); do run $RBLP dm-remove $n; done
     losetup -d $L0; [ -n "$L1" ] && losetup -d $L1
-    run $RBLP map $(dev_of system) || say "ok (the phone's own system could not be mapped again)"
+    run $RBLP map $(dev_of system) || echo "no system of the phone's own to map again" >> $LOG
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     [ -s $w/boot.out ] || fail "the installer wrote no boot image"
     say "ok installed into $sp"

@@ -76,8 +76,10 @@ entry_args() {   # disk number new-number [first last]: sgdisk's words that writ
 kernel_add() {   # disk number name: the kernel hears of this entry; its place is checked against the table, its name linked
     case $1 in *[0-9]) _kb=${1}p$2 ;; *) _kb=$1$2 ;; esac
     [ -e /sys/class/block/$_kb ] || run $B/partx -a --nr $2 /dev/block/$1
-    for _ki in 1 2 3 4 5 6 7 8 9 10; do [ -b /dev/block/$_kb ] && break; sleep 0.5; done
-    [ -b /dev/block/$_kb ] || fail "no device $_kb"
+    # the node must be this entry's: one that had the number before may still be there for a moment
+    _kd=$(tr ':' ' ' < /sys/class/block/$_kb/dev 2>/dev/null); _kd=$(printf '%x %x' $_kd)
+    for _ki in 1 2 3 4 5 6 7 8 9 10; do [ "$($BB stat -L -c '%t %T' /dev/block/$_kb 2>/dev/null)" = "$_kd" ] && break; sleep 0.5; done
+    [ -b /dev/block/$_kb ] && [ "$($BB stat -L -c '%t %T' /dev/block/$_kb)" = "$_kd" ] || fail "no device $_kb"
     _ks=$($SGD -i $2 /dev/block/$1 | sed -n 's/^First sector: \([0-9]*\).*/\1/p') _kz=$($SGD -i $2 /dev/block/$1 | sed -n 's/^Partition size: \([0-9]*\).*/\1/p')
     [ "$(cat /sys/class/block/$_kb/start)" = "$_ks" ] && [ "$(cat /sys/class/block/$_kb/size)" = "$_kz" ] ||
         fail "the kernel sees $_kb at another place than the table"
@@ -97,7 +99,10 @@ fs_format() {   # device fs: none = only the first MiB zeroed (no stale filesyst
 meta_check() {
     _md=$(dev_of oem) && [ -n "$(fs_of $_md)" ] && ! grep -q " /metadata " /proc/mounts || return 0
     _mm=/tmp/rb-meta.$$; mkdir -p $_mm
-    run mount -t $(fs_of $_md) -o ro $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
+    # not replaying its journal: the partition is read-only in the kernel, and a system that stopped halfway leaves one
+    # to replay ("Read-only file system": ugg, 2026-12-27)
+    case $(fs_of $_md) in ext4) _mo=ro,noload ;; f2fs) _mo=ro,norecovery ;; *) _mo=ro ;; esac
+    run mount -t $(fs_of $_md) -o $_mo $_md $_mm || { rmdir $_mm; fail "/metadata (oem) does not mount, and it holds the data's key: nothing was erased"; }
     run umount $_mm; rmdir $_mm
 }
 remove_meta_key() {   # /metadata's vold key folder (userdata's encryption key), as a factory reset does
@@ -153,14 +158,18 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
     gpt_save $dk $dsnap
     dargs=""; for n in $dnums $moved; do dargs="$dargs -d $n"; done
     gpt_write $dk $dsnap "$dnums $moved" $dargs $margs
-    n=$((dmax - $(echo $dnums $moved | wc -w)))
+    n=$(($(awk '$2 !~ /^0+$/' /tmp/rb-gpt.after | wc -l) - $(echo $moved | wc -w)))   # those in use
     for x in $mnew; do   # a moved one: the same 128 bytes under its new number
         r_=${x#*:}
         [ "$(sed -n "${x%%:*}p" /tmp/rb-gpt.after | cut -d' ' -f2)" = "$(sed -n "${r_%%:*}p" /tmp/rb-gpt.before | cut -d' ' -f2)" ] ||
             fail "${x##*:} changed as it moved in the table (saved table: $dsnap)"
     done
     for dno in $dnums $moved; do run $B/partx -d --nr $dno $dk; done
-    for dn in $dels; do rm -f $BYNAME/$dn; [ -f $MADE ] && sed -i "/^$dn\$/d" $MADE; done
+    for dn in $dels; do
+        rm -f $BYNAME/$dn; [ -f $MADE ] && sed -i "/^$dn\$/d" $MADE
+        sh /system/bin/rb-saved.sh drop $dn   # files kept in it are gone with it: Storage does not list them
+        [ ! -f /tmp/rb-osdata ] || sed -i "/^$dn|/d" /tmp/rb-osdata
+    done
     for x in $mnew; do kernel_add $disk ${x%%:*} ${x##*:}; done
     [ -z "$mnew" ] || say "ok moved up in the table, not on the disk:$(for x in $mnew; do printf ' %s' ${x##*:}; done)"
     say "ok removed:$(for dn in $dels; do printf ' %s' $dn; done); the other $n entries unchanged; saved $dsnap"
@@ -400,6 +409,7 @@ op_part_delete() {   # name: one partition out of the table, its space left unal
     disk=$(disk_of $d)
     say "step Removing $pn"
     part_delete $disk "" $pn
+    [ -z "$mnew" ] || { end=""; reopen_moved; }
     say "done $pn is gone; its space is unallocated"
 }
 

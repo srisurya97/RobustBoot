@@ -4,10 +4,6 @@ ITEMS=/cache/robustboot/items
 MADE=/cache/robustboot/made   # the partitions RobustBoot made, one name a line
 SET=/cache/robustboot/settings.conf
 u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
-img_bytes() {   # a header v0 boot image's real length (header + kernel + ramdisk + second, page aligned)
-    ks=$(u32 $1 8); rs=$(u32 $1 16); ss=$(u32 $1 24); ps=$(u32 $1 36)
-    echo $(( ps + (ks + ps - 1) / ps * ps + (rs + ps - 1) / ps * ps + (ss + ps - 1) / ps * ps ))
-}
 # The command line is in two header fields: cmdline (512 bytes at 64: the first 511 characters) and extra_cmdline
 # (1024 bytes at 608: the rest). Both are read; but santoni's bootloader passes only the first, so RobustBoot's own
 # is built short (make-recovery) and img_set_cmdline refuses anything longer than 511.
@@ -54,7 +50,7 @@ rb_self_to_boot() {   # $b: boot
     [ "$(stat -c %s /tmp/rb-self.img)" -le "$(size_of $b)" ] || fail "RobustBoot is bigger than boot: nothing written"
     say "ok from the recovery partition, marked for boot"
     say "step Writing boot"
-    write_verify /tmp/rb-self.img $b
+    write_verify /tmp/rb-self.img $b; rm -f /tmp/rb-self.img
     say "ok written and read back"
 }
 op_rb_install_boot() {
@@ -139,7 +135,7 @@ op_rb_install_recovery() {
     [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
     say "ok RobustBoot from boot, without the boot marker"
     say "step Writing recovery"
-    write_verify /tmp/rb-rec.img $r
+    write_verify /tmp/rb-rec.img $r; rm -f /tmp/rb-rec.img
     say "ok written and read back"
     say "done RobustBoot is the recovery too (Volume Up + Power)"
 }

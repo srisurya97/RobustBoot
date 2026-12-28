@@ -42,7 +42,7 @@ int rb_storage_load(rb_storage *out, int max) {
         rb_storage *s = &out[n];
         char fs_shown[16] = "";
         memset(s, 0, sizeof *s);
-        if (sscanf(v, "%31[^|]|%255[^|]|%11[^|]|%15[^|]", s->name, s->path, s->kind, fs_shown) < 3) continue;
+        if (sscanf(v, "%95[^|]|%255[^|]|%11[^|]|%15[^|]", s->name, s->path, s->kind, fs_shown) < 3) continue;
         struct stat st;
         /* "data": all of userdata. Before a system has made its folder there, internal storage is just that */
         if (!strcmp(s->kind, "data") && (stat("/data/media/0", &st) || (find_mount(s), !s->mounted))) continue;
@@ -137,6 +137,13 @@ bool rb_dev_mount(const char *dev, char *mnt, size_t len) {
     return on;
 }
 
+/* upper lies directly on lower: an encrypted partition is mounted through a mapping (dm-N) of it */
+static bool lies_on(const char *upper, const char *lower) {
+    const char *u = strrchr(upper, '/'), *l = strrchr(lower, '/');
+    char p[300];
+    snprintf(p, sizeof p, "/sys/class/block/%.100s/holders/%.100s", l ? l + 1 : lower, u ? u + 1 : upper);
+    return !access(p, F_OK);
+}
 int rb_part_probe(const char *byname, const char *part, rb_part_info *o) {
     memset(o, 0, sizeof *o);
     char link[256], real[PATH_MAX];
@@ -148,9 +155,9 @@ int rb_part_probe(const char *byname, const char *part, rb_part_info *o) {
     if (!f) return 0;
     char dev[256], mnt[256], fs[32], line[640], rd[PATH_MAX];
     while (fgets(line, sizeof line, f))
-        if (sscanf(line, "%255s %255s %31s", dev, mnt, fs) == 3 && realpath(dev, rd) && !strcmp(rd, real)) {
+        if (sscanf(line, "%255s %255s %31s", dev, mnt, fs) == 3 && realpath(dev, rd) && (!strcmp(rd, real) || lies_on(rd, real))) {
             snprintf(o->mnt, sizeof o->mnt, "%s", mnt);
-            if (!o->fs[0]) snprintf(o->fs, sizeof o->fs, "%s", fs);
+            if (!o->fs[0]) snprintf(o->fs, sizeof o->fs, "%s", strcmp(rd, real) ? "encrypted" : fs);   /* its own blocks are no file system */
             break;
         }
     fclose(f);

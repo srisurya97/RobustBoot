@@ -53,7 +53,7 @@ static void choice_row_as_is(lv_obj_t *parent, bool on, const char *title, const
 
 static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *target);
 /* An install's options: set from Settings each time a zip is chosen, changeable for this one install */
-static bool inst_keep_boot = true, inst_wipe, inst_reboot;
+static bool inst_keep_boot = true, inst_wipe, inst_reboot, inst_as_dev;   /* as_dev: a zip for another phone name */
 /* what a package installs: an index into the system-type catalogue (os-types.conf); ZK_OTHER: none of them */
 #define ZK_OTHER (-1)
 static int ZK_ANDROID = -9, ZK_HYBRIS = -9, ZK_UT = -9, ZK_LINUX = -9;
@@ -100,6 +100,27 @@ static void zip_rom(char *rom, size_t len, int *sdk) {
     }
     snprintf(rom, len, "%s", r);
     *sdk = s;
+}
+/* The phones the zip's own script allows, when this one is not among them ("" else): rb-img.sh reads it, as rb-do.sh does */
+static const char *zip_other_device(void) {
+    static char last[600], d[120];
+    char path[600], cmd[800], l[64];
+    if (!live || sel_entry < 0 || sel_entry >= nent) return "";
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    if (!strcmp(path, last)) return d;
+    snprintf(last, sizeof last, "%s", path);
+    d[0] = 0;
+    inst_as_dev = false;   /* chosen anew for every zip */
+    if (strchr(path, '\'')) return d;
+    snprintf(cmd, sizeof cmd, "BB=/rb/bin/busybox; . /system/bin/rb-img.sh; zip_other_device '%s'", path);
+    FILE *f = popen(cmd, "r");
+    while (f && fgets(l, sizeof l, f)) {
+        l[strcspn(l, "\n")] = 0;
+        size_t n = strlen(d);
+        snprintf(d + n, sizeof d - n, "%s%s", n ? ", " : "", l);
+    }
+    if (f) pclose(f);
+    return d;
 }
 static int rom_vs(int i) {
     char rom[64], have[64], id[24];
@@ -165,8 +186,8 @@ static void install_go(void) {
         if (!zk_updates(IP.zk, inst_target) && IP.zk == ZK_ANDROID) shell_name(nm, sizeof nm);   /* another ROM: its name too */
         if (inst_fmt_data && IP.data[0])
             snprintf(fmt, sizeof fmt, "%s:%s", IP.data, IP.datafs[0] ? IP.datafs : IP.zk == ZK_ANDROID ? "f2fs-android" : "ext4");
-        snprintf(cmd, sizeof cmd, "%sRB_ITEM_ID='%s' RB_ITEM_NAME='%s' RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d "
-                 "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, b->id, nm, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
+        snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_ITEM_ID='%s' RB_ITEM_NAME='%s' RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d "
+                 "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, inst_as_dev, b->id, nm, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
         sh_arg(cmd, sizeof cmd, path);
         op_start(SCR_HOME, cmd);
         finish_info(b->id, nm[0] ? nm : b->name);
@@ -175,10 +196,12 @@ static void install_go(void) {
     /* its own partitions: updated (data kept), replaced (formatted), or repartitioned for the zip */
     if (!inst_plan_write(&IP, b, path)) return;
     /* formatting its data first is in the plan (use= ... f2fs-android), from the fit card's switch */
-    snprintf(cmd, sizeof cmd, "%sRB_WIPE_CACHE=%d RB_REBOOT=%d RB_REPLACE=1 sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt",
-             qe, inst_wipe, inst_reboot, IP.cmd);
+    snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_WIPE_CACHE=%d RB_REBOOT=%d RB_REPLACE=1 sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt",
+             qe, inst_as_dev, inst_wipe, inst_reboot, IP.cmd);
     op_start(SCR_HOME, cmd);
-    finish_info(b->id, b->name);
+    char nm[48] = "";
+    if (IP.zk == ZK_LINUX || (IP.zk == ZK_ANDROID && !zk_updates(IP.zk, inst_target))) shell_name(nm, sizeof nm);
+    finish_info(b->id, nm[0] ? nm : b->name);
 }
 
 
@@ -197,8 +220,8 @@ static void install_phone_go(void) {
     snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
     zip_skipped(skip, sizeof skip);
     shell_name(nm, sizeof nm);
-    snprintf(cmd, sizeof cmd, "%sRB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=1 RB_ITEM_NAME='%s' RB_WIPE_CACHE=%d "
-             "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, skip, inst_fmt_data ? "userdata:f2fs-android" : "",
+    snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=1 RB_ITEM_NAME='%s' RB_WIPE_CACHE=%d "
+             "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, inst_as_dev, skip, inst_fmt_data ? "userdata:f2fs-android" : "",
              nm[0] ? nm : "Android", inst_wipe, inst_reboot);
     sh_arg(cmd, sizeof cmd, path);
     op_start(SCR_HOME, cmd);

@@ -12,7 +12,7 @@
 #define RB_MAX_DISKS 4
 #define RB_MAX_DPARTS 96
 
-typedef struct { char dev[16], label[24]; uint64_t bytes; } rb_disk;
+typedef struct { char dev[16], label[24]; uint64_t bytes; int entries; } rb_disk;   /* entries: how many partitions its table can name; 0: not known */
 typedef struct { int disk; char dev[20], name[40], fs[16]; uint64_t start, bytes; bool gap; } rb_dpart;
 
 typedef struct {

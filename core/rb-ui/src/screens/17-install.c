@@ -41,11 +41,15 @@ static lv_obj_t *into_row(lv_obj_t *c, int val, uint32_t strip, const char *titl
     }
     return col;
 }
-/* a new system: the first disk where the zip fits, when the chosen one has no plan */
+/* a new system: the first disk whose free space holds it, else the first where one partition can give the room */
 static void new_plan_anywhere(void) {
     if (nsl) return;
     int keep = bi_disk;
-    for (int k = 0; k < DK.ndisks && !nsl; k++) { bi_disk = k; add_force = -2; add_replan(); }
+    for (int take = 0; take < 2 && !nsl; take++)
+        for (int k = 0; k < DK.ndisks && !nsl; k++) {
+            bi_disk = k; add_force = -2; add_replan();
+            if (!take && shrink_part >= 0) { nsl = 0; shrink_part = -1; }
+        }
     if (!nsl) { bi_disk = keep; add_replan(); }
 }
 static lv_obj_t *build_install_one(void) {
@@ -91,6 +95,14 @@ static lv_obj_t *build_install_one(void) {
     if (zk != ZK_OTHER) text(h, zip_os(zk), F_BIG, C_TEXT);   /* which system it is */
     wrap_text(h, need ? how : "RobustBoot cannot tell what this zip installs.", F_SMALL, C_MUTED);
 
+    const char *od = zip_other_device();
+    if (od[0]) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Made for %s; this phone is %s. That can be the name of a whole family: install it "
+                 "only if its maker says it is for this phone too.", od, rb_get("codename", "another"));
+        wrap_text(h, t, F_SMALL, C_AMBER);
+        flag_switch(h, "install it anyway", NULL, &inst_as_dev);
+    }
+
     /* Into */
     lv_obj_t *ic = card(s);
     text(ic, "install into", F_BIG, C_TEXT);
@@ -100,7 +112,8 @@ static lv_obj_t *build_install_one(void) {
         inst_plan_make(&IP, i);
         snprintf(t, sizeof t, "%s %s", same ? "update" : "replace", BOOTS[i].name);
         snprintf(how, sizeof how, "%.70s, %s", BOOTS[i].where,
-                 !IP.ok ? "does not fit" : same ? "apps and files kept" : "it is erased");
+                 !IP.ok ? (zk == ZK_OTHER && IP.own ? (zip_legacy_sys ? "delete it first, then a new system takes its place" : "only together with its own zip") : "does not fit") : !same ? "it is erased" :
+                 i == inst_into && inst_fmt_data && IP.data[0] && !IP.repart ? "apps and files erased" : "apps and files kept");
         into_row(ic, i, item_color(i), t, how, !IP.ok ? C_MUTED : same ? C_MUTED : C_RED, IP.ok);
     }
     if (phone) {
@@ -111,14 +124,15 @@ static lv_obj_t *build_install_one(void) {
         into_row(ic, INTO_PHONE, 0, "the phone's own partitions", how, phone_fits ? C_MUTED : C_RED, phone_fits);
     }
     {
-        bool on = inst_into == INTO_NEW;
-        if (on && nsl) {
+        bool on = inst_into == INTO_NEW, short_ = on && nsl && don_manual && !don_layout(bi_disk);   /* the Room step was left half done */
+        if (short_) snprintf(how, sizeof how, "the room chosen on the %s is not enough yet", DK.disk[bi_disk].label);
+        else if (on && nsl) {
             char w[200];
             bi_where(w, sizeof w);
             snprintf(how, sizeof how, "on the %s: %s%s", DK.disk[bi_disk].label, w,
                      shrink_part >= 0 ? " (space taken from a partition)" : "");
         } else snprintf(how, sizeof how, on ? "no disk has room for it" : "on partitions of its own");
-        lv_obj_t *col = into_row(ic, INTO_NEW, 0, "a new system", how, on && !nsl ? C_RED : C_MUTED, need > 0);
+        lv_obj_t *col = into_row(ic, INTO_NEW, 0, "a new system", how, on && (!nsl || short_) ? C_RED : C_MUTED, need > 0);
         (void)col;
         const char *lock = on ? android_lock() : NULL;
         if (lock) {
@@ -142,7 +156,7 @@ static lv_obj_t *build_install_one(void) {
         ok = phone_fits;
         zip_writes_card(s, false, NULL);
     } else {
-        ok = nsl > 0;
+        ok = nsl > 0 && (!don_manual || don_layout(bi_disk));
         zw_no_where = true;
         zip_writes_card(s, true, NULL);
         zw_no_where = false;
@@ -197,7 +211,16 @@ static lv_obj_t *build_install_one(void) {
     flag_switch(o, "restart when done", NULL, &inst_reboot);
 
     if (inst_into == INTO_NEW) rev_err = wrap_text(s, "", F_SMALL, C_RED);
-    if (!ok) {
+    int no_entry = inst_into == INTO_NEW && nsl ? entries_short(bi_disk) : 0;
+    if (no_entry) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  The partition table of the %s can name %d partitions, and this system needs %d more than "
+                 "are left. Delete a system or a partition you do not need, or use another disk.", DK.disk[bi_disk].label, DK.disk[bi_disk].entries, no_entry);
+        lv_label_set_text(rev_err, t);
+    }
+    if (no_entry) {
+        lv_obj_t *nb = button(s, LV_SYMBOL_CLOSE "  no room in the partition table", C_CARD, C_MUTED, 84);
+        lv_obj_add_state(nb, LV_STATE_DISABLED);
+    } else if (!ok) {
         lv_obj_t *nb = button(s, LV_SYMBOL_CLOSE "  it does not fit there", C_CARD, C_MUTED, 84);
         lv_obj_add_state(nb, LV_STATE_DISABLED);
     } else
@@ -291,7 +314,7 @@ static lv_obj_t *build_inst_review(void) {
         size_t l = strlen(t);
         snprintf(t + l, sizeof t - l, ". Not a critical or do-not-touch partition.");
         char w[64];
-        snprintf(w, sizeof w, "partition: %s", ROLE[SL[i].role]);
+        snprintf(w, sizeof w, "partition: %s", slot_role(&SL[i]));
         checkpoint(c, SL[i].src >= 0 && SL[i].act == 0 ? 0 : 1, w, t);
     }
     /* 3. the shrink */

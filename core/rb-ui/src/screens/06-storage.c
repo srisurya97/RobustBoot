@@ -14,16 +14,16 @@ static const char *storage_symbol(const char *kind) {
 }
 
 /* Internal storage lives in userdata (mounted at /data): with that partition deleted there is nothing to unlock */
-static bool no_data_part(const rb_storage *st) {
-    if (strcmp(st->kind, "internal")) return false;
+static bool has_userdata(void) {
     if (!live) {
-        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "userdata")) return false;
-        return true;
+        for (int i = 0; i < M->nparts; i++) if (!strcmp(M->parts[i].name, "userdata")) return true;
+        return false;
     }
     char p[160];
     snprintf(p, sizeof p, "%s/userdata", rb_get("byname", "/dev/block/by-name"));
-    return access(p, F_OK) != 0;
+    return access(p, F_OK) == 0;
 }
+static bool no_data_part(const rb_storage *st) { return !strcmp(st->kind, "internal") && !has_userdata(); }
 /* The system that lives in userdata itself (a Linux put there: "userdata:sys" in its entry), NULL if none: there is no
  * internal storage then, and wiping it is wiping that system */
 static const char *sys_on_data(void) {

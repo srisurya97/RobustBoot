@@ -198,13 +198,13 @@ sys_on_data() {   # the system that lives in userdata itself (a Linux put there)
         [ -f "$_it" ] && sed -n 's/^uses=//p' $_it | tr ',' '\n' | grep -qx "userdata:sys" && { sed -n 's/^name=//p' $_it; return; }
     done
 }
-op_wipe_android() {   # root: /data (tests give another folder)
-    r_=${1:-/data}
+op_wipe_android() {   # root: /data, or where another Android's data is open
+    r_=${1:-/data}; lk_=/tmp/rb-data-locked; case $r_ in /mnt/rbos/*) lk_=$lk_.${r_##*/} ;; esac
     say "title Wipe Android's data"
     [ -n "$1" ] || { so_=$(sys_on_data); [ -z "$so_" ] || fail "$so_ lives in userdata, it is not Android's data. To remove it: Systems, delete. Nothing was wiped"; }
     [ -n "$1" ] || grep -q " /data " /proc/mounts || fail "/data is not open: unlock it first (Storage), or wipe internal storage too"
     if [ -d $r_/unencrypted ]; then   # encrypted files: only when everything that leads to their key is really there
-        grep -q "system's file key" /tmp/rb-data-locked 2>/dev/null && fail "Android's own folders could not be opened: only wiping internal storage too works"
+        grep -q "system's file key" $lk_ 2>/dev/null && fail "Android's own folders could not be opened: only wiping internal storage too works"
         for k_ in unencrypted/key misc/vold/user_keys/ce/0 misc/vold/user_keys/de/0 misc/keystore/persistent.sqlite system/locksettings.db system_de/0/spblob; do
             [ -e $r_/$k_ ] || fail "$k_ is missing: your files could not be opened afterwards. Nothing was wiped"
         done
@@ -219,9 +219,20 @@ op_wipe_android() {   # root: /data (tests give another folder)
     say "ok your files and the screen lock are kept"
     say "done Android starts with its setup; internal storage is as it was"
 }
-op_factory_reset() {
-    say "title Factory reset"; IN_LIST=1; op_wipe_android; op_wipe_cache; IN_LIST=""
-    say "done Android starts with its setup; your files are kept"
+op_factory_reset() {   # [data partition of an Android with partitions of its own]
+    if [ -z "$1" ] || [ "$1" = userdata ]; then r0_="" n0_=Android; say "title Factory reset"
+    else
+        n0_=""
+        for it in $ITEMS/*/item; do
+            [ -f "$it" ] && grep -qx kind=android $it && sed -n 's/^uses=//p' $it | tr ',' '\n' | grep -qx "$1:data" && n0_=$(sed -n 's/^name=//p' $it)
+        done
+        say "title Factory reset of ${n0_:-$1}"
+        [ -n "$n0_" ] || fail "$1 is not the data of an installed Android"
+        r0_=/mnt/rbos/$1
+        grep -q " $r0_ [^ ]* rw" /proc/mounts || fail "the data of $n0_ is not open: open it first (Storage). Nothing was wiped"
+    fi
+    IN_LIST=1; op_wipe_android $r0_; op_wipe_cache; IN_LIST=""
+    say "done $n0_ starts with its setup; your files are kept"
 }
 op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption key removed (a new one is made at boot)
     say "title Wipe internal storage"
@@ -230,9 +241,11 @@ op_wipe_data() {   # factory reset: userdata emptied, its metadata encryption ke
     meta_check   # before anything is erased
     unmount_dev $d
     say "step Formatting userdata"
-    mkfs_on $d f2fs-android || fail "mkfs failed"
-    say "ok f2fs (Android profile: encryption, quotas)"
-    so_=$(sys_on_data); [ -z "$so_" ] || say "ok $so_ was in it and is gone: delete its entry in Systems"
+    so_=$(sys_on_data)
+    # the kind Android had there: a system may not be able to use the other one
+    if [ -z "$so_" ] && [ "$(fs_of $d)" = ext4 ]; then mkfs_on $d ext4 || fail "mkfs failed"; say "ok ext4, as before"
+    else mkfs_on $d f2fs-android || fail "mkfs failed"; say "ok f2fs (Android profile: encryption, quotas)"; fi
+    [ -z "$so_" ] || say "ok $so_ was in it and is gone: delete its entry in Systems"
     say "step Removing its encryption key"; remove_meta_key; say "ok a new key is made at the next Android start"
     say "step Wiping cache"; wipe_cache_keep; say "ok cache (RobustBoot's folder kept)"
     say "step Mounting the new /data"

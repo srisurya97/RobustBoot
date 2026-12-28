@@ -298,7 +298,7 @@ static lv_obj_t *build_part_sheet(void) {
     } else if (p->cls == RB_PART_IDENTITY) {
         wrap_text(d, "This phone's identity: only in Backup " LV_SYMBOL_RIGHT " Advanced.", F_SMALL, C_AMBER);
     } else {
-        bool fs = known && pi.fs[0];
+        bool fs = known && pi.fs[0] && strcmp(pi.fs, "encrypted");
         if (fs) {
             lv_obj_t *r1 = row(d, 12);
             part_action(r1, pi.mnt[0] ? LV_SYMBOL_EJECT " unmount" : LV_SYMBOL_DOWNLOAD " mount", C_TEXT,
