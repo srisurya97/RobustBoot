@@ -104,7 +104,10 @@ static void plan_from_entry(void) {   /* the name and the plan, from the chosen 
     else name_from_file(ENT[sel_entry].name, zk, bi_name, sizeof bi_name);
     add_force = -2;
     add_data_gib = 0;
-    add_replan();
+    nsl = 0;   /* its room: worked out by the screen that shows it (new_plan_anywhere) */
+    shrink_part = -1;
+    don_reset();
+    plan_from_zip_done = false;
 }
 static void add_select(int i) {
     if (i < 0 || i >= npk) return;
@@ -453,13 +456,18 @@ static lv_obj_t *build_add_room(void) {
      * available: what the new system gets on the disk now */
     uint64_t needed = data_slot >= 0 ? fixed + (2ull << 30) : total;
     bool ok = don_manual ? don_layout(bi_disk) : have >= total;
-    rb_human_size(have < total ? have : total, a, sizeof a);
+    uint64_t freeb = 0, could = 0;   /* not enough: all there is, not only the part the planned pieces would fill */
+    for (int i = 0; i < DK.nparts; i++) {
+        if (DK.part[i].disk != bi_disk) continue;
+        if (DK.part[i].gap) { freeb += ok ? room_fill(i) : DK.part[i].bytes; could += DK.part[i].bytes; }
+        else if (don_manual && whole_set(i)) could += DK.part[i].bytes;
+        else if (is_don(i)) could += (uint64_t)don_max_gib(i) << 30;
+    }
+    rb_human_size(ok ? (have < total ? have : total) : could, a, sizeof a);
     rb_human_size(needed, b, sizeof b);
     snprintf(t, sizeof t, "available %s / needed by the zip %s", a, b);
     text(zc, t, F_SMALL, ok ? C_GREEN : C_AMBER);
     /* where it comes from */
-    uint64_t freeb = 0;
-    for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) freeb += room_fill(i);
     if (freeb) {
         rb_human_size(freeb, a, sizeof a);
         snprintf(t, sizeof t, LV_SYMBOL_OK "  %s of free space", a);

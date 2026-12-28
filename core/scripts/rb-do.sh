@@ -267,7 +267,7 @@ fi
 case $cmd in
 flash)   [ $# = 2 ] || fail "usage: flash <image> <partition>"; op_flash "$@" ;;
 format)  [ $# -ge 2 ] || fail "usage: format <partition> <fs> [label]"; op_format "$@" ;;
-wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset ;; everything) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
+wipe)    case $1 in cache) op_wipe_cache ;; data) op_factory_reset "$2" ;; everything) op_wipe_data ;; dalvik) op_wipe_dalvik ;; *) fail "wipe cache, data or dalvik" ;; esac ;;
 backup)  [ $# -ge 2 ] || fail "usage: backup <folder> <partition>..."; op_backup "$@" ;;
 restore) [ $# -ge 2 ] || fail "usage: restore <folder> <partition>..."; op_restore "$@" ;;
 copy-file) [ $# = 2 ] || fail "usage: copy-file <file or folder> <folder>"; op_copy_file "$1" "$2" ;;

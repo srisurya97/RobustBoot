@@ -17,6 +17,17 @@ mount_plain_data() {   # device
     [ "$(mnt_of $1)" = /mnt/rb/userdata ] && run umount /mnt/rb/userdata
     mkdir -p /data; run mount -t $(fs_of $1) -o nosuid,nodev,noatime $1 /data
 }
+unlock_ready() {   # the security chip's way in: what it needs of this kernel
+    why=$(k_unlock_ready) || fail "$why"
+    [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
+    # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
+    echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
+}
+open_plain() {   # partition: another Android's data that is not encrypted, mounted as it is. Not 0: it has to be unlocked
+    _op=$(dev_of $1) && [ -n "$(fs_of $_op)" ] || return 1
+    mkdir -p /mnt/rbos/$1; run mount -t $(fs_of $_op) -o nosuid,nodev,noatime $_op /mnt/rbos/$1 || return 1
+    [ ! -e /mnt/rbos/$1/unencrypted/key ] || { run umount /mnt/rbos/$1; return 1; }   # its files are encrypted one by one
+}
 open_saved() {   # sets end (what userdata is now)
     # files kept from a deleted system: they open with their kept keys, unless a system uses the partition again
     for sp_ in $(sh /system/bin/rb-saved.sh list); do
@@ -29,8 +40,18 @@ open_saved() {   # sets end (what userdata is now)
         else say "ok note: the files kept in $sp_ do not open: $on_"; fi
     done
 }
+reopen_moved() {   # partitions that moved up in the table were closed for it: kept files, and the data of systems that do not encrypt it
+    open_saved      # (encrypted data needs its Keymaster: it opens at RobustBoot's next start)
+    other_androids > /tmp/rb-others
+    while read -r od os_ om nm <&6; do
+        grep -q " /mnt/rbos/$od " /proc/mounts && continue
+        grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null
+        if open_plain $od; then echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; say "ok the data of $nm is open again"; fi
+        mv /tmp/rb-osdata.n /tmp/rb-osdata
+    done 6< /tmp/rb-others
+}
 op_open_saved() {   # only those: no Keymaster, so a system can still start from the menu without a restart first
-    say "title Open kept files"; end="nothing is kept"; open_saved; say "done $end"
+    say "title Open kept files"; end=""; open_saved; say "done ${end:-files that were kept are listed in Storage}"
 }
 op_unlock_data() {
     say "title Unlock data"
@@ -49,12 +70,10 @@ op_unlock_data() {
             if [ -e /data/system/packages.xml ]; then end="/data is mounted: the installed system does not encrypt it"; : > /tmp/rb-data-plain
             else end="/data is mounted (new and not encrypted yet)"; fi
         else bad="the new /data does not mount (see the log)"; fi
+    elif ! dev_of userdata >/dev/null 2>&1; then end="there is no userdata partition"   # every system has its own
     elif ! grep -q " /data " /proc/mounts; then
-        why=$(k_unlock_ready) || fail "$why"
-        [ "$(k_unlock_mode)" = rw ] || { export RB_UNLOCK_RO=1; say "ok read-only on this kernel"; }
+        unlock_ready
         say "step Unlocking with the installed Android's Keymaster"
-        # Keymaster has been used in this boot: rb-kexec-boot.sh then starts systems through a restart (/tmp: gone with it)
-        echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
         if unlock_env mount && grep -q " /data " /proc/mounts; then
             sh /system/bin/rb-saved.sh list | grep -qx userdata && rm -rf /cache/robustboot/open/userdata   # the system there has its own way in
             if [ ! -s /tmp/rb-data-locked ]; then end="/data and its files are unlocked"
@@ -67,9 +86,14 @@ op_unlock_data() {
     while read -r od os_ om nm <&6; do
         grep -q " /mnt/rbos/$od " /proc/mounts && continue
         [ -n "$bad" ] || say "ok $end"
-        say "step Unlocking the data of $nm ($od)"
-        echo "unlock-data $(date +%s)" > /tmp/rb-keymaster-used
         d=$(dev_of $od) || continue
+        if open_plain $od; then
+            say "step Opening the data of $nm ($od)"
+            grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
+            rm -f /tmp/rb-data-locked.$od; end="$nm: its data is open (it does not encrypt it)"; continue
+        fi
+        unlock_ready
+        say "step Unlocking the data of $nm ($od)"
         if RB_OS_SYS=$os_ RB_OS_META=$om RB_OS_DATA=$od unlock_env mount && grep -q " /mnt/rbos/$od " /proc/mounts; then
             grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
             if [ -s /tmp/rb-data-locked.$od ]; then end="$nm: mounted; $(head -1 /tmp/rb-data-locked.$od | cut -d' ' -f2-)"; else end="$nm: its data and files are unlocked"; fi

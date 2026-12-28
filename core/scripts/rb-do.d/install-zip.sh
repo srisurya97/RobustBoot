@@ -79,6 +79,8 @@ android_check() {   # boot image: everything that could stop it later, before an
     _lps=$(android_pairs $_lw/x/$_lf) || exit 1
     names_put $_lw/x/$_lf "$_lps"
     say "ok its fstab ($_lf): $_lps"
+    # /data as its maker made it: the first kind the fstab lists (a kernel may lack what another kind needs)
+    DATA_FS=$(data_kind $_lw/x/$_lf)
     rm -rf $_lw
 }
 legacy_adapt() {   # boot-in boot-out: prints nothing; sets LF (its fstab's name) and LP (the pairs)
@@ -179,7 +181,7 @@ linux_adapt() {   # boot-in boot-out name-in-the-zip partition
     sync; umount $_lm || fail "cannot unmount $4"
 }
 op_install_zip() {
-    plan=$1
+    plan=$1; DATA_FS=""
     [ -r "$plan" ] || fail "no plan $plan"
     z=$(plan_get zip $plan); id=$(plan_get item $plan); nm=$(plan_get name $plan)
     say "title Install $(basename "$z") as ${nm:-$id}"
@@ -218,6 +220,8 @@ op_install_zip() {
             fail "$(basename "$z") is on $to, which this erases: move it to another storage first (Files). Nothing was changed"
     done < $w/maps
     # partitions: made by the plan, or there already
+    [ -z "$DATA_FS" ] || { sed -i "s/^\(new=$dp [0-9]* \)f2fs-android\( data\)/\1$DATA_FS\2/; s/^\(use=$dp data \)f2fs-android\$/\1$DATA_FS/" $plan
+                           say "ok its data: ${DATA_FS%-android}, as its fstab says"; }
     plan_parts $plan
     pre_format
     f=$w/by-name; mkdir -p $f
@@ -243,7 +247,9 @@ op_install_zip() {
     say "step Checking its partitions"
     while read -r from to; do
         [ "$to" = @skip ] && continue
-        grep -qx "$from" $w/names || { say "ok $to: not written by the zip, not checked"; continue; }
+        grep -qx "$from" $w/names || {   # a second name of a partition the zip wrote by its own: checked under that one
+            for n_ in $(awk -v t="$to" '$2 == t {print $1}' $w/maps); do grep -qx "$n_" $w/names && continue 2; done
+            say "ok $to: not written by the zip, not checked"; continue; }
         d=$(dev_of $to); t=$(fs_of $d)
         case $t in
         ext4) ext4_check $d || fail "$to: ext4 check failed" ;;

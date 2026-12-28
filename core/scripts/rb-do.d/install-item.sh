@@ -229,7 +229,7 @@ op_install_item() {
     # whatever the result: the installer's mappings and the windows go, the phone's own super is mapped again
     for n in $($RBLP dm-list | awk '{print $1}'); do run $RBLP dm-remove $n; done
     losetup -d $L0; [ -n "$L1" ] && losetup -d $L1
-    run $RBLP map $(dev_of system) || say "ok (the phone's own system could not be mapped again)"
+    run $RBLP map $(dev_of system) || echo "no system of the phone's own to map again" >> $LOG
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     [ -s $w/boot.out ] || fail "the installer wrote no boot image"
     say "ok installed into $sp"

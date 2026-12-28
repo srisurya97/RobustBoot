@@ -60,7 +60,7 @@ static const char *low_first(char *s) {   /* the job's words begin small, as eve
 }
 static lv_obj_t *build_op(void) {
     char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
-    static char oks[24][200];
+    static char oks[10][200];   /* the newest ten, going round */
     int nok = 0, pct = -1;
     bool can_stop = false, risky = false;
     FILE *f = live ? fopen("/tmp/rb-op.status", "r") : NULL;
@@ -68,7 +68,7 @@ static lv_obj_t *build_op(void) {
         line[strcspn(line, "\n")] = 0;
         if (!strncmp(line, "title ", 6)) snprintf(title, sizeof title, "%s", line + 6);
         else if (!strncmp(line, "step ", 5)) snprintf(step, sizeof step, "%s", line + 5);
-        else if (!strncmp(line, "ok ", 3) && nok < 24) snprintf(oks[nok++], sizeof oks[0], "%s", line + 3);
+        else if (!strncmp(line, "ok ", 3)) snprintf(oks[nok++ % 10], sizeof oks[0], "%s", line + 3);
         else if (!strncmp(line, "fail ", 5)) snprintf(why, sizeof why, "%s", line + 5);
         else if (!strncmp(line, "done ", 5)) snprintf(done, sizeof done, "%s", line + 5);
         else if (!strncmp(line, "progress ", 9)) pct = atoi(line + 9);
@@ -111,12 +111,12 @@ static lv_obj_t *build_op(void) {
     }
     lv_obj_t *c = card(s);
     wrap_text(c, title[0] ? title : "starting", F_BIG, C_TEXT);
-    int first = nok > 10 ? nok - 10 : 0;   /* the newest ten */
+    int first = nok > 10 ? nok - 10 : 0;
     for (int i = first; i < nok; i++) {
         lv_obj_t *r = row(c, 12);
         lv_obj_set_flex_align(r, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
         text(r, LV_SYMBOL_OK, F_ROW, C_GREEN);
-        lv_obj_t *t = wrap_text(r, oks[i], F_SMALL, C_TEXT);
+        lv_obj_t *t = wrap_text(r, oks[i % 10], F_SMALL, C_TEXT);
         lv_obj_set_flex_grow(t, 1);
         lv_obj_set_width(t, 1);
     }
@@ -196,13 +196,18 @@ static lv_obj_t *build_op(void) {
     }
     if (ended && op_was_install && !why[0]) {   /* TWRP's end of an install: wipe the caches, or start it */
         lv_obj_t *r = row(s, 12);
-        lv_obj_t *wb = button(r, LV_SYMBOL_TRASH "  wipe cache/dalvik", C_CARD, C_TEXT, 76);
-        lv_obj_set_flex_grow(wb, 1);
-        lv_obj_add_event_cb(wb, op_wipe_caches_cb, LV_EVENT_CLICKED, NULL);
         load_boots();
         int k = -1;
         for (int i = 0; i < nboots; i++)
             if (!strcmp(BOOTS[i].id, op_new_id) || (k < 0 && !strcmp(BOOTS[i].name, op_new_name))) k = i;
+        bool in_data = false;   /* the caches are those of the Android in /data: not of a system on partitions of its own */
+        nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
+        for (int i = 0; i < nstor; i++) in_data |= !strcmp(STOR[i].kind, "internal") && STOR[i].mounted;
+        if (in_data && (k < 0 || !item_own_parts(BOOTS[k].id))) {
+            lv_obj_t *wb = button(r, LV_SYMBOL_TRASH "  wipe cache/dalvik", C_CARD, C_TEXT, 76);
+            lv_obj_set_flex_grow(wb, 1);
+            lv_obj_add_event_cb(wb, op_wipe_caches_cb, LV_EVENT_CLICKED, NULL);
+        }
         if (k >= 0 && boot_image_of(&BOOTS[k])) {
             lv_obj_t *go = button(r, LV_SYMBOL_PLAY "  start it now", C_CARD, C_GREEN, 76);
             lv_obj_set_flex_grow(go, 1);
@@ -258,6 +263,7 @@ static void bi_delete_go(void) {
     del_data(&BOOTS[sel_boot], dp, sizeof dp, why, sizeof why);
     op_run(SCR_BOOT, "delete-item", BOOTS[sel_boot].id, del_free ? "free" : NULL, dp[0] && !why[0] && del_keep ? "keep" : NULL, NULL);
 }
+static void del_open_cb(lv_event_t *e) { (void)e; op_run(SCR_BI_DELETE, "unlock-data", NULL); }
 static lv_obj_t *build_bi_delete(void) {
     lv_obj_t *s = scroll_screen("delete a system", SCR_BOOT);
     load_boots();
@@ -276,17 +282,23 @@ static lv_obj_t *build_bi_delete(void) {
     }
     lv_obj_t *pc = card(s);
     text(pc, "its partitions", F_ROW, C_TEXT);
-    flag_switch(pc, "free its partitions", "Off: only its entry in the boot menu goes; its partitions stay as they are.", &del_free);
+    lv_obj_t *fs = flag_switch(pc, "free its partitions", "Off: only its entry in the boot menu goes; its partitions stay as they are.", &del_free);
+    lv_obj_add_event_cb(lv_obj_get_child(fs, -1), zw_toggle_redraw, LV_EVENT_VALUE_CHANGED, NULL);   /* the list below says what goes */
     char dp[40], why[120];
     del_data(b, dp, sizeof dp, why, sizeof why);
     bool keep = del_free && dp[0] && !why[0] && del_keep;
-    if (del_free && dp[0] && !why[0])
-        flag_switch(pc, "keep your files", "Photos, downloads and the like stay and open without this system, until the next one is "
+    if (del_free && dp[0] && !why[0]) {
+        lv_obj_t *ks = flag_switch(pc, "keep your files", "Photos, downloads and the like stay and open without this system, until the next one is "
                     "installed. No screen lock protects them any more: whoever holds the phone can read them.", &del_keep);
-    else if (del_free && dp[0]) {
+        lv_obj_add_event_cb(lv_obj_get_child(ks, -1), zw_toggle_redraw, LV_EVENT_VALUE_CHANGED, NULL);
+    } else if (del_free && dp[0]) {
         snprintf(t, sizeof t, "Your files in it will be erased: %s. To keep them, open them first.", why);
         wrap_text(pc, t, F_SMALL, C_AMBER);
-        on_tap(small_button(pc, LV_SYMBOL_EYE_OPEN "  open my files", C_ACCENT), SCR_STORAGE);
+        lv_obj_t *ob = small_button(pc, LV_SYMBOL_EYE_OPEN "  open my files", C_ACCENT);
+        if (strcmp(dp, "userdata")) snprintf(t, sizeof t, "/mnt/rbos/%s/media", dp);
+        else snprintf(t, sizeof t, "/data/media");
+        if (live && access(t, F_OK) == 0) on_tap(ob, SCR_STORAGE);   /* open, its files behind a screen lock: asked for there */
+        else lv_obj_add_event_cb(ob, del_open_cb, LV_EVENT_CLICKED, NULL);
     }
     for (int i = 0; i < DK.nparts; i++) {
         const rb_dpart *p = &DK.part[i];

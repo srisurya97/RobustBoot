@@ -11,7 +11,7 @@ op_delete_item() {   # id [free [keep]]: the boot item goes; with free, its part
     b=$(dev_of boot) && ! is_rb_boot $b && [ "$(sha256sum < $ITEMS/$id/boot.img | cut -d' ' -f1)" = \
         "$(sha_first $b $(stat -c %s $ITEMS/$id/boot.img))" ] &&
         fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
-    fmt="" rm_="" odisk="" kept=""
+    fmt="" rm_="" odisk="" kept="" mnew=""
     # RobustBoot's own store (items, settings, made list, table snapshots) lives on this partition: never emptied
     store=$(blk "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
     if [ "$2" = free ]; then
@@ -68,6 +68,8 @@ op_delete_item() {   # id [free [keep]]: the boot item goes; with free, its part
         set_setting boot_default "$nd"
         [ -n "$nd" ] && say "ok $(sed -n 's/^name=//p' $ITEMS/$nd/item) is the default now"
     fi
+    # the table changed under them: open again, and listed in Storage as a deleted system's
+    [ -z "$kept$mnew" ] || { end=""; reopen_moved; }
     say "done $nm is deleted${kept:+; your files stay in:$kept}${fmt:+; emptied:$fmt}${rm_:+; unallocated now:$rm_}"
 }
 op_delete_snapshot() {

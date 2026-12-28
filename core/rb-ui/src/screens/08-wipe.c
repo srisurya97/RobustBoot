@@ -1,7 +1,38 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Wipe ---------- */
 
-static void wipe_data_go(void) { op_run(SCR_WIPE, "wipe", "data", NULL); }
+/* Factory reset: which Android. Each one with data of its own: the phone's (userdata), and those on partitions of their own */
+typedef struct { char part[40], name[48]; } wipe_target;
+static wipe_target WT[8];
+static int wt_sel;
+static int wipe_targets(void) {
+    int n = 0;
+    const char *v, *b;
+    for (int k = 0; (v = rb_get_n("bootuses", k)) && n < 7; k++) {   /* id|part:role,part:role... */
+        size_t l = strcspn(v, "|");
+        char kind[24] = "", name[48] = "", part[40] = "";
+        for (int i = 0; (b = rb_get_n("bootentry", i)); i++)   /* id|name|kind|... */
+            if (!strncmp(b, v, l + 1)) sscanf(b + l + 1, "%47[^|]|%23[^|]", name, kind);
+        if (!v[l] || strcmp(kind, "android")) continue;
+        for (const char *q = v + l + 1; *q; q += strcspn(q, ","), q += *q == ',') {
+            const char *c = strchr(q, ':');
+            if (c && !strncmp(c + 1, "data", 4) && (!c[5] || c[5] == ',') && c - q < (int)sizeof part)
+                snprintf(part, sizeof part, "%.*s", (int)(c - q), q);
+        }
+        if (!part[0]) continue;
+        snprintf(WT[n].part, sizeof WT[n].part, "%s", part);
+        snprintf(WT[n++].name, sizeof WT[n].name, "%s", name);
+    }
+    bool own = false;
+    for (int i = 0; i < n; i++) own |= !strcmp(WT[i].part, "userdata");
+    if (!own && has_userdata() && !sys_on_data()) {   /* the phone's own, whatever is in it */
+        snprintf(WT[n].part, sizeof WT[n].part, "userdata");
+        snprintf(WT[n++].name, sizeof WT[n].name, "Android in userdata");
+    }
+    if (wt_sel >= n) wt_sel = 0;
+    return n;
+}
+static void wipe_data_go(void) { if (wt_sel < wipe_targets()) op_run(SCR_WIPE, "wipe", "data", WT[wt_sel].part); }
 
 static lv_obj_t *build_wipe(void) {
     lv_obj_t *s = scroll_screen("wipe", SCR_HOME);
@@ -9,13 +40,19 @@ static lv_obj_t *build_wipe(void) {
     text(f, "factory reset", F_BIG, C_TEXT);
     wrap_text(f, "Android's data and cache: apps, accounts, settings. Your files (internal storage), the SD card and the screen lock are kept.",
               F_SMALL, C_MUTED);
-    if (sys_on_data()) {   /* no Android data to reset */
+    int nt = wipe_targets();
+    if (nt > 1) for (int i = 0; i < nt; i++) choice_row(f, i == wt_sel, WT[i].name, WT[i].part, &wt_sel, i, SCR_WIPE);
+    if (!nt && !sys_on_data()) wrap_text(f, "No Android is installed: there is nothing to reset.", F_SMALL, C_AMBER);
+    else if (!nt) {   /* no Android data to reset */
         char t[220];
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s lives in userdata, where Android's data would be: there is nothing to "
                  "reset. To remove it, delete it in Systems.", sys_on_data());
         wrap_text(f, t, F_SMALL, C_AMBER);
         on_tap(button(f, LV_SYMBOL_LIST "  systems", C_CARD2, C_TEXT, 76), SCR_BOOT);
-    } else on_tap(button(f, LV_SYMBOL_TRASH "  factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
+    } else {
+        if (nt == 1) wrap_text(f, WT[0].name, F_ROW, C_TEXT);
+        on_tap(button(f, LV_SYMBOL_TRASH "  factory reset", C_RED, 0xffffff, 80), SCR_WIPE_CONFIRM);
+    }
 
     lv_obj_t *c = card(s);
     text(c, "advanced wipe", F_BIG, C_TEXT);
@@ -69,13 +106,15 @@ static lv_obj_t *build_wipe_adv(void) {
         if (!strcmp(STOR[k].kind, "usb")) usb = STOR[k].mounted;
     }
     bool all = wv[W_INTERNAL];
+    const char *no = has_userdata() ? "needs /data unlocked" : "there is no userdata partition";
     lv_obj_t *c = card(s);
-    wipe_adv_row(c, W_DALVIK, "dalvik / ART cache", in ? "rebuilt at the next start" : "needs /data unlocked", in, all);
+    wipe_adv_row(c, W_DALVIK, "dalvik / ART cache", in ? "rebuilt at the next start" : no, in, all);
     wipe_adv_row(c, W_CACHE, "cache", "RobustBoot's own files are kept", true, all);
-    wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : "needs /data unlocked", in, all);
+    wipe_adv_row(c, W_DATA, "data", in ? "apps, accounts, settings; your files stay" : no, in, all);
     char it[120] = "everything: your files, apps and settings";
     if (sys_on_data()) snprintf(it, sizeof it, LV_SYMBOL_WARNING "  erases %s, which lives there", sys_on_data());
-    wipe_adv_row(c, W_INTERNAL, "internal storage", it, true, false);
+    if (!has_userdata()) snprintf(it, sizeof it, "there is no userdata partition");
+    wipe_adv_row(c, W_INTERNAL, "internal storage", it, has_userdata(), false);
     wipe_adv_row(c, W_SD, "SD card", sd ? "everything on it, backups too" : "not there", sd, false);
     wipe_adv_row(c, W_USB, "USB drive", usb ? "everything on it" : "not there", usb, false);
     slide_do(slide_to(s, "slide to wipe", C_RED), wipe_adv_go);
@@ -85,7 +124,9 @@ static lv_obj_t *build_wipe_adv(void) {
 static lv_obj_t *build_wipe_confirm(void) {
     lv_obj_t *s = build_wipe();
     lv_obj_t *d = sheet_over(s, SCR_WIPE);
-    text(d, "factory reset?", F_HEAD, C_TEXT);
+    char ft[80];
+    snprintf(ft, sizeof ft, "reset %s?", wt_sel < wipe_targets() ? WT[wt_sel].name : "it");
+    wrap_text(d, ft, F_HEAD, C_TEXT);
     text(d, "erased", F_SMALL, C_RED);
     wrap_text(d, "apps, accounts, settings, /cache", F_ROW, C_TEXT);
     text(d, "kept", F_SMALL, C_GREEN);

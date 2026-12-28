@@ -13,7 +13,7 @@
 #define RB_MAX_ENTRIES 200
 
 typedef struct {
-    char name[32];          /* "SD card" */
+    char name[96];          /* "SD card"; a system's own is named after it ("<name> (deleted) storage") */
     char path[256];         /* where its files are, e.g. /sdcard1 */
     char kind[12];          /* internal | sd | usb */
     char fs[16];            /* vfat, ext4 ... ("" when not mounted) */

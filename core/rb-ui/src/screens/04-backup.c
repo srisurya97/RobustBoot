@@ -221,10 +221,12 @@ static lv_obj_t *build_backup(void) {
 
     text(s, "save the new snapshot to", F_SMALL, C_MUTED);
     lv_obj_t *opts = seg_box(s);
-    int dk = backup_storage();
+    int dk = backup_storage(), places = 0;
+    for (int k = 0; k < nstor; k++) places += strcmp(STOR[k].kind, "pc") && strcmp(STOR[k].kind, "data");
     for (int k = 0; k < nstor; k++) {
         const rb_storage *st = &STOR[k];
         if (!strcmp(st->kind, "pc") || !strcmp(st->kind, "data")) continue;
+        if (places > 3 && !st->mounted) continue;   /* no room for the names of those that are not there */
         bool on = k == dk;
         lv_obj_t *b = seg_item(opts, !strcmp(st->kind, "internal") ? "internal" : st->name, on);
         if (!st->mounted) lv_obj_set_style_opa(b, LV_OPA_40, 0);
@@ -362,7 +364,7 @@ static lv_obj_t *build_snapshot(void) {
     bool ok = !strcmp(p->state, "verified");
     chip(chips, ok ? "verified" : p->state, ok ? C_GREEN : C_AMBER);
     char t[160], sz[32];
-    snprintf(t, sizeof t, "%d partitions", p->nparts);
+    snprintf(t, sizeof t, p->nparts == 1 ? "%d partition" : "%d partitions", p->nparts);
     chip(chips, t, C_ACCENT);
     rb_human_size(p->bytes, sz, sizeof sz);
     chip(chips, sz, C_ACCENT);

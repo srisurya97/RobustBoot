@@ -198,7 +198,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
     text(c, "what the zip writes", F_BIG, C_TEXT);
     zip_writes_load();
     if (!nzw) {
-        if (live) wrap_text(c, "Choose a zip first.", F_SMALL, C_MUTED);
+        if (live) wrap_text(c, chosen("zip") ? "The zip's script does not say it in a way RobustBoot can read." : "Choose a zip first.", F_SMALL, C_MUTED);
         return;
     }
     int nlog = 0;
@@ -243,6 +243,7 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         else if (multiboot && is_boot) snprintf(t, sizeof t, "kept as a file for the boot menu (the boot partition is "
                                                 "not touched)");
         else if (multiboot && zip_legacy_sys) snprintf(t, sizeof t, "written to a partition of its own");
+        else if (multiboot && sys_slot >= 0) snprintf(t, sizeof t, "written to a partition of its own");   /* the plan's map= lines: plan_write */
         else if (multiboot) snprintf(t, sizeof t, "not written: %s belongs to the system in boot", w->part);
         else if (w->logical) snprintf(t, sizeof t, "inside super, replacing %s%s %s", target ? target->name : "its",
                                       target ? "'s" : "", w->name);

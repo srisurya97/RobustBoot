@@ -225,6 +225,8 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         write_verify $ITEMS/$id/boot.img $b
         say "ok boot holds it while the installer runs"
     fi
+    case " $RB_FORMAT " in *" userdata:f2fs-android "*)
+        k_=$(zip_data_fs "$z"); [ "$k_" != ext4 ] || { RB_FORMAT=$(echo "$RB_FORMAT" | sed 's/userdata:f2fs-android/userdata:ext4/'); say "ok its data: ext4, as its fstab says"; } ;; esac
     pre_format
     say "step Running it"
     say "watch $(disk_of $BYNAME/boot)"
@@ -292,6 +294,16 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     fi
     install_finish "installed"
 }
+data_kind() {   # fstab: what to format /data as: the first kind it lists, as Android's own first start would
+    case $(awk '$1 !~ /^#/ && $2 == "/data" {print $3; exit}' "$1") in ext4) echo ext4 ;; f2fs) echo f2fs-android ;; esac
+}
+zip_data_fs() {   # an Android zip without a super partition: the same, from its boot image; nothing when it does not say
+    $BB unzip -l "$1" 2>/dev/null | grep -q ' system\.transfer\.list$' || return 0
+    _zk=/tmp/rb-zkind; rm -rf $_zk; mkdir -p $_zk/x
+    $BB unzip -p "$1" boot.img > $_zk/boot 2>/dev/null
+    ( ST=/dev/null; [ -s $_zk/boot ] && img_plain $_zk/boot $_zk/plain && _zl=$(ramdisk_fstab $_zk/plain $_zk/x) && data_kind $_zk/x/$_zl ) 2>>$LOG
+    rm -rf $_zk
+}
 pre_format() {   # RB_FORMAT: name:fs ..., like TWRP's wipe before an install (chosen on the install screen)
     for spec in $RB_FORMAT; do
         fd=$(dev_of ${spec%%:*}) || fail "no partition ${spec%%:*}"; guard $fd
@@ -307,6 +319,7 @@ install_finish() {   # message: the install screen's options afterwards (RB_WIPE
 }
 
 # The installer's messages (fd 3): ui_print lines become steps, progress / set_progress become "progress <percent>"
+# A line without a word in it (letters drawn with | and _) goes to the log only.
 # (edify: progress <part of the bar> <seconds> starts a new part; set_progress <0..1> is how far into that part)
 fake_byname() {   # $w/by-name: the phone's partition links, for the installer to see changed ones
     f=$w/by-name; mkdir -p $f
@@ -431,7 +444,7 @@ updater_reader() {
         function pct(p) { p = int(cur * 100); if (p > 100) p = 100; if (p != last) { print "progress " p >> st; fflush(st); last = p } }
         { print "updater: " $0 >> lg; fflush(lg)
           a = $0; sub(/^ */, "", a); sub(/^[^ ]* ?/, "", a)
-          if ($1 == "ui_print" && a ~ /[^ ]/) { print "ok " a >> st; fflush(st) }
+          if ($1 == "ui_print" && a ~ /[[:alnum:]][[:alnum:]]|[^ -~]/) { print "ok " a >> st; fflush(st) }
           else if ($1 == "progress") { base += seg; seg = $2 + 0; cur = base; pct() }
           else if ($1 == "set_progress") { cur = base + seg * ($2 + 0); pct() } }' < "$1"
 }

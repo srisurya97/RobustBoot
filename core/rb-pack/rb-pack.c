@@ -133,7 +133,8 @@ static int pack(const char *in, const char *out) {
     for (int i = 0; i < nt; i++) if (!pthread_create(&t[started], NULL, worker, NULL)) started++;
     if (!started) worker(NULL);
     for (int i = 0; i < started; i++) pthread_join(t[i], NULL);
-    if (P.out >= 0 && (fsync(P.out) || close(P.out)) && !P.err) P.err = fail("write");
+    if (P.out >= 0 && P.err) close(P.out);   /* it is removed next: not flushed to a slow card first */
+    else if (P.out >= 0 && (fsync(P.out) || close(P.out))) P.err = fail("write");
     return P.err;
 }
 

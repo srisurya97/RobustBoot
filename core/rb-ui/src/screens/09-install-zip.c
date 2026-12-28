@@ -199,7 +199,9 @@ static void install_go(void) {
     snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_WIPE_CACHE=%d RB_REBOOT=%d RB_REPLACE=1 sh /system/bin/rb-do.sh %s /tmp/rb-plan.txt",
              qe, inst_as_dev, inst_wipe, inst_reboot, IP.cmd);
     op_start(SCR_HOME, cmd);
-    finish_info(b->id, b->name);
+    char nm[48] = "";
+    if (IP.zk == ZK_LINUX || (IP.zk == ZK_ANDROID && !zk_updates(IP.zk, inst_target))) shell_name(nm, sizeof nm);
+    finish_info(b->id, nm[0] ? nm : b->name);
 }
 
 
