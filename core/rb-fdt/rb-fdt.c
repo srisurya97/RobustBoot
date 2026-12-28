@@ -9,6 +9,8 @@
  * controller that belongs to it. That bootloader's own device trees say it: a node with the panel's name (as the first
  * bootloader gives it, "mdss_mdp.panel=1:dsi:0:<name>:...") holds the panel's "compatible", its parent the one the system's
  * tree has in its place, and "touchscreen-compatible" the controller to switch on. Done here as it does them.
+ * The memory where a kernel's last words survive a restart (ramoops): a system whose tree names none gets the running
+ * one's, so RobustBoot can read why it stopped.
  * Exit 0: written (prints the model, then the tree's own command line, which the bootloader puts first); 1: an error; 2: no tree for this phone. */
 #include <stdint.h>
 #include <stdio.h>
@@ -227,11 +229,15 @@ int main(int argc, char **argv) {
         rsv_n += 16;
     } while (memcmp(best.b + best.rsv + rsv_n - 16, "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 16));
 
-    st = calloc(1, best.st_len + mem.len + extra.len + 1024);
-    names = calloc(1, best.str_len + 256);
+    int64_t log = node_with(&best, "ramoops") < 0 ? node_with(&run, "ramoops") : -1;   /* the running tree's, copied */
+    if (!same(get(&run, "reserved-memory", "#address-cells"), get(&best, "reserved-memory", "#address-cells")) ||
+        !same(get(&run, "reserved-memory", "#size-cells"), get(&best, "reserved-memory", "#size-cells"))) log = -1;
+
+    st = calloc(1, best.st_len + mem.len + extra.len + 1024 + (log >= 0 ? run.st_len : 0));
+    names = calloc(1, best.str_len + 256 + (log >= 0 ? run.str_len * 2 : 0));
     if (!st || !names) die("no memory");
     memcpy(names, best.b + best.str, names_n = best.str_len);
-    int depth = 0, in_mem = 0, in_chosen = 0, did_mem = 0, did_chosen = 0, d_panel = 0, d_ts = 0;
+    int depth = 0, in_mem = 0, in_chosen = 0, in_rsv = 0, did_mem = 0, did_chosen = 0, d_panel = 0, d_ts = 0;
     for (uint32_t o = 0;;) {
         uint32_t was = o;
         token k = next(&best, &o);
@@ -251,6 +257,18 @@ int main(int argc, char **argv) {
             prop(k.name, k.v);
             continue;
         }
+        if (k.kind == END && depth == 2 && in_rsv && log >= 0) {   /* as the last one in reserved-memory */
+            int d = 0;
+            for (uint32_t r = (uint32_t)log;;) {
+                token c = next(&run, &r);
+                if (c.kind == NOP) continue;
+                if (c.kind == PROP) { prop(c.name, c.v); continue; }
+                cell(c.kind);
+                if (c.kind == BEGIN) { bytes(c.name, strlen(c.name) + 1); d++; }
+                else if (c.kind != END) die("damaged device tree");
+                else if (!--d) break;
+            }
+        }
         cell(k.kind);
         if (k.kind == BEGIN) {
             bytes(k.name, strlen(k.name) + 1);
@@ -260,12 +278,13 @@ int main(int argc, char **argv) {
             if (depth != 2) continue;
             in_mem = is_memory(k.name) && !did_mem;
             in_chosen = !strcmp(k.name, "chosen");
+            in_rsv = !strcmp(k.name, "reserved-memory");
             if (in_mem) { prop("reg", mem); did_mem = 1; }
             if (in_chosen) { if (extra.len) prop(from_lk[0], extra); did_chosen = 1; }
         } else if (k.kind == END) {
             if (depth == d_panel) d_panel = 0;
             if (depth == d_ts) d_ts = 0;
-            if (depth-- == 2) in_mem = in_chosen = 0;
+            if (depth-- == 2) in_mem = in_chosen = in_rsv = 0;
         } else break;   /* FIN */
     }
     if (!did_mem || !did_chosen) die("the system's device tree has no memory or chosen node");

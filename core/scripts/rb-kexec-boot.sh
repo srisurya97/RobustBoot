@@ -138,6 +138,7 @@ fi
 sync
 say "ok go"
 sleep 1
+[ ! -f /rb/before-handover.sh ] || sh /rb/before-handover.sh   # what this family of phones needs (families/*/rootfs)
 # as a restart does it (programs ended, file systems read-only), then USB off the bus: its controller would go on
 # writing what the computer sends into memory that is the next kernel's
 exec /rb/bin/rb-reboot kexec
