@@ -2,8 +2,8 @@ RobustBoot: what changed, version by version, newest first.
 Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
 
 
-Next version (not released)
----------------------------
+0.7.3 (not released yet), Linux 7.4
+-----------------------------------
 New
 - Android zips without a super partition install as a new system too: every partition the zip writes (system, vendor on
   cust) and its metadata get a partition of their own, as big as the zip needs.
@@ -16,6 +16,26 @@ Fixed
 - "/metadata (oem) does not mount ... nothing was erased" when wiping internal storage after Android was switched off hard.
 - A zip was refused for "a raw device path" that was only a word inside Android's own installer program.
 - Installing into the phone's own partitions says so when the phone has no partition the zip writes.
+Starting systems
+- An Android on mainline Linux starts from the menu: LineageOS 24 with Linux 7.1.3 on a Redmi 4X, 10 of 10. The phone is
+  handed over as its bootloader leaves it (graphics power, processor clocks and voltage, supplies). Not tried on the
+  Redmi Note 5A Prime / Y1.
+- The blue band over the logo while such an Android starts: the display chip's colour for late data is black now.
+- The kernel log of a started system is kept in memory for RobustBoot also when the system's device tree has no place for it.
+Wipe, delete, storage
+- More than one Android: factory reset and wiping data ask which one, and use that one's own data partition.
+- "wipe cache, dalvik" is offered only for the Android whose data it can reach; no internal storage, no switch for it.
+- Data is formatted with the file system the system's own fstab names.
+- Deleting a system: the list of what is erased follows the switches at once. It could say "kept" for files that were to be
+  erased (0.7.2 too).
+- After partitions moved or a restore, opened data is opened again at its new place.
+Install and backup
+- New partitions go into free space first; the largest free space is offered; a full partition table is said beforehand.
+- Replacing a system takes the new system's name.
+- A zip that names several phones over several lines is read right.
+- Installer logs: lines without a word are only in the log, not on the screen.
+- A backup that fails stops at once, and does not wait for the card first.
+- Texts of install, backup, restore and registry in whole, plain sentences; the newest messages are shown, not the first.
 
 
 0.7.2 (2026-12-27), Linux 7.4 and Linux 4.19
