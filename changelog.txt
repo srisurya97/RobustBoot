@@ -10,8 +10,8 @@ Fixed
   1.0 s now, 2.9 s with 0.7.3. Not tried on the Redmi Note 5A Prime / Y1.
 - Sideload refused a zip made for another phone name and named a switch that page did not have. It has "install it anyway"
   now; the choice holds for one zip.
-- "no Wi-Fi firmware (wcnss) on the modem partition", seen on a Redmi Note 5A Prime: the firmware is found also when the
-  partition keeps its names in capitals. Tried in the simulator, not on that phone.
+- Wi-Fi: firmware is found also when the modem partition keeps its names in capitals; when none is found, Wi-Fi's log
+  lists what is there.
 - "save logs" saves Wi-Fi's log too, without network names and IP addresses.
 
 
