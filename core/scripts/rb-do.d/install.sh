@@ -103,7 +103,8 @@ boot_back() {   # RobustBoot in boot again after an installer had the system's i
     rm -f /tmp/rb-keep-boot.img
 }
 op_sideload() {   # the zip on the computer, as a file (core/rb-sideload), with what the Sideload screen was set to
-    RB_WIPE_CACHE=$(sed -n 's/^wipe=//p' /tmp/rb-sideload.on 2>/dev/null); rm -f /tmp/rb-sideload.on   # once
+    RB_WIPE_CACHE=$(sed -n 's/^wipe=//p' /tmp/rb-sideload.on 2>/dev/null)
+    RB_AS_DEVICE=$(sed -n 's/^asdev=//p' /tmp/rb-sideload.on 2>/dev/null); rm -f /tmp/rb-sideload.on   # once
     TITLE="Sideload"; op_install "$1"
 }
 zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and more), which busybox cannot read

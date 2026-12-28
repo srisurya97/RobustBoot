@@ -8,6 +8,11 @@ Fixed
 - An Android on mainline Linux started from the menu was about three times slower than when the phone's own bootloader
   starts it: four of its eight processors stayed on their slowest clock. LineageOS 24 on a Redmi 4X opens Settings in
   1.0 s now, 2.9 s with 0.7.3. Not tried on the Redmi Note 5A Prime / Y1.
+- Sideload refused a zip made for another phone name and named a switch that page did not have. It has "install it anyway"
+  now; the choice holds for one zip.
+- "no Wi-Fi firmware (wcnss) on the modem partition", seen on a Redmi Note 5A Prime: the firmware is found also when the
+  partition keeps its names in capitals. Tried in the simulator, not on that phone.
+- "save logs" saves Wi-Fi's log too, without network names and IP addresses.
 
 
 0.7.3 (2026-12-28, tagged, never released: 0.7.4 takes its place), Linux 7.4

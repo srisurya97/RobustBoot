@@ -7,7 +7,7 @@
 
 static lv_timer_t *side_timer;
 static long long side_last = -1;
-static bool side_wipe;
+static bool side_wipe, side_as_dev;   /* as_dev: Install's "install it anyway", for the next zip only */
 #define SIDE_ON "/tmp/rb-sideload.on"
 static int pc_storage(void) {
     nstor = rb_storage_load(STOR, RB_MAX_STORAGE);
@@ -52,7 +52,8 @@ static void side_start_cb(lv_event_t *e) {
     (void)e;
     op_log_from = file_size("/tmp/rb-op.log");
     FILE *f = live ? fopen(SIDE_ON, "w") : NULL;
-    if (f) { fprintf(f, "wipe=%d\n", side_wipe); fclose(f); }
+    if (f) { fprintf(f, "wipe=%d\nasdev=%d\n", side_wipe, side_as_dev); fclose(f); }
+    side_as_dev = false;
     lv_async_call(go_now, (void *)(intptr_t)SCR_SIDELOAD);
 }
 static void side_stop_cb(lv_event_t *e) {
@@ -85,6 +86,8 @@ static lv_obj_t *build_sideload(void) {
         snprintf(t, sizeof t, "It is read over adb while it installs into %s: its size does not matter.", data_os());
         wrap_text(c, t, F_SMALL, C_MUTED);
         flag_switch(c, "wipe the caches afterwards", NULL, &side_wipe);
+        flag_switch(c, "install it anyway", "also a zip made for another phone name: only if its maker says it is for this phone",
+                    &side_as_dev);
         lv_obj_add_event_cb(button(c, LV_SYMBOL_PLAY "  start sideload", C_ACCENT, 0xffffff, 80), side_start_cb, LV_EVENT_CLICKED, NULL);
         c = card(s);
         text(c, "or send it first, then choose", F_ROW, C_TEXT);

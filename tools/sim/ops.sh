@@ -171,6 +171,11 @@ printf 'zip=/cache/al.zip\nitem=al\nname=Al\ndisk=%s\nnew=super8 25165824 none s
 [ "$(getprop ro.product.device)" ] || { [ -e /dev/__properties__ ] || rb-props init /rb/prop.default; setprop ro.product.device thisphone; setprop ro.build.product thisphone; }; own=$(getprop ro.product.device)
 cp /al.zip /cache/al.zip; WANT=no t "Android zip for another name: refused" $D install-zip /tmp/plana; c "  nothing made" '[ ! -e $BY/super8 ]'
 WANT=no t "  the same in plain install" $D install /cache/al.zip
+rm -f /tmp/rb-sideload.on; WANT=no t "  the same by sideload" $D sideload /cache/al.zip; c "  refused for its name" 'grep -q "made for" /tmp/rb-op.status && ! grep -q "as you chose" /tmp/rb-op.status'
+printf 'wipe=0\nasdev=1\n' > /tmp/rb-sideload.on; rm -f /tmp/rb-op.status /tmp/rb-op.lock; $D sideload /cache/al.zip >/dev/null 2>&1; c "  sideload with \"install it anyway\": the name is accepted" 'grep -q "as you chose" /tmp/rb-op.status'; c "  asked for once only" '[ ! -e /tmp/rb-sideload.on ]'
+# Wi-Fi firmware on a modem partition that keeps its names in capitals (ugg)
+M=$(readlink -f $BY/modem); blockdev --setrw $M; dd if=/dev/zero of=$M bs=1M count=4 conv=notrunc 2>/dev/null; busybox mkfs.vfat $M >/dev/null 2>&1 || /rb/bin/busybox mkfs.vfat $M; mkdir -p /tmp/mm; mount -t vfat -o shortname=win95 $M /tmp/mm; mkdir /tmp/mm/image; for e in MDT B00; do echo x > /tmp/mm/image/WCNSS.$e; done; umount /tmp/mm; blockdev --setro $M
+sh /system/bin/rb-wifi.sh on >/dev/null 2>&1; c "Wi-Fi firmware named in capitals is found" '[ -e /tmp/rb-fw/fw/wcnss.mdt ] && [ -e /tmp/rb-fw/fw/wcnss.b00 ]'; cat /tmp/rb-wifi.state; umount /tmp/rb-fw/modem /tmp/rb-fw/persist 2>/dev/null; rm -f /tmp/rb-wifi-used
 grep -v "^new=md8" /tmp/plana > /tmp/planb; RB_AS_DEVICE=1 WANT=no t "  no metadata partition planned: refused" $D install-zip /tmp/planb; c "  nothing made" '[ ! -e $BY/super8 ]'
 RB_AS_DEVICE=1 t "  installed because the user says so" $D install-zip /tmp/plana; c "  the phone has its own name again" '[ -n "$own" ] && [ "$(getprop ro.product.device)" = "$own" ]'
 . /system/bin/rb-img.sh; BB=/rb/bin/busybox; AL=$IT/al/boot.img

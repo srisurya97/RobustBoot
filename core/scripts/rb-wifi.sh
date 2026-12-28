@@ -47,10 +47,12 @@ start_pronto() {
     mkdir -p $FW/fw/wlan/prima $FW/fw/image
     mount_ro ${WIFI_FW_MODEM:-modem} $FW/modem || fail "cannot read the modem partition (firmware)"
     mount_ro ${WIFI_FW_PERSIST:-persist} $FW/persist || echo "no persist: no calibration" >> $LOG
-    for f in $FW/modem/image/wcnss.* $FW/modem/IMAGE/wcnss.*; do
+    # FAT may keep the names in capitals (WCNSS.MDT), and then a pattern in small letters finds none
+    for f in $FW/modem/[iI][mM][aA][gG][eE]/[wW][cC][nN][sS][sS].*; do
         [ -e "$f" ] && ln -sf "$f" $FW/fw/$(basename $f | tr 'A-Z' 'a-z') && ln -sf "$f" $FW/fw/image/$(basename $f | tr 'A-Z' 'a-z')
     done
-    ls $FW/fw/wcnss.mdt >/dev/null 2>&1 || fail "no Wi-Fi firmware (wcnss) on the modem partition"
+    ls $FW/fw/wcnss.mdt >/dev/null 2>&1 || { { echo "modem partition:"; ls $FW/modem $FW/modem/image; } 2>&1 | head -80 >> $LOG
+        umount $FW/modem 2>/dev/null; fail "no Wi-Fi firmware (wcnss) on the modem partition"; }
     for f in WCNSS_qcom_wlan_nv.bin WCNSS_wlan_dictionary.dat; do
         [ -e $FW/persist/$f ] && cp $FW/persist/$f $FW/fw/wlan/prima/
     done
