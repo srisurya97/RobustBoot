@@ -112,9 +112,10 @@ if [ -z "$UP" ] && [ "$(k_unlock_mode)" != manual ] && [ -x /rb/unlock/rb-unlock
     touch /tmp/rb-unlocking   # rb-ui shows "Unlocking" while it is there
     ( [ -z "$FBP" ] || while kill -0 $FBP 2>/dev/null; do sleep 0.5; done
       sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
-fi
-# From boot too: files kept from a deleted system open with their own keys
-if [ -n "$UP" ] && [ -n "$(sh /system/bin/rb-saved.sh list)" ]; then
+# Files kept from a deleted system open without it: in recovery before the list of storages is made, from boot beside it
+elif [ -z "$UP" ] && [ -n "$(sh /system/bin/rb-saved.sh list)" ]; then
+    sh /system/bin/rb-do.sh open-saved >/dev/null 2>&1; slog "kept files: $(tail -1 /tmp/rb-op.status)"
+elif [ -n "$(sh /system/bin/rb-saved.sh list)" ]; then
     ( sh /system/bin/rb-do.sh open-saved >/dev/null 2>&1; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
 fi
 # 4. The model (what is on the phone now; falls back to the one in the image), then rb-ui in place of the splash.

@@ -279,7 +279,7 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
     FILE *f = fopen("/tmp/rb-plan.txt", "w");
     if (!f) return false;
     char nm[48] = "";
-    if (P->zk == ZK_LINUX) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
+    if (P->zk == ZK_LINUX || (P->zk == ZK_ANDROID && !zk_updates(P->zk, inst_target))) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
     fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, b->id, nm[0] ? nm : b->name);
     if (P->bootpart) fprintf(f, "bootpart=1\n");
     if (P->zk == ZK_UT) {   /* install-sysimg: system made fresh (ext4); data kept only when it is ext4 already */
@@ -353,7 +353,7 @@ static void fit_card(lv_obj_t *s) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Repartitioning: %s's partitions do not fit the zip. Removed:", b->name);
         size_t l = strlen(t);
         for (int i = 0; i < IP.ndels; i++) l += snprintf(t + l, sizeof t - l, " %s", IP.dels[i]);
-        snprintf(t + l, sizeof t - l, ". Made in their space: system %llu MiB%s, data the rest.",
+        snprintf(t + l, sizeof t - l, ". Made in their space and the free space beside it: system %llu MiB%s, data the rest.",
                  (unsigned long long)(IP.new_sys >> 20), IP.new_meta ? ", metadata 64 MiB" : "");
         wrap_text(c, t, F_SMALL, C_AMBER);
         fit_bar(c, "all of it", IP.need_tot, IP.room_tot, col);
@@ -383,8 +383,9 @@ static void fit_card(lv_obj_t *s) {
                      : "Another ROM than %s: it seldom starts with that one's data.", b->name);
         else sub[0] = 0;
         /* on at first when the zip needs it (another filesystem there than the zip expects); the user may turn it off */
-        if (!inst_fmt_set) { if (sub[0]) inst_fmt_data = true; inst_fmt_set = true; }
-        flag_switch(c, t, sub[0] ? sub : NULL, &inst_fmt_data);
+        if (!inst_fmt_set) { if (sub[0]) { inst_fmt_data = true; lv_async_call(go_now, (void *)(intptr_t)current); } inst_fmt_set = true; }
+        lv_obj_t *r = flag_switch(c, t, sub[0] ? sub : NULL, &inst_fmt_data);
+        lv_obj_add_event_cb(lv_obj_get_child(r, -1), zw_toggle_redraw, LV_EVENT_VALUE_CHANGED, NULL);
     }
     if (IP.own) {   /* TWRP's way, for this system alone: its partitions removed and made again for the zip */
         snprintf(t, sizeof t, "remake %s's partitions for this zip", b->name);

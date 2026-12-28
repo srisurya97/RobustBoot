@@ -39,7 +39,8 @@ bk_go() {   # also when rb-do ends early
 op_backup() {
     dir=$1; shift
     case " $* " in *" oem "*) ;; *" userdata "*) dev_of oem >/dev/null && set -- oem "$@" ;; esac   # its encryption key (op_restore)
-    say "title Back up $# partitions"
+    n_parts="$# partitions"; [ $# != 1 ] || n_parts="1 partition"
+    say "title Back up $n_parts"
     mkdir -p "$dir" || fail "cannot make $dir"
     for p in "$@"; do
         d=$(dev_of "$p") || fail "no partition $p"
@@ -82,7 +83,7 @@ op_backup() {
         say "ok note: this Android has a $(cat "$dir/LOCK"): after a reset the security chip refuses it"
     done ;; esac
     sync
-    say "done $# partitions, $(bk_size $all) in $(bk_size $packed): $dir"
+    say "done $n_parts, $(bk_size $all) in $(bk_size $packed): $dir"
 }
 
 restore_open() {   # what was open before is open again: /cache holds RobustBoot's own settings and boot menu
@@ -104,6 +105,7 @@ op_restore() {
         [ $# -gt 0 ] || fail "nothing to restore in $dir"
     fi
     _n=$#; case " $* " in *" oem "*) ;; *" userdata "*) has oem && has userdata && _n=$((_n + 1)) ;; esac   # its key, see below
+    n_open=$(grep -c " /mnt/rbos/" /proc/mounts)
     say "title Restore $_n partition$([ $_n = 1 ] || echo s)"
     say "step Checking the backup files"
     keep=""
@@ -154,6 +156,7 @@ op_restore() {
         say "ok $p written and read back"
     done
     restore_open
-    say "done $# partitions restored"
+    [ "$(grep -c " /mnt/rbos/" /proc/mounts)" = "$n_open" ] || { end=""; reopen_moved; }   # a system's data that was closed for it
+    [ $# = 1 ] && say "done $1 is restored" || say "done $# partitions restored"
 }
 

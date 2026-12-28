@@ -50,7 +50,7 @@ rb_self_to_boot() {   # $b: boot
     [ "$(stat -c %s /tmp/rb-self.img)" -le "$(size_of $b)" ] || fail "RobustBoot is bigger than boot: nothing written"
     say "ok from the recovery partition, marked for boot"
     say "step Writing boot"
-    write_verify /tmp/rb-self.img $b
+    write_verify /tmp/rb-self.img $b; rm -f /tmp/rb-self.img
     say "ok written and read back"
 }
 op_rb_install_boot() {
@@ -135,7 +135,7 @@ op_rb_install_recovery() {
     [ "$(img_bytes /tmp/rb-rec.img)" -le "$(size_of $r)" ] || fail "the image is bigger than recovery"
     say "ok RobustBoot from boot, without the boot marker"
     say "step Writing recovery"
-    write_verify /tmp/rb-rec.img $r
+    write_verify /tmp/rb-rec.img $r; rm -f /tmp/rb-rec.img
     say "ok written and read back"
     say "done RobustBoot is the recovery too (Volume Up + Power)"
 }

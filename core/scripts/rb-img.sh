@@ -46,7 +46,7 @@ img_plain() {   # file out: the system's own image alone, header v0: v2's device
 }
 # The phones a zip's own script allows, one a line, when this phone is not among them; nothing: it may be installed
 zip_other_device() {
-    _zd=$($BB unzip -p "$1" META-INF/com/google/android/updater-script 2>/dev/null | $BB head -c 1000000 | grep '^ *assert(' |
+    _zd=$($BB unzip -p "$1" META-INF/com/google/android/updater-script 2>/dev/null | $BB head -c 1000000 | tr '\n' ' ' | tr ';' '\n' | grep '^ *assert(' |
         grep -oE 'getprop\("ro\.(product\.device|build\.product)"\) *== *"[A-Za-z0-9_.-]+"' | sed 's/.*"\([^"]*\)"$/\1/' | $BB awk '!s[$0]++')
     [ -n "$_zd" ] || return 0
     for _zp in $(getprop ro.product.device) $(getprop ro.build.product); do echo "$_zd" | grep -qxF "$_zp" && return 0; done

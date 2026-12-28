@@ -54,6 +54,20 @@ static void read_line(const char *path, char *out, int len) {
     fclose(f);
 }
 
+static int table_entries(const char *dev) {   /* a GPT's header (sector 1) says how many entries it holds */
+    char path[64];
+    unsigned char h[512];
+    snprintf(path, sizeof path, "/dev/block/%s", dev);
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd >= 0 ? pread(fd, h, sizeof h, 512) : -1;
+    if (fd >= 0) close(fd);
+    return n == sizeof h && !memcmp(h, "EFI PART", 8) ? (int)le32(h + 80) : 0;
+}
+static int by_kind(const void *a, const void *b) {   /* internal, SD card, USB */
+    const char *x = ((const rb_disk *)a)->label, *y = ((const rb_disk *)b)->label;
+    int i = *x == 'I' ? 0 : *x == 'S' ? 1 : 2, j = *y == 'I' ? 0 : *y == 'S' ? 1 : 2;
+    return i != j ? i - j : strcmp(((const rb_disk *)a)->dev, ((const rb_disk *)b)->dev);
+}
 static void load_live(rb_disks *d) {
     FILE *f = fopen("/proc/partitions", "r");
     if (!f) return;
@@ -73,8 +87,10 @@ static void load_live(rb_disks *d) {
             char p[96], t[16];
             snprintf(p, sizeof p, "/sys/block/%s/device/type", name);
             read_line(p, t, sizeof t);
+            k->entries = table_entries(name);
             snprintf(k->label, sizeof k->label, "%s", usb ? "USB drive" : !strcmp(t, "SD") ? "SD card" : "Internal eMMC");
         }
+    qsort(d->disk, d->ndisks, sizeof d->disk[0], by_kind);   /* the kernel lists them as they answered: the SD card may be first */
     rewind(f);
     while (fgets(line, sizeof line, f))
         if (sscanf(line, "%d %d %llu %31s", &maj, &min, &kib, name) == 4 && d->nparts < RB_MAX_DPARTS) {

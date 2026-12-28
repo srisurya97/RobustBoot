@@ -33,6 +33,25 @@ static uint64_t meta_bytes(void) {
     uint32_t m = ZK_ANDROID >= 0 && ZK_ANDROID < n ? T[ZK_ANDROID].meta_mib : 0;
     return (uint64_t)(m ? m : 16) << 20;
 }
+/* Where new partitions go, all of them together (rb-do.sh part_apply): into the disk's largest free space, or right after a
+ * partition that is made smaller. The room there is, without the alignment; after < 0: the largest free space. */
+static uint64_t room_free(int k, int after) {
+    uint64_t best = 0;
+    for (int i = 0; i < DK.nparts; i++) {
+        if (DK.part[i].disk != k || !DK.part[i].gap) continue;
+        if (after >= 0) { if (i == after + 1) best = DK.part[i].bytes; }
+        else if (DK.part[i].bytes > best) best = DK.part[i].bytes;
+    }
+    return best > (1u << 20) ? best - (1u << 20) : 0;
+}
+/* how many partitions the plan makes beyond what the disk's table can still name (0: enough entries) */
+static int entries_short(int k) {
+    if (k < 0 || k >= DK.ndisks || !DK.disk[k].entries) return 0;
+    int n = 0;
+    for (int i = 0; i < DK.nparts; i++) n += DK.part[i].disk == k && !DK.part[i].gap && !(don_manual && whole_set(i));
+    for (int i = 0; i < nsl; i++) n += SL[i].src < 0 && SL[i].disk == k;
+    return n > DK.disk[k].entries ? n - DK.disk[k].entries : 0;
+}
 static bool suggest_any;   /* Room: the new partitions planned even when no one partition gives the room */
 static bool suggest_with(suggestion *g, int data_gib) {
     char how[200];
@@ -67,15 +86,13 @@ static bool suggest_with(suggestion *g, int data_gib) {
     }
     int total = 0;
     for (int i = 0; i < g->n; i++) total += g->gib[i];
-    uint64_t gaps = 0;
-    for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
     uint64_t want = (uint64_t)total * G;
     for (int i = 0; i < g->n; i++) if (g->role[i] == R_META && !g->gib[i]) want += meta_bytes() + (1u << 20);
     for (int i = 0; i < g->n; i++) if (g->zx[i]) want += ZX[g->zx[i] - 1].bytes + (1u << 20);
-    int deficit = (int)(want > gaps ? (want - gaps + G - 1) / G : 0);
-    if (deficit && add_force == -1) return false;   /* free space only, and it is not enough */
-    if (deficit) {
-        int best = -1;
+    bool fits = want <= room_free(bi_disk, -1);
+    if (!fits && add_force == -1) return false;   /* free space only, and it is not enough */
+    if (!fits) {
+        int best = -1, best_gib = 0;
         for (int i = 0; i < DK.nparts; i++) {
             const rb_dpart *p = &DK.part[i];
             if (add_force >= 0 && i != add_force) continue;
@@ -86,26 +103,32 @@ static bool suggest_with(suggestion *g, int data_gib) {
                 sys_of_other |= r && !strcmp(r, "sys");
             }
             char w[200];
-            uint64_t mn = keep_min(p, keep_ok(p, w, sizeof w));
+            uint64_t mn = keep_min(p, keep_ok(p, w, sizeof w)), at = room_free(bi_disk, i);
+            int deficit = want > at ? (int)((want - at + G - 1) / G) : 1;
             if (sys_of_other || p->bytes < mn || (int)((p->bytes - mn) >> 30) < deficit) continue;
-            if (best < 0 || p->bytes > DK.part[best].bytes) best = i;
+            if (best < 0 || p->bytes > DK.part[best].bytes) { best = i; best_gib = deficit; }
         }
         if (best < 0) { if (suggest_any) { g->shrink = -1; return true; } return false; }
         g->shrink = best;
-        g->shrink_gib = deficit;
+        g->shrink_gib = best_gib;
     }
     return true;
 }
 
-/* userdata 4 GiB if it fits, else the 2 GiB minimum; how much was needed is kept for the "does not fit" message */
+/* userdata 4 GiB if the free space holds it, else 3 or 2 there; only then room is taken from a partition (4, else the 2 GiB minimum); how much was needed is kept for the "does not fit" message */
 static int suggest_need_gib;
 static int add_data_gib;   /* the userdata (home) size the user chose in Install's Room step; 0: the planner's */
 static bool suggest(suggestion *g) {
     if (add_data_gib > 0) return suggest_with(g, add_data_gib);
+    if (add_force == -2) {   /* nothing is taken from another system while the free space holds a smaller one */
+        bool in_free = false;
+        add_force = -1;
+        for (int d = 3; d >= 2 && !in_free && !suggest_with(g, 4); d--) in_free = suggest_with(g, d);
+        add_force = -2;
+        if (in_free) return true;
+    }
     if (suggest_with(g, 4)) {   /* one partition for all of it: free space too small for another system goes to it as well */
-        uint64_t gaps = 0;
-        for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
-        int rest = (int)(gaps >> 30) - g->gib[0];
+        int rest = (int)(room_free(bi_disk, -1) >> 30) - g->gib[0];
         if (g->n == 1 && g->shrink < 0 && rest > 0 && rest < 4) g->gib[0] += rest;
         return true;
     }
@@ -160,10 +183,9 @@ static void plan_from_zip(void) {
     for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i], g.zx[i]};
     shrink_part = g.shrink;
     if (plan_use_existing()) {   /* partitions there already: used, and the new ones may fit in free space now */
-        uint64_t want = 0, gaps = 0;
+        uint64_t want = 0;
         for (int i = 0; i < nsl; i++) if (SL[i].src < 0) want += slot_bytes(&SL[i]) + (1u << 20);
-        for (int i = 0; i < DK.nparts; i++) if (DK.part[i].disk == bi_disk && DK.part[i].gap) gaps += DK.part[i].bytes;
-        if (want <= gaps) g.shrink = shrink_part = -1;
+        if (want <= room_free(bi_disk, -1)) g.shrink = shrink_part = -1;
     }
     if (g.shrink >= 0) {
         char w[200];
@@ -212,17 +234,17 @@ static void part_actions(lv_obj_t *parent) {
             }
             if (shrink_gib > maxg) shrink_gib = maxg;
             /* how much to shrink: what the new partitions still need beyond the free space, and the most it gives */
-            uint64_t gaps = 0, newb = 0;
-            for (int j = 0; j < DK.nparts; j++) if (DK.part[j].disk == p->disk && DK.part[j].gap) gaps += DK.part[j].bytes;
+            uint64_t gaps = room_free(p->disk, -1), newb = 0;   /* the free space they can go into: the largest, or the one after it */
             for (int j = 0; j < nsl; j++)
                 if (SL[j].src < 0 && SL[j].disk == p->disk) newb += slot_bytes(&SL[j]) + (1ull << 20);   /* + alignment */
+            if (newb > gaps) gaps = room_free(p->disk, bi_part);
             int need_gib = newb > gaps ? (int)((newb - gaps + (1ull << 30) - 1) >> 30) : 0;
             char nb_[32], gb_[32], km_[32];
             rb_human_size(newb, nb_, sizeof nb_);
             rb_human_size(gaps, gb_, sizeof gb_);
             rb_human_size(kmin, km_, sizeof km_);
             if (need_gib > 0)
-                snprintf(t, sizeof t, "Needed: at least %d GiB. The new partitions take %s and the disk has %s free.",
+                snprintf(t, sizeof t, "Needed: at least %d GiB. The new partitions take %s; free right after it: %s.",
                          need_gib, nb_, gb_);
             else if (newb)
                 snprintf(t, sizeof t, "Needed: nothing. The %s free already holds the new partitions (%s).", gb_, nb_);

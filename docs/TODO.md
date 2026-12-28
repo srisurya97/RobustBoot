@@ -6,6 +6,7 @@ State: 0.7.2, 2026-12-27. A finished point is deleted here and gets its line in 
 - [ ] Unzip: read ZIP64 sizes. A zip with a file over 2 GiB made by a new Python stopped Install for minutes.
 - [ ] The update page says "Android ... stays" also when no Android is installed.
 - [ ] Rescue for "DO NOT RESTART": put a saved partition table back from the screen. The web page promises it.
+- [ ] Debug plugin: a plugin that collects the logs and states of a system that does not work into one zip to send. The sandbox shows a plugin none of that, so it needs a right of its own (*reserved* in [design/ADDONS.md](design/ADDONS.md)): RobustBoot collects and masks, the plugin only asks for it and shows the file. Until then: the script RobustBoot-Debug.
 
 ## Waiting for a tester
 - [ ] 0.7.2 on the Redmi Note 5A Prime (ugg); its /data unlock, USB drives, `RAMDISK_END_MAX`.

@@ -94,6 +94,10 @@ c "  the model lists all of /data" 'sh /system/bin/rb-model.sh 2>/dev/null | gre
 [ -f /tmp/t.zip ] && cp /tmp/t.zip /sdcard/t.zip && t "  install a zip from /sdcard" $D install /sdcard/t.zip
 mkdir -p /data/app/one /data/system; echo mine > /sdcard/photo; t "  factory reset" $D wipe data
 c "  apps gone, the user's files there, by both names" '[ ! -e /data/app ] && [ "$(cat /sdcard/photo)" = mine ] && [ "$(cat /data/media/0/photo)" = mine ]'
+O=/cache/robustboot/items/ott; mkdir -p $O /mnt/rbos/ottd /data/app/two; printf 'name=Other\nkind=android\nuses=otts:sys,ottd:data\n' > $O/item   # an Android with partitions of its own
+WANT=no t "  factory reset of another Android, its data not open" $D wipe data ottd; mount -t tmpfs o /mnt/rbos/ottd; mkdir -p /mnt/rbos/ottd/app/x /mnt/rbos/ottd/media/0 /mnt/rbos/ottd/system; echo hers > /mnt/rbos/ottd/media/0/photo
+t "  factory reset of another Android" $D wipe data ottd; c "  its apps gone, its files there; /data untouched" '[ ! -e /mnt/rbos/ottd/app ] && [ "$(cat /mnt/rbos/ottd/media/0/photo)" = hers ] && [ -e /data/app/two ]'
+WANT=no t "  one of a partition no Android uses: refused" $D wipe data persist; umount /mnt/rbos/ottd; rm -rf $O /cache/robustboot/items/ott /data/app
 t "  advanced wipe: internal storage" $D wipe-list internal; c "  all gone; /sdcard is the new, empty /data, writable" '[ ! -e /sdcard/photo ] && touch /sdcard/new && [ -e /data/new ] && [ $(grep -c " /sdcard " /proc/mounts) = 2 ]'
 t "  format userdata" $D format userdata ext4; c "  /sdcard follows" '[ ! -e /sdcard/new ]'; mount | grep -q " /data " || mount $UD /data; mkdir -p /data/media/0; t "  (an operation)" $D can-write cust
 t "  unmount userdata" $D unmount userdata; c "  both are gone" '! grep -q " /data " /proc/mounts && ! touch /sdcard/x && [ $(grep -c " /sdcard " /proc/mounts) = 1 ]'
@@ -163,7 +167,7 @@ c "the key partition is one the phone went off with" 'tune2fs -l $O | grep -q ne
 c "  the kernel alone cannot open it" '! mount -t ext4 -o ro $O /tmp/om'; umount /tmp/om 2>/dev/null
 t "  wipe internal storage with it" $D wipe everything; umount /data 2>/dev/null; sh /system/bin/rb-part-class.sh --apply >/dev/null
 # an Android without a super partition: vendor on cust, /metadata on oem, its boot image behind a second bootloader
-printf 'zip=/cache/al.zip\nitem=al\nname=Al\ndisk=%s\nnew=super8 25165824 none system\nnew=data8 104857600 ext4 data\nnew=cus8 16777216 none other\nnew=md8 16777216 ext4 meta\nmap=system super8\nmap=cust cus8\nmode=zip\n' $RBDISK > /tmp/plana
+printf 'zip=/cache/al.zip\nitem=al\nname=Al\ndisk=%s\nnew=super8 25165824 none system\nnew=data8 104857600 f2fs-android data\nnew=cus8 16777216 none other\nnew=md8 16777216 ext4 meta\nmap=system super8\nmap=cust cus8\nmode=zip\n' $RBDISK > /tmp/plana
 [ "$(getprop ro.product.device)" ] || { [ -e /dev/__properties__ ] || rb-props init /rb/prop.default; setprop ro.product.device thisphone; setprop ro.build.product thisphone; }; own=$(getprop ro.product.device)
 cp /al.zip /cache/al.zip; WANT=no t "Android zip for another name: refused" $D install-zip /tmp/plana; c "  nothing made" '[ ! -e $BY/super8 ]'
 WANT=no t "  the same in plain install" $D install /cache/al.zip
@@ -173,7 +177,7 @@ RB_AS_DEVICE=1 t "  installed because the user says so" $D install-zip /tmp/plan
 c "  the second bootloader is still in front" '[ "$(img_start $AL)" = 524288 ] && dd if=$AL bs=1 skip=2048 count=6 2>/dev/null | grep -q SECOND'
 c "  plain: device trees after the kernel" 'img_plain $AL /tmp/alp && [ "$(img_u32 /tmp/alp 40)" = 0 ] && dd if=/tmp/alp bs=1 skip=2048 count=6004 2>/dev/null | tail -c 4 | grep -q TREE'
 mkdir -p /tmp/am; mount -t ext4 -o ro $BY/cus8 /tmp/am; c "  vendor's fstab: its own names, the same length" 'grep -q "^/dev/block/by-name/data8    /data" /tmp/am/etc/fstab.al && grep -q "^/dev/block/by-name/md8 /metadata" /tmp/am/etc/fstab.al && grep -q "^/dev/block/by-name/cus8 /vendor" /tmp/am/etc/fstab.al && grep -q "by-name/persist /mnt" /tmp/am/etc/fstab.al'; umount /tmp/am
-c "  its parts in the item" 'grep -q "^uses=super8:sys,data8:data,md8:meta,persist:fw,cus8:sys" $IT/al/item'
+c "  its data formatted as its fstab says" '[ "$(blkid -o value -s TYPE $BY/data8)" = ext4 ]'; c "  its parts in the item" 'grep -q "^uses=super8:sys,data8:data,md8:meta,persist:fw,cus8:sys" $IT/al/item'
 t "  deleted again" $D delete-item al free; c "  its partitions too" '[ ! -e $BY/super8 ] && [ ! -e $BY/cus8 ]'
 umount $SD /cache 2>/dev/null; true
 T

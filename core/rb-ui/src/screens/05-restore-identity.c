@@ -253,7 +253,7 @@ static lv_obj_t *build_restore_confirm(void) {
     char t[96], b[460];
     int n = 0;
     for (int i = 0; i < M->nparts; i++) n += M->parts[i].cls == RB_PART_NORMAL && !rs_off[i];
-    snprintf(t, sizeof t, "restore %d partitions?", n);
+    snprintf(t, sizeof t, n == 1 ? "restore %d partition?" : "restore %d partitions?", n);
     const snapshot *p = nsnaps ? &SNAPS[sel_snap < nsnaps ? sel_snap : 0] : NULL;
     int o = snprintf(b, sizeof b, "Replaced with snapshot %s (%s).", p ? p->id : "-", p ? p->where : "-");
     char f[300], lock[24] = "";   /* rb-do.sh backup notes the screen lock userdata had */
