@@ -184,7 +184,8 @@ op_install_zip() {
     plan=$1; DATA_FS=""
     [ -r "$plan" ] || fail "no plan $plan"
     z=$(plan_get zip $plan); id=$(plan_get item $plan); nm=$(plan_get name $plan)
-    say "title Install $(basename "$z") as ${nm:-$id}"
+    zn="$(basename "$z")"; [ -z "$SIDE" ] || zn="the zip from the computer"
+    say "title Install $zn as ${nm:-$id}"
     echo "$id" | grep -qE '^[a-z0-9][a-z0-9-]{0,39}$' || fail "bad item id: $id"
     [ -r "$z" ] || fail "cannot read $z"
     [ -d $ITEMS/$id ] && [ "$RB_REPLACE" != 1 ] && fail "a boot item $id exists already"

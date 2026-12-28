@@ -228,7 +228,7 @@ mount|mount-storage) trap sdcard_follow EXIT ;;
     fi
     sdcard_follow
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    rs_parts=""; STILL=""; AS_DEV=""; OWN_DEV=""; trap 'bk_go; props_as phone; links_back; restore_open; unlock_parts; super_back; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low' EXIT
+    SIDE=""; rs_parts=""; STILL=""; AS_DEV=""; OWN_DEV=""; trap '_rc=$?; bk_go; props_as phone; links_back; restore_open; unlock_parts; super_back; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low; side_end $_rc' EXIT
     sh /system/bin/rb-cores.sh work ;;
 esac
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
@@ -238,6 +238,14 @@ partition|install-item|install-zip|install-sysimg)
     [ -r "$1" ] && sed "s#=/sdcard/#=$_si/#" "$1" > /tmp/rb-op.lock.plan && set -- /tmp/rb-op.lock.plan ;;
 esac
 [ "$cmd" = mount ] || [ "$cmd" = mount-storage ] || rm -f $CX
+# does it read the zip on the computer (core/rb-sideload)?
+if [ -s /tmp/rb-side.zip ]; then
+    case $cmd in
+    install) [ "$1" != "$(cat /tmp/rb-side.zip)" ] || SIDE=1 ;;
+    install-item|install-zip) ! grep -qF "$(cat /tmp/rb-side.zip)" "$1" || SIDE=1 ;;
+    esac
+    [ -z "$SIDE" ] || : > /tmp/rb-side.use
+fi
 : > $ST; echo "== rb-do $cmd $* ($(date))" >> $LOG
 # Is this RobustBoot on the phone it was built for? Phones of one family share a kernel and a ROM, and report the
 # same product names (the unified Mi8937 ROM says Mi8937_4_19 on all of them), so device.env names a compatible
@@ -280,7 +288,6 @@ move-file) [ $# = 2 ] || fail "usage: move-file <file or folder> <folder>"; op_c
 unlock-data) op_unlock_data ;;
 open-saved) op_open_saved ;;
 unlock-files) op_unlock_files "$1" ;;
-sideload) op_sideload "$1" ;;
 wipe-list) [ $# -ge 1 ] || fail "nothing chosen"; op_wipe_list "$@" ;;
 rename-item) [ $# = 2 ] || fail "usage: rename-item <id> <name>"; op_rename_item "$1" "$2" ;;
 rename-file) [ $# = 2 ] || fail "usage: rename-file <path> <new name>"; op_rename_file "$1" "$2" ;;

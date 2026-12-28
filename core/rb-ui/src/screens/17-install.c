@@ -52,10 +52,37 @@ static void new_plan_anywhere(void) {
         }
     if (!nsl) { bi_disk = keep; add_replan(); }
 }
+/* RobustBoot only in recovery: the phone starts one system, and a zip from the computer goes into that */
+static void side_direct_go(void) {
+    static char cmd[900];
+    char path[600];
+    if (!side_chosen()) return;
+    snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
+    snprintf(cmd, sizeof cmd, "RB_AS_DEVICE=%d RB_WIPE_CACHE=%d sh /system/bin/rb-do.sh install", inst_as_dev, inst_wipe);
+    sh_arg(cmd, sizeof cmd, path);
+    op_start(SCR_HOME, cmd);
+}
 static lv_obj_t *build_install_one(void) {
     add_from_chosen();
     lv_obj_t *s = scroll_screen("install", add_back);
-    if (!rb_in_boot()) { multiboot_gate(s); return s; }
+    if (!rb_in_boot()) {
+        multiboot_gate(s);
+        if (!side_chosen()) return s;
+        char w[200];
+        const char *od = zip_other_device();
+        lv_obj_t *c = card(s);
+        snprintf(w, sizeof w, "or install this zip into %s", data_os());
+        wrap_text(c, w, F_ROW, C_TEXT);
+        if (od[0]) {
+            snprintf(w, sizeof w, LV_SYMBOL_WARNING "  Made for %s; this phone is %s.", od, rb_get("codename", "another"));
+            wrap_text(c, w, F_SMALL, C_AMBER);
+            flag_switch(c, "install it anyway", NULL, &inst_as_dev);
+        }
+        flag_switch(c, "wipe caches afterwards", NULL, &inst_wipe);
+        slide_do(slide_to(s, "slide to install", C_ACCENT), side_direct_go);
+        lv_obj_add_event_cb(button(s, LV_SYMBOL_CLOSE "  cancel", C_CARD, C_TEXT, 76), side_cancel_cb, LV_EVENT_CLICKED, NULL);
+        return s;
+    }
     load_boots();
     rb_disks_load(&DK, live);
     files_enter();
@@ -91,7 +118,10 @@ static lv_obj_t *build_install_one(void) {
     lv_label_set_long_mode(zn, LV_LABEL_LONG_DOT);
     lv_obj_set_flex_grow(zn, 1);
     lv_obj_set_width(zn, 1);
-    on_tap(small_button(zr, "change", C_ACCENT), SCR_ADD);
+    if (side_chosen()) {
+        lv_obj_add_event_cb(small_button(zr, "cancel", C_RED), side_cancel_cb, LV_EVENT_CLICKED, NULL);
+        wrap_text(h, "From the computer, read while it installs: keep the cable in.", F_SMALL, C_MUTED);
+    } else on_tap(small_button(zr, "change", C_ACCENT), SCR_ADD);
     if (zk != ZK_OTHER) text(h, zip_os(zk), F_BIG, C_TEXT);   /* which system it is */
     wrap_text(h, need ? how : "RobustBoot cannot tell what this zip installs.", F_SMALL, C_MUTED);
 

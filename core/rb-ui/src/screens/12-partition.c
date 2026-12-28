@@ -2,10 +2,8 @@
 /* ---------- One partition (TWRP: Mount, Repair / Resize / Change File System) ---------- */
 
 /* The partition sheet's actions: each is one rb-do.sh command on the chosen partition */
-static int pfmt_open;
 static void part_action_cb(lv_event_t *e) {
     if (sel_part < 0 || sel_part >= M->nparts) return;
-    pfmt_open = 0;
     op_run(SCR_PARTS, (const char *)lv_event_get_user_data(e), M->parts[sel_part].name, NULL);
 }
 static void part_action(lv_obj_t *r, const char *label, uint32_t color, const char *cmd) {
@@ -13,11 +11,6 @@ static void part_action(lv_obj_t *r, const char *label, uint32_t color, const ch
     lv_obj_set_flex_grow(b, 1);
     lv_obj_set_width(b, 1);
     lv_obj_add_event_cb(b, part_action_cb, LV_EVENT_CLICKED, (void *)cmd);
-}
-static void part_format_cb(lv_event_t *e) {
-    if (sel_part < 0 || sel_part >= M->nparts) return;
-    pfmt_open = 0;
-    op_run(SCR_PARTS, "format", M->parts[sel_part].name, (const char *)lv_event_get_user_data(e), NULL);
 }
 static void part_backup_cb(lv_event_t *e) {
     (void)e;
@@ -201,19 +194,39 @@ static void part_delete_go(void) {
     pdel_open = 0;
     op_run(SCR_PARTS, "part-delete", M->parts[sel_part].name, NULL);
 }
-/* boot and recovery on the sheet: what was asked for, waiting for its slide */
+/* A wipe or format asked for on the sheet, waiting for its slide */
 enum { PSELF_WIPE = 1, PSELF_FMT = 2 };   /* PSELF_FMT: a format, which one not chosen yet; +1.. SELF_FS */
 static const char *const SELF_FS[4] = {"ext4", "f2fs", "vfat", "exfat"};
 static int pself;
 static void pself_go(void) {
     if (sel_part < 0 || sel_part >= M->nparts) return;
     char cmd[200];
-    const char *n = M->parts[sel_part].name;   /* "boot" or "recovery" */
+    const char *n = M->parts[sel_part].name;
     if (pself == PSELF_WIPE) snprintf(cmd, sizeof cmd, "RB_SELF_OK=1 sh /system/bin/rb-do.sh wipe-part '%s'", n);
     else if (pself > PSELF_FMT) snprintf(cmd, sizeof cmd, "RB_SELF_OK=1 sh /system/bin/rb-do.sh format '%s' %s", n, SELF_FS[pself - PSELF_FMT - 1]);
     else return;
     pself = 0;
     op_start(SCR_PARTS, cmd);
+}
+static void pself_formats(lv_obj_t *d) {
+    if (pself < PSELF_FMT) return;
+    lv_obj_t *r = seg_box(d);
+    for (int k = 0; k < 4; k++)
+        on_pick(seg_item_as_is(r, SELF_FS[k], pself == PSELF_FMT + 1 + k), SCR_PART_SHEET, &pself, PSELF_FMT + 1 + k);
+}
+static void pself_slide(lv_obj_t *d, const char *name) {
+    char sl[64];
+    if (pself == PSELF_WIPE) snprintf(sl, sizeof sl, "slide to wipe %s", name);
+    else snprintf(sl, sizeof sl, "slide to format %s as %s", name, SELF_FS[pself - PSELF_FMT - 1]);
+    slide_do(slide_to(d, sl, C_RED), pself_go);
+}
+/* What the phone's hardware needs (the profile's keep list): its content came with the phone, no system brings it back */
+static bool part_kept(const char *name) {
+    const char *k = rb_get("keep", "");
+    size_t n = strlen(name);
+    for (const char *q = k; (q = strstr(q, name)); q += n)
+        if ((q == k || q[-1] == ' ') && (!q[n] || q[n] == ' ')) return true;
+    return false;
 }
 static lv_obj_t *build_part_sheet(void) {
     lv_obj_t *s = build_parts();
@@ -271,11 +284,7 @@ static lv_obj_t *build_part_sheet(void) {
         on_pick(wb, SCR_PART_SHEET, &pself, pself == PSELF_WIPE ? 0 : PSELF_WIPE);
         lv_obj_t *all[4] = {bb, fl, fb, wb};
         for (int i = 0; i < 4; i++) { lv_obj_set_flex_grow(all[i], 1); lv_obj_set_width(all[i], 1); }
-        if (pself >= PSELF_FMT) {
-            lv_obj_t *r3 = seg_box(d);
-            for (int k = 0; k < 4; k++)
-                on_pick(seg_item_as_is(r3, SELF_FS[k], pself == PSELF_FMT + 1 + k), SCR_PART_SHEET, &pself, PSELF_FMT + 1 + k);
-        }
+        pself_formats(d);
         bool boot = !strcmp(p->name, "boot"), ours = boot ? rb_in_boot() : rb_get("recovery_label", NULL) != NULL;
         if (ours) wrap_text(d, boot ? LV_SYMBOL_WARNING "  RobustBoot is installed here."
                                     : LV_SYMBOL_WARNING "  RobustBoot's recovery is here.", F_ROW, C_AMBER);
@@ -288,10 +297,7 @@ static lv_obj_t *build_part_sheet(void) {
                                             "here at the next power-up.");
             else snprintf(t, sizeof t, "Afterwards RobustBoot is gone from the phone. Only fastboot can put it back.");
             wrap_text(d, t, F_SMALL, C_RED);
-            char sl[64];
-            if (pself == PSELF_WIPE) snprintf(sl, sizeof sl, "slide to wipe %s", p->name);
-            else snprintf(sl, sizeof sl, "slide to format %s as %s", p->name, SELF_FS[pself - PSELF_FMT - 1]);
-            slide_do(slide_to(d, sl, C_RED), pself_go);
+            pself_slide(d, p->name);
         }
     } else if (p->cls == RB_PART_PROTECTED) {
         wrap_text(d, "Never written (write guard).", F_SMALL, C_RED);
@@ -310,7 +316,7 @@ static lv_obj_t *build_part_sheet(void) {
         lv_obj_t *fb = button(r2, LV_SYMBOL_SETTINGS " format as", C_CARD, C_TEXT, 68);
         lv_obj_set_flex_grow(fb, 1);
         lv_obj_set_width(fb, 1);
-        on_pick(fb, SCR_PART_SHEET, &pfmt_open, !pfmt_open);
+        on_pick(fb, SCR_PART_SHEET, &pself, pself >= PSELF_FMT ? 0 : PSELF_FMT);
         lv_obj_t *bb = button(r2, LV_SYMBOL_SAVE " back up", C_CARD, C_TEXT, 68);
         lv_obj_set_flex_grow(bb, 1);
         lv_obj_set_width(bb, 1);
@@ -319,14 +325,7 @@ static lv_obj_t *build_part_sheet(void) {
         lv_obj_set_flex_grow(fl, 1);
         lv_obj_set_width(fl, 1);
         on_tap(fl, SCR_FILES);
-        if (pfmt_open) {   /* a quick format: only the filesystem's own structures are written */
-            lv_obj_t *r3 = seg_box(d);
-            static const char *const FS[4] = {"ext4", "f2fs", "vfat", "exfat"};
-            for (int k = 0; k < 4; k++) {
-                lv_obj_t *b = seg_item_as_is(r3, FS[k], false);
-                lv_obj_add_event_cb(b, part_format_cb, LV_EVENT_CLICKED, (void *)FS[k]);
-            }
-        }
+        pself_formats(d);   /* a quick format: only the filesystem's own structures are written */
         lv_obj_t *r4 = row(d, 12);
         lv_obj_t *rz = button(r4, LV_SYMBOL_SHUFFLE " resize", C_CARD, C_TEXT, 68);   /* smaller, or into free space */
         lv_obj_set_flex_grow(rz, 1);
@@ -335,7 +334,15 @@ static lv_obj_t *build_part_sheet(void) {
         lv_obj_t *wb = button(r4, LV_SYMBOL_TRASH " wipe", C_CARD, C_RED, 68);
         lv_obj_set_flex_grow(wb, 1);
         lv_obj_set_width(wb, 1);
-        lv_obj_add_event_cb(wb, part_action_cb, LV_EVENT_CLICKED, (void *)"wipe-part");
+        on_pick(wb, SCR_PART_SHEET, &pself, pself == PSELF_WIPE ? 0 : PSELF_WIPE);
+        if (pself == PSELF_WIPE || pself > PSELF_FMT) {
+            if (part_kept(p->name))
+                snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s came with the phone and its hardware needs it (firmware, settings of the maker). No system "
+                         "brings it back: without it Wi-Fi, SIM or sound can stop working in every system. Back it up first.", p->name);
+            else snprintf(t, sizeof t, "Everything on %s is lost.", p->name);
+            wrap_text(d, t, F_SMALL, C_RED);
+            pself_slide(d, p->name);
+        }
         const char *why = part_delete_why(p->name);
         if (!why) {
             lv_obj_t *db = button(r4, LV_SYMBOL_BACKSPACE " unallocate", C_CARD, C_RED, 68);

@@ -101,7 +101,14 @@ static void plan_from_entry(void) {   /* the name and the plan, from the chosen 
     int zk = zip_kind(sys);
     const char *os = zip_os(zk);
     if (zk == ZK_LINUX && strcmp(os, zk_name(zk))) snprintf(bi_name, sizeof bi_name, "%s", os);   /* it says its name itself */
-    else name_from_file(ENT[sel_entry].name, zk, bi_name, sizeof bi_name);
+    else if (side_chosen()) {   /* adb does not tell the file's name: the ROM's own ("lineage_ugg"), else what it is */
+        char rom[64];
+        int sdk;
+        zip_rom(rom, sizeof rom, &sdk);
+        rom[strcspn(rom, "_")] = 0;
+        if (rom[0]) name_from_file(rom, zk, bi_name, sizeof bi_name);
+        else snprintf(bi_name, sizeof bi_name, "%s", zk_name(zk));
+    } else name_from_file(ENT[sel_entry].name, zk, bi_name, sizeof bi_name);
     add_force = -2;
     add_data_gib = 0;
     nsl = 0;   /* its room: worked out by the screen that shows it (new_plan_anywhere) */

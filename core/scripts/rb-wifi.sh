@@ -52,6 +52,8 @@ start_pronto() {
         [ -e "$f" ] && ln -sf "$f" $FW/fw/$(basename $f | tr 'A-Z' 'a-z') && ln -sf "$f" $FW/fw/image/$(basename $f | tr 'A-Z' 'a-z')
     done
     ls $FW/fw/wcnss.mdt >/dev/null 2>&1 || { { echo "modem partition:"; ls $FW/modem $FW/modem/image; } 2>&1 | head -80 >> $LOG
+        [ -n "$(ls -A $FW/modem 2>/dev/null)" ] || { umount $FW/modem 2>/dev/null
+            fail "the modem partition is empty: the phone's Wi-Fi and SIM firmware is gone. Restore modem from a backup, or flash it from the stock ROM of this phone"; }
         umount $FW/modem 2>/dev/null; fail "no Wi-Fi firmware (wcnss) on the modem partition"; }
     for f in WCNSS_qcom_wlan_nv.bin WCNSS_wlan_dictionary.dat; do
         [ -e $FW/persist/$f ] && cp $FW/persist/$f $FW/fw/wlan/prima/

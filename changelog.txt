@@ -8,8 +8,12 @@ Fixed
 - An Android on mainline Linux started from the menu was about three times slower than when the phone's own bootloader
   starts it: four of its eight processors stayed on their slowest clock. LineageOS 24 on a Redmi 4X opens Settings in
   1.0 s now, 2.9 s with 0.7.3. Not tried on the Redmi Note 5A Prime / Y1.
-- Sideload refused a zip made for another phone name and named a switch that page did not have. It has "install it anyway"
-  now; the choice holds for one zip.
+- Sideload: the zip on the computer opens in Install like any other zip, where the system it goes into, its partitions,
+  its name and "install it anyway" are chosen; it is still read over adb while it installs. Before, it always went into
+  the phone's own partitions, and with two systems it could use the other system's boot image.
+- Storage, one partition: wipe and format ask with a slide. One tap was enough before, also on modem, dsp and others that
+  came with the phone; for those the screen now says what stops working without them.
+- Wi-Fi says so when the modem partition is empty.
 - Wi-Fi: firmware is found also when the modem partition keeps its names in capitals; when none is found, Wi-Fi's log
   lists what is there.
 - "save logs" saves Wi-Fi's log too, without network names and IP addresses.

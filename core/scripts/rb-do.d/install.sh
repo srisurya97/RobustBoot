@@ -102,10 +102,9 @@ boot_back() {   # RobustBoot in boot again after an installer had the system's i
     say "ok RobustBoot is in boot again, read back and compared"
     rm -f /tmp/rb-keep-boot.img
 }
-op_sideload() {   # the zip on the computer, as a file (core/rb-sideload), with what the Sideload screen was set to
-    RB_WIPE_CACHE=$(sed -n 's/^wipe=//p' /tmp/rb-sideload.on 2>/dev/null)
-    RB_AS_DEVICE=$(sed -n 's/^asdev=//p' /tmp/rb-sideload.on 2>/dev/null); rm -f /tmp/rb-sideload.on   # once
-    TITLE="Sideload"; op_install "$1"
+side_end() {   # exit code: the operation that read the computer's zip has ended (core/rb-sideload tells the computer)
+    [ -z "$SIDE" ] || { echo $1 > /tmp/rb-side.end.new && mv /tmp/rb-side.end.new /tmp/rb-side.end; }
+    SIDE=""
 }
 zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and more), which busybox cannot read
     if $BB unzip -l "$1" 2>/dev/null | grep -qF " $2" && $BB unzip -p "$1" "$2" 2>/dev/null > /tmp/rb-zx.$$ && [ -s /tmp/rb-zx.$$ ]; then cat /tmp/rb-zx.$$
@@ -187,7 +186,7 @@ df_mount0() { awk -v f="$1" 'index(f, $2 "/") == 1 && length($2) > l {l = length
 # An installer reads a piece, unpacks it, writes it, reads the next: the card waits while the eMMC works and the other way
 # round. So the zip is read into free memory ahead of it (the page cache: given up by itself when memory is needed).
 zip_ahead() {
-    ahead=""; [ -z "$TITLE" ] || return 0   # sideload: the zip comes from the computer piece by piece
+    ahead=""; [ -z "$SIDE" ] || return 0   # sideload: the zip comes from the computer piece by piece
     [ $(( $(stat -c %s "$1") / 1024 + 600000 )) -lt $(awk '/^MemAvailable/ {print $2}' /proc/meminfo) ] || return 0
     # its end first: on FAT that reads the file's whole chain. The installer starts there, and waited 55 s for those few
     # blocks behind the reading ahead (2026-12-24)
@@ -197,7 +196,7 @@ zip_ahead() {
 }
 op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 3> <fd for its messages> <zip>
     z=$1
-    say "title ${TITLE:-Install $(basename "$z")}"
+    if [ -n "$SIDE" ]; then say "title Install the zip from the computer"; else say "title Install $(basename "$z")"; fi
     [ -r "$z" ] || fail "cannot read $z"
     w=/tmp/rb-install; rm -rf $w; mkdir -p $w
     say "step Reading the installer"
@@ -242,14 +241,14 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     fi
     super_open
     # a sideload can be stopped: rb-sideload then stops handing out the zip. CANCEL stays 0: no write of ours is ever cut
-    [ -z "$TITLE" ] || echo "cancel 2" >> $ST
+    [ -z "$SIDE" ] || echo "cancel 2" >> $ST
     zip_ahead "$z"
     run_updater "$z" $f; r=$?
     [ -z "$ahead" ] || kill $ahead 2>/dev/null
-    [ -z "$TITLE" ] || echo "cancel 0" >> $ST
+    [ -z "$SIDE" ] || echo "cancel 0" >> $ST
     unlock_parts; super_back; lp_back
     [ $r = 0 ] || boot_ours
-    [ $r != 0 ] && [ -n "$TITLE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
+    [ $r != 0 ] && [ -n "$SIDE" ] && [ -e $CX ] && fail "Cancelled. The system may be half installed: install it again before starting it."
     [ $r = 0 ] || fail "the installer stopped with error $r (see the log)"
     run_extras "$f" || { boot_ours; fail "a queued zip stopped (see the log); the main one was installed"; }
     sync
@@ -315,7 +314,7 @@ pre_format() {   # RB_FORMAT: name:fs ..., like TWRP's wipe before an install (c
 }
 install_finish() {   # message: the install screen's options afterwards (RB_WIPE_CACHE, RB_REBOOT), then done
     [ "$RB_WIPE_CACHE" = 1 ] && { say "step Wiping caches"; wipe_cache_keep; rm -rf /data/dalvik-cache 2>/dev/null; say "ok /cache and the ART cache"; }
-    if [ "$RB_REBOOT" = 1 ]; then say "done $1: restarting in 3 s"; sync; sleep 3; setprop sys.powerctl reboot,; exit 0; fi
+    if [ "$RB_REBOOT" = 1 ]; then say "done $1: restarting in 3 s"; sync; side_end 0; sleep 3; setprop sys.powerctl reboot,; exit 0; fi
     say "done $1"
 }
 

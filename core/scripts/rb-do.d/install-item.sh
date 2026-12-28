@@ -173,7 +173,8 @@ op_install_item() {
     [ -r "$plan" ] || fail "no plan $plan"
     z=$(plan_get zip $plan); id=$(plan_get item $plan); nm=$(plan_get name $plan)
     sp=$(plan_role $plan sys); dp=$(plan_role $plan data); mp=$(plan_role $plan meta)
-    say "title Install $(basename "$z") as ${nm:-$id}"
+    zn="$(basename "$z")"; [ -z "$SIDE" ] || zn="the zip from the computer"
+    say "title Install $zn as ${nm:-$id}"
     echo "$id" | grep -qE '^[a-z0-9][a-z0-9-]{0,39}$' || fail "bad item id: $id"
     [ -r "$z" ] || fail "cannot read $z"
     [ -n "$sp" ] && [ -n "$dp" ] && [ -n "$mp" ] || fail "the plan needs partitions for sys, data and meta"

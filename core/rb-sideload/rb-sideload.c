@@ -1,8 +1,11 @@
-/* rb-sideload: `adb sideload file.zip`, as TWRP does it. The zip stays on the computer: it appears here as a file (FUSE)
+/* rb-sideload: `adb sideload file.zip`. The zip stays on the computer: it appears here as a file (FUSE)
  * whose blocks are asked for over adb when the installer reads them, so its size does not matter.
  *   rb-sideload <socket fd> <size> <block size>      started by adbd (patch 0101) for the service "sideload-host:<size>:<block>"
  * It runs only while the Sideload screen waits for it (/tmp/rb-sideload.on): adb has no key check here, and a computer
- * must not be able to install by itself. Then: `rb-do.sh sideload <file>`, its exit code in /tmp/rb-op.exit.
+ * must not be able to install by itself. The screen then opens the file in Install, where the system is chosen.
+ * /tmp/rb-side.zip   its path, while it is here (a new name each time: the screens remember what they read by name)
+ * /tmp/rb-side.use   an operation reads it now (rb-do.sh): its Cancel counts
+ * /tmp/rb-side.end   how that ended (rb-do.sh), or 1 from the screen's cancel: told to the computer, and the file goes
  * Host protocol (adb, sideload_host): we send an 8-digit block number, it sends that block; DONEDONE or FAILFAIL ends it.
  * FUSE is spoken directly: one folder with one read-only file. */
 #include <errno.h>
@@ -18,17 +21,20 @@
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
-#include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef DIR_
-#define DIR_ "/tmp/rb-side"
+#define DIR_ "/tmp/rb-sideload"      /* the folder adb push uses: covered while the zip is here */
 #endif
-#define NAME "package.zip"
+#define HERE "/tmp/rb-side.zip"
+#define USE "/tmp/rb-side.use"
+#define END "/tmp/rb-side.end"
 #define SLOTS 256                 /* blocks kept: 16 MiB with adb's 64 KiB */
 #define MAXREAD (128 * 1024)
 
 static int host, dev;
+static char name[32];
 static uint64_t size; static uint32_t block;
 static struct { int64_t no; uint64_t used; uint8_t *data; } slot[SLOTS];
 static uint64_t tick; static int lost, stop;   /* the computer is gone; cancelled on the phone */
@@ -43,6 +49,7 @@ static int all(int fd, void *p, size_t n, int out) {
     }
     return 0;
 }
+static int cancelled(void) { return !access(END, F_OK) || (!access(USE, F_OK) && !access("/tmp/rb-op.cancel", F_OK)); }
 static uint8_t *get(uint64_t no) {
     int old = 0;
     for (int i = 0; i < SLOTS; i++) {
@@ -56,8 +63,9 @@ static uint8_t *get(uint64_t no) {
     snprintf(q, sizeof q, "%08llu", (unsigned long long)no);
     uint64_t at = no * block, n = size - at < block ? size - at : block;
     if (all(host, q, 8, 1)) { lost = 1; return NULL; }
-    for (struct pollfd p = {.fd = host, .events = POLLIN}; poll(&p, 1, 300) == 0;)   /* a slow or stuck computer: still stoppable */
-        if (!access("/tmp/rb-op.cancel", F_OK)) { stop = lost = 1; return NULL; }
+    int waited = 0;
+    for (struct pollfd p = {.fd = host, .events = POLLIN}; poll(&p, 1, 300) == 0; waited++)   /* a slow or stuck computer: still stoppable */
+        if (cancelled() || (waited > 50 && access(USE, F_OK))) { stop = lost = 1; return NULL; }   /* the screen waits 15 s at most */
     if (all(host, slot[old].data, n, 0)) { lost = 1; return NULL; }
     slot[old].no = (int64_t)no;
     slot[old].used = ++tick;
@@ -88,7 +96,7 @@ static void serve(void) {
         answer(h->unique, 0, &o, o.minor < 23 ? FUSE_COMPAT_22_INIT_OUT_SIZE : sizeof o);
         return; }
     case FUSE_LOOKUP: {
-        if (h->nodeid != 1 || strcmp(arg, NAME)) { answer(h->unique, -ENOENT, NULL, 0); return; }
+        if (h->nodeid != 1 || strcmp(arg, name)) { answer(h->unique, -ENOENT, NULL, 0); return; }
         struct fuse_entry_out o = {.nodeid = 2, .generation = 1, .entry_valid = 60, .attr_valid = 60};
         attr(&o.attr, 2);
         answer(h->unique, 0, &o, sizeof o);
@@ -119,10 +127,10 @@ static void serve(void) {
         return; }
     case FUSE_READDIR: {
         struct fuse_read_in *r = arg;
-        union { struct fuse_dirent e; uint8_t raw[FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET + sizeof NAME)]; } u;
+        union { struct fuse_dirent e; uint8_t raw[FUSE_DIRENT_ALIGN(FUSE_NAME_OFFSET + sizeof name)]; } u;
         memset(&u, 0, sizeof u);
-        u.e.ino = 2; u.e.off = 1; u.e.namelen = sizeof NAME - 1; u.e.type = 8;
-        memcpy(u.raw + FUSE_NAME_OFFSET, NAME, sizeof NAME - 1);
+        u.e.ino = 2; u.e.off = 1; u.e.namelen = (uint32_t)strlen(name); u.e.type = 8;
+        memcpy(u.raw + FUSE_NAME_OFFSET, name, strlen(name));
         answer(h->unique, 0, &u, r->offset ? 0 : FUSE_DIRENT_SIZE(&u.e));
         return; }
     case FUSE_STATFS: { struct fuse_statfs_out o = {.st = {.bsize = 4096, .namelen = 255, .frsize = 4096}}; answer(h->unique, 0, &o, sizeof o); return; }
@@ -138,35 +146,35 @@ int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     if (!size || !block || block > 1 << 20) return 2;
     if (access("/tmp/rb-sideload.on", F_OK)) { fprintf(stderr, "rb-sideload: refused: the Sideload screen is not waiting\n"); all(host, "FAILFAIL", 8, 1); return 1; }
+    if (!access(HERE, F_OK) && !umount2(DIR_, MNT_DETACH)) unlink(HERE);   /* left by one that died */
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    snprintf(name, sizeof name, "computer-%ld.zip", (long)now.tv_sec);
     char opt[96];
     dev = open("/dev/fuse", O_RDWR | O_CLOEXEC);
-    umount2(DIR_, MNT_DETACH);
-    mkdir(DIR_, 0755);
+    mkdir(DIR_, 0777);
     snprintf(opt, sizeof opt, "fd=%d,rootmode=40000,user_id=0,group_id=0,allow_other,max_read=%d", dev, MAXREAD);
     if (dev < 0 || mount("rb-sideload", DIR_, "fuse", MS_NOSUID | MS_NODEV | MS_RDONLY | MS_NOEXEC, opt)) { perror("rb-sideload: fuse mount"); all(host, "FAILFAIL", 8, 1); return 1; }
-    unlink("/tmp/rb-op.exit");
-    pid_t pid = fork();
-    if (!pid) {
-        setsid();
-        int z = open("/dev/null", O_RDWR);
-        dup2(z, 0); dup2(z, 1); dup2(z, 2); close(host);
-        signal(SIGPIPE, SIG_DFL);
-        execl("/system/bin/sh", "sh", "/system/bin/rb-do.sh", "sideload", DIR_ "/" NAME, (char *)NULL);
-        _exit(127);
+    unlink(USE); unlink(END);
+    FILE *f = fopen(HERE, "w");
+    if (f) { fprintf(f, DIR_ "/%s\n", name); fclose(f); }
+    unlink("/tmp/rb-sideload.on");   /* once; the screen sees that it is gone and opens the file */
+    int rc = 1;
+    for (struct pollfd p[2] = {{.fd = dev, .events = POLLIN}, {.fd = host, .events = POLLIN}};;) {
+        int r = poll(p, 2, 200);
+        if (r > 0 && p[0].revents & POLLIN) serve();
+        else if (r > 0 && p[0].revents) break;                 /* unmounted by somebody */
+        else if (r > 0 && p[1].revents) lost = 1;              /* it speaks only when asked: the cable is out, or adb was stopped */
+        if (!access(END, F_OK)) {
+            if ((f = fopen(END, "r"))) { if (fscanf(f, "%d", &rc) != 1) rc = 1; fclose(f); }
+            break;
+        }
+        if (!stop && cancelled()) stop = 1;    /* Cancel: the installer reads errors from here on */
+        if (lost && access(USE, F_OK)) break;  /* nobody reads it; an installer gets errors until it ends */
     }
-    int st = -1;
-    for (struct pollfd p = {.fd = dev, .events = POLLIN};;) {
-        int r = poll(&p, 1, 200);
-        if (r > 0 && p.revents & POLLIN) serve();
-        else if (r > 0) break;                 /* unmounted by somebody */
-        if (!stop && !access("/tmp/rb-op.cancel", F_OK)) stop = 1;   /* Cancel: the installer reads errors from here on */
-        if (waitpid(pid, &st, WNOHANG) == pid) { pid = 0; break; }
-    }
-    if (pid > 0) waitpid(pid, &st, 0);
     umount2(DIR_, MNT_DETACH);
-    int rc = lost || stop ? 1 : WIFEXITED(st) ? WEXITSTATUS(st) : 1;   /* a cut cable is a failed install */
-    FILE *f = fopen("/tmp/rb-op.exit", "w");
-    if (f) { fprintf(f, "%d\n", rc); fclose(f); }
+    unlink(HERE); unlink(USE); unlink(END);
+    if (lost || stop) rc = 1;   /* a cut cable is a failed install */
     if (!lost) all(host, rc ? "FAILFAIL" : "DONEDONE", 8, 1);
     return rc;
 }
