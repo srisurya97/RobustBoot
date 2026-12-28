@@ -1,6 +1,6 @@
 # Plugins: the standard, version 1
 
-**What RobustBoot has of it (0.7.1 and newer):** `type=app` with the rights `screen`, `network`, `downloads` and `background`: packing, signature,
+**What RobustBoot has of it (0.7.1 and newer):** `type=app` with the rights `screen`, `network`, `downloads`, `background` and (0.7.4) `report`: packing, signature,
 install, list, switching off, removing, and the sandbox it runs in. Everything marked *reserved* belongs to the standard but is
 not built: a plugin that asks for it is told "it needs a newer RobustBoot" and is not installed. The browser is the first plugin; the
 standard is made for any.
@@ -110,6 +110,7 @@ sha256=<64 hex digits>
 | `listen:<port>` (*reserved*) | being reached from the network at this port; the screen shows it while it is on |
 | `downloads` | one folder the user chooses, for what the user agreed to save; the plugin knows it as `/downloads` and sees no other |
 | `background` | running in the background while another screen of RobustBoot is shown (below); without it the program pauses |
+| `report` (0.7.4) | the folder `/report`, read-only: what RobustBoot collected about this phone, its systems and their last starts, with private data left out ([rb-report.sh](../../core/scripts/rb-report.sh)). RobustBoot collects and saves the zip; the plugin only asks for it and reads. Not together with `network` |
 | `pick` (*reserved*) | files or a folder the user chooses each time in RobustBoot's own list, to read; writing back asks again |
 | `storage` (*reserved*) | a folder of its own that stays; without it everything it writes is gone when it ends |
 | `gpu` (*reserved*) | the graphics unit (`/dev/dri/renderD*`), no other device |
@@ -206,6 +207,7 @@ Lines of text: to the plugin on its standard input, from it on its standard outp
 | `saved <right, wrong or unknown> <path>` | a file is complete, and how its checksum was |
 | `where <0 or 1>` | let the user choose the folder for downloads; 1: it was asked for one file, `keep` follows |
 | `keep <0 or 1>` | that folder for later files too, or only for this one |
+| `report` | collect it (again): `/report/status` says what it is doing, a line each (`step`, `file`, `saved`, `nosave`, `fail`, `stopped`, `done`), `/report/facts.txt` what was found, as `key=value` |
 | `released`, `home` | all files are closed; leave this screen |
 
 Unknown lines are ignored, on both sides.

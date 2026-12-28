@@ -27,7 +27,7 @@ pack ok.zip "Test key"; pack two.zip "Test key" version=2.0 versionCode=2; pack 
 EDIT='sed -i s/^rights=.*/rights=screen,storage/ z/addon.prop' pack edited.zip "Test key"
 EDIT='printf X | dd of=z/addon.img bs=1 seek=20000 conv=notrunc 2>/dev/null' pack damaged.zip "Test key"
 pack right.zip "Test key" rights=screen,partitions; pack type.zip "Test key" type=driver; pack new.zip "Test key" minRobustBoot=99.0; pack id.zip "Test key" id=../../evil
-pack up.zip "Test key" start=../../system/bin/sh; pack kern.zip "Test key" "needs=kernel>=99"; pack offline.zip "Test key" rights=screen
+pack up.zip "Test key" start=../../system/bin/sh; pack kern.zip "Test key" "needs=kernel>=99"; pack offline.zip "Test key" rights=screen; pack report.zip "Test key" id=reporter rights=screen,report; pack spy.zip "Test key" rights=screen,report,network
 [ -f /s/addon.zip ] && cp /s/addon.zip $R/tmp/real.zip
 cat > $R/tmp/t.sh <<'T'
 export PATH=/rb/bin:/system/bin; D="sh /system/bin/rb-do.sh"; A="sh /system/bin/rb-addon.sh"
@@ -65,6 +65,9 @@ c "  no mount of it outside" '! grep -q "rb-addon-room" /proc/mounts'; off; c "i
 go $ONSD/probe; c "the one on the SD card runs as well" 'w ^root'; kill -TERM $P; sleep 0.5; c "  ended from outside: all of it" '! kill -0 $P && ! pidof probe'; exec 9>&-
 kill $N
 t "one without the network" $D addon-add /tmp/offline.zip $OWN; busybox nc -lk -p 5555 -e true >/dev/null 2>&1 & N=$!; go $OWN/probe; c "  reaches nothing, gets no folder" 'grep -qx "adb 0" /tmp/lines && grep -qx "downloads 0" /tmp/lines'; off; kill $N
+c "the report and the internet together: refused" 'no spy.zip "only one of them"'
+sh /system/bin/rb-report.sh; c "a report is made, with its zip" 'grep -qx done /tmp/rb-report/status && grep -q "^saved .*|SD card" /tmp/rb-report/status && ls $SD/RobustBoot-report-1.zip && ! grep -q "rb-report" /proc/mounts'; grep -E "^(fail|nosave)" /tmp/rb-report/status
+t "a plugin that may read it" $D addon-add /tmp/report.zip $OWN; go $OWN/reporter; c "  it sees the report, and cannot change it" 'grep -qx "report 1 0" /tmp/lines'; c "  and no more than that" '! grep "^bad" /tmp/lines'; off; c "one without the right does not" 'go $OWN/probe; grep -qx "report 0 0" /tmp/lines'; off; $D addon $OWN/reporter remove >/dev/null 2>&1
 printf X | dd of=$OWN/probe/addon.img bs=1 seek=20000 conv=notrunc 2>/dev/null; go $OWN/probe; c "changed on the storage: not started" 'grep -q "damaged" /tmp/errs && ! grep -q ^root /tmp/lines'; exec 9>&-
 t "switch it off" $D addon $ONSD/probe off; go $ONSD/probe; c "  not started" 'grep -q "switched off" /tmp/errs'; exec 9>&-; t "and on" $D addon $ONSD/probe on; c "  it is on" '[ ! -e $ONSD/probe/disable ]'
 WANT=no t "remove something that is no plugin: refused" $D addon $SD/Download remove; WANT=no t "or outside" $D addon /rb/keys remove

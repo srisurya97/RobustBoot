@@ -135,12 +135,14 @@ static void add_from_chosen(void) {
     snprintf(now, sizeof now, "%s/%s", cwd, ENT[sel_entry].name);
     if (!strcmp(now, last)) return;
     snprintf(last, sizeof last, "%s", now);
+    inst_asked = false;
     inst_into = INTO_UNSET;   /* where it goes is worked out again, and the queue starts empty */
     nq = 0;
     plan_from_entry();
 }
 static void add_pick(lv_event_t *e) {
     int i = (int)(intptr_t)lv_event_get_user_data(e);
+    bool more = add_queue_mode;
     if (add_queue_mode) {   /* one more zip for the queue */
         add_queue_mode = false;
         if (i >= 0 && i < npk && nq < QMAX) {
@@ -148,7 +150,7 @@ static void add_pick(lv_event_t *e) {
             if (!strpbrk(QZ[nq], "'|")) nq++;
         }
     } else add_select(i);
-    lv_async_call(go_now, (void *)(intptr_t)SCR_INSTALL);
+    lv_async_call(go_now, (void *)(intptr_t)(more ? SCR_INSTALL : SCR_WHERE));
 }
 /* the preview draws each step on its own: there, the first package found stands for the one picked */
 static void add_preview_pick(void) {

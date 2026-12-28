@@ -25,6 +25,7 @@ c "guard: protected and identity cannot be written" 'for p in sbl1 aboot tz keym
 t "format cache ext4" $D format cache ext4; mkdir -p /cache; mount $BY/cache /cache; mkdir -p /cache/robustboot
 SD=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env | tr -d '"'); mkdir -p $SD; mkfs.fat -F 32 $CARD >/dev/null 2>&1; mount -t vfat $CARD $SD || { mkfs.ext4 -q $CARD 2>/dev/null || mke2fs -q -t ext4 $CARD; mount $CARD $SD; }; grep " $SD " /proc/mounts | cut -d' ' -f3
 head -c 20000000 /dev/urandom > /tmp/a.img; t "flash logdump-size image to recovery" $D flash /tmp/a.img recovery; c "  content on it" 'cmp -n 20000000 /tmp/a.img $BY/recovery'
+echo /tmp/a.img > /tmp/rb-side.zip; t "an image from the computer" $D flash /tmp/a.img recovery; c "  read into memory first, on the partition, and the computer hears that it worked" 'grep -q "Reading it from the computer" /tmp/rb-op.status && cmp -n 20000000 /tmp/a.img $BY/recovery && [ "$(cat /tmp/rb-side.end)" = 0 ] && [ ! -e /tmp/rb-side.img ]'; rm -f /tmp/rb-side.*
 WANT=no t "flash to sbl1 refused" $D flash /tmp/a.img sbl1; WANT=no t "format persist refused" $D format persist ext4
 for f in ext4 f2fs vfat exfat; do t "format cust $f" $D format cust $f; c "  no name on it" '[ -z "$(blkid -o value -s LABEL $BY/cust)" ]'; done
 t "format cust vfat with a name" $D format cust vfat MYCARD; c "  the name" '[ "$(blkid -o value -s LABEL $BY/cust)" = MYCARD ]' 
@@ -117,7 +118,7 @@ WANT=no t "wipe everything, /metadata broken: stops" $D wipe everything; mount $
 c "userdata is mounted by its by-name path now" 'grep -q "by-name/userdata /tmp/ud" /proc/mounts'
 t "resize userdata 600 -> 300 MiB, files kept, while mounted" $D resize-part userdata 314572800 keep; sleep 1; c "  300 MiB" '[ $(size userdata) = 300 ]'; mount $BY/userdata /tmp/ud; c "  the file and 200 others unchanged" '[ "$(cat /tmp/ud/f)" = mine ] && cd /tmp/ud && sha256sum -c /tmp/ud.sum && cd /'; cd /; umount /tmp/ud
 printf 'disk=%s\nnew=super9 104857600 ext4\nnew=data9 rest f2fs\n' $RBDISK > /tmp/plan; t "two new partitions after it" $D partition /tmp/plan; c "  both there: $(G)" '[ -b $(readlink -f $BY/super9) ] && [ -b $(readlink -f $BY/data9) ]'
-umount $BY/data9 2>/dev/null; mkdir -p /tmp/s8; mount $BY/data9 /tmp/s8; cp /tmp/t.zip /tmp/s8/rom.zip; printf 'disk=%s\nzip=/tmp/s8/rom.zip\nshrink=data9 104857600 ext4\n' $RBDISK > /tmp/plan2; WANT=no t "a plan that would erase the ROM file's own partition: refused" $D partition /tmp/plan2; c "  the file is there" '[ -s /tmp/s8/rom.zip ]'; umount /tmp/s8
+umount $BY/data9 2>/dev/null; mkdir -p /tmp/super8.was; mount $BY/data9 /tmp/super8.was; cp /tmp/t.zip /tmp/super8.was/rom.zip; printf 'disk=%s\nzip=/tmp/super8.was/rom.zip\nshrink=data9 104857600 ext4\n' $RBDISK > /tmp/plan2; WANT=no t "a plan that would erase the ROM file's own partition: refused" $D partition /tmp/plan2; c "  the file is there" '[ -s /tmp/super8.was/rom.zip ]'; umount /tmp/super8.was
 mkdir -p /tmp/s9; mount $BY/super9 /tmp/s9; c "  mounted" 'grep -q /tmp/s9 /proc/mounts'
 sed -i '/^data9$/d' /cache/robustboot/made; WANT=no t "delete super9, one RobustBoot did not make after it: refused" $D part-delete super9; echo data9 >> /cache/robustboot/made   # not mounted meanwhile: off the list, the write guard closes it
 umount /tmp/s9; mount $BY/data9 /tmp/s9; for i in $(seq 1 60); do head -c $((i * 7000)) /dev/urandom > /tmp/s9/r$i; done; (cd /tmp/s9 && sha256sum r* > /tmp/s9.sum)
@@ -180,6 +181,26 @@ modem_was=$(readlink $BY/modem); /rb/bin/busybox truncate -s 40M /tmp/empty.img;
 sh /system/bin/rb-wifi.sh on >/dev/null 2>&1; c "an empty modem partition is named as such" 'grep -q "modem partition is empty" /tmp/rb-wifi.state'; umount /tmp/rb-fw/modem /tmp/rb-fw/persist 2>/dev/null; losetup -d $el; ln -sfn "$modem_was" $BY/modem; rm -f /tmp/empty.img /tmp/rb-wifi-used
 grep -v "^new=md8" /tmp/plana > /tmp/planb; RB_AS_DEVICE=1 WANT=no t "  no metadata partition planned: refused" $D install-zip /tmp/planb; c "  nothing made" '[ ! -e $BY/super8 ]'
 echo /cache/al.zip > /tmp/rb-side.zip; RB_AS_DEVICE=1 t "  installed because the user says so" $D install-zip /tmp/plana; c "  the computer hears that it worked" '[ "$(cat /tmp/rb-side.end)" = 0 ]'; rm -f /tmp/rb-side.*; c "  the phone has its own name again" '[ -n "$own" ] && [ "$(getprop ro.product.device)" = "$own" ]'
+# an addition for it later on: its installer finds that system's partitions and boot image under the usual names, the others locked
+mkdir -p /tmp/ad/META-INF/com/google/android; cat > /tmp/ad/META-INF/com/google/android/update-binary <<'A'
+#!/system/bin/sh
+echo "ui_print Adding" > /proc/self/fd/$2; B=/dev/block/bootdevice/by-name; [ -e $B ] || B=/dev/block/by-name; ls -l $B/ > /tmp/ad.seen
+[ -e /tmp/ad.stop ] && exit 7
+d=/dev/block/mapper/system; [ -e $d ] || d=$B/system
+mkdir -p /tmp/adm; mount -t ext4 $d /tmp/adm && echo added > /tmp/adm/added && umount /tmp/adm || exit 1
+[ -e /tmp/ad.boot ] && printf 'X' | dd of=$B/boot bs=1 seek=100 conv=notrunc
+dd if=/dev/zero of=/dev/block/by-name/recovery bs=512 count=1 conv=notrunc && exit 1
+exit 0
+A
+( cd /tmp/ad && bsdtar --format zip -cf /cache/add.zip META-INF ); I=/cache/robustboot/items/al; mke2fs -q -F -t ext4 $BY/super8; cp $I/boot.img /tmp/al-boot; cp /tmp/a.img /tmp/rec-was; head -c 1048576 $BY/recovery > /tmp/rec-was
+t "a zip added to it later" $D install-add /cache/add.zip al; grep -vE "^(title|progress)" /tmp/rb-op.status | sed "s/^/      /" | tail -14
+c "  on its system partition, its boot image as before, recovery untouched" 'mkdir -p /tmp/am; mount -o ro $BY/super8 /tmp/am && grep -q added /tmp/am/added; r=$?; umount /tmp/am; [ $r = 0 ] && cmp /tmp/al-boot $I/boot.img && head -c 1048576 $BY/recovery | cmp -s - /tmp/rec-was'
+c "  the links are the phone's again" '[ "$(readlink -f $BY/system)" != "$(readlink -f $BY/super8)" ]'
+touch /tmp/ad.boot; t "  one that changes the boot image" $D install-add /cache/add.zip al; c "  the new one is kept, with its checksum" '! cmp -s /tmp/al-boot $I/boot.img && [ "$(sha256sum $I/boot.img | cut -d" " -f1)" = "$(sed -n "s/^sha256=//p" $I/item)" ]'; rm /tmp/ad.boot
+touch /tmp/ad.stop; WANT=no t "  one that stops: said" $D install-add /cache/add.zip al; rm /tmp/ad.stop; WANT=no t "  a system that is not there" $D install-add /cache/add.zip nobody
+dd if=$BY/super8 of=/tmp/super8.was bs=1M 2>/dev/null; mkdir -p /dev/block/mapper; ( rb-lp init $BY/super8 super8; rb-lp create $BY/super8 system 12582912; rb-lp map $BY/super8 "" rw; ls -l /dev/block/mapper /dev/block/dm-* /dev/dm-*; mke2fs -q -F -t ext4 /dev/block/mapper/system; rb-lp dm-remove system ) 2>&1 | sed "s/^/      lp: /"
+t "  the same system with dynamic partitions" $D install-add /cache/add.zip al; c "  on its own system, and nothing stays mapped" '! rb-lp dm-list | grep -q "^system" && rb-lp map $BY/super8 "" rw && mount -o ro /dev/block/mapper/system /tmp/am && grep -q added /tmp/am/added; r=$?; umount /tmp/am; rb-lp dm-remove system; [ $r = 0 ]'; dd if=/tmp/super8.was of=$BY/super8 bs=1M 2>/dev/null; rm -rf /tmp/super8.was
+echo /cache/add.zip > /tmp/rb-side.zip; t "  from the computer" $D install-add /cache/add.zip al; c "  the computer hears that it worked" '[ "$(cat /tmp/rb-side.end)" = 0 ]'; rm -rf /tmp/rb-side.* /tmp/ad /tmp/ad.seen
 . /system/bin/rb-img.sh; BB=/rb/bin/busybox; AL=$IT/al/boot.img
 c "  the second bootloader is still in front" '[ "$(img_start $AL)" = 524288 ] && dd if=$AL bs=1 skip=2048 count=6 2>/dev/null | grep -q SECOND'
 c "  plain: device trees after the kernel" 'img_plain $AL /tmp/alp && [ "$(img_u32 /tmp/alp 40)" = 0 ] && dd if=/tmp/alp bs=1 skip=2048 count=6004 2>/dev/null | tail -c 4 | grep -q TREE'

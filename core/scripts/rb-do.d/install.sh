@@ -103,7 +103,7 @@ boot_back() {   # RobustBoot in boot again after an installer had the system's i
     rm -f /tmp/rb-keep-boot.img
 }
 side_end() {   # exit code: the operation that read the computer's zip has ended (core/rb-sideload tells the computer)
-    [ -z "$SIDE" ] || { echo $1 > /tmp/rb-side.end.new && mv /tmp/rb-side.end.new /tmp/rb-side.end; }
+    [ -z "$SIDE" ] || { echo $1 > /tmp/rb-side.end.new && mv /tmp/rb-side.end.new /tmp/rb-side.end; rm -f /tmp/rb-side.img; }
     SIDE=""
 }
 zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and more), which busybox cannot read

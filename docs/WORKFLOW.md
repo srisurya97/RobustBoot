@@ -65,7 +65,8 @@ Only when the owner says so. Files, names and texts: [templates/RELEASE-FILES.md
 | 12 | README's version table, [TODO.md](TODO.md) | up to date |
 | 13 | The owner posts the Telegram text | |
 
-- A started system must also be **fast**, not only up: both `/sys/devices/system/cpu/cpufreq/policy0` and `policy1` exist in it, and it scrolls as when the bootloader starts it. 0.7.3 was tagged without this check and left four processors on their slowest clock.
+- A build for a tester is tagged too: `v<version>-dev`, then `-dev2` and so on (the first ones were called `-testver`), on a commit of its own that changes only `VERSION`. Its tag tells which source a tester has.
+- A started system must also be **fast**, not only up: both `/sys/devices/system/cpu/cpufreq/policy0` and `policy1` exist in it, and it scrolls as when the bootloader starts it. 0.7.3 was finished without this check and left four processors on their slowest clock.
 - Starting a system is tested **from recovery**, not from memory: after an unlock RobustBoot restarts, and then runs what is flashed.
 - Linux 4.19 is not developed any more. An image with it (`tools/host/build.sh 4.19`, tag `v<version>-linux-4.19`) is released only when asked for.
 

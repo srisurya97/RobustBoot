@@ -19,6 +19,7 @@ static char bi_name[40] = "My system";   /* the new system's name in the boot me
 #define INTO_PHONE (-2)
 #define INTO_UNSET (-9)
 static int inst_into = INTO_UNSET;
+static bool inst_asked;   /* "Where should this zip go?" was answered for this zip */
 /* TWRP's zip queue: more zips run after the chosen one, into the same partitions (rb-do.sh RB_EXTRA) */
 #define QMAX 4
 static char QZ[QMAX][600];
@@ -193,6 +194,14 @@ static void install_go(void) {
         finish_info(b->id, nm[0] ? nm : b->name);
         return;
     }
+    if (!strcmp(IP.cmd, "install-add")) {
+        snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_WIPE_CACHE=%d RB_REBOOT=%d sh /system/bin/rb-do.sh install-add", qe, inst_as_dev, inst_wipe, inst_reboot);
+        sh_arg(cmd, sizeof cmd, path);
+        sh_arg(cmd, sizeof cmd, b->id);
+        op_start(SCR_HOME, cmd);
+        finish_info(b->id, b->name);
+        return;
+    }
     /* its own partitions: updated (data kept), replaced (formatted), or repartitioned for the zip */
     if (!inst_plan_write(&IP, b, path)) return;
     /* formatting its data first is in the plan (use= ... f2fs-android), from the fit card's switch */
@@ -239,8 +248,16 @@ static void install_phone_go(void) {
 static lv_obj_t *build_install_one(void);
 static bool addon_zip_now(void);           /* 27b-addon.c */
 static lv_obj_t *build_addon_add(void);
+static bool where_shown;
 static lv_obj_t *build_install(void) {
     if (!zip_chosen_now()) return build_add();   /* no package yet: pick one */
     if (addon_zip_now()) return build_addon_add();
     return build_install_one();
+}
+static lv_obj_t *build_where(void) {   /* the question first, also for a zip that was here before */
+    inst_asked = false;
+    where_shown = true;
+    lv_obj_t *s = build_install();
+    where_shown = false;
+    return s;
 }

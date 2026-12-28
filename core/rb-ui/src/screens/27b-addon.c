@@ -6,7 +6,7 @@
  * It runs locked in (core/rb-addon) and from a copy in memory that was checked (rb-addon.sh); its folder for downloads is /downloads to it.
  *   to it:   touch <x> <y> <0|1>, go <words>, type <field> <words>, back, hide, show, release, place <the folder's name>, downloads /downloads, shown, quit
  *   from it: frame <0|1> (which of the two pictures in the file; the other is free once we say shown), ask <words>, edit <field> <1: hidden> <words>, loads <n> <percent> <name>, saved <right|wrong|unknown> <path>,
- *            released, where <0|1>, keep <0|1>, home; and from rb-addon: closed, opened <0|1> */
+ *            released, where <0|1>, keep <0|1>, report (collect everything for finding a fault, into its /report), home; and from rb-addon: closed, opened <0|1> */
 #define AO_OWN "/cache/robustboot/addons"            /* RobustBoot's own place: there without a card, and it stays when data or caches are wiped */
 #define AO_ON_STORAGE "RobustBoot/addons"            /* or in this folder of a storage */
 #define AO_SIDE 4                                    /* its frame uses the screen's whole width */
@@ -224,7 +224,31 @@ static void addon_folder_give(addon *x) {
     addon_say(x, l);
     addon_say(x, "downloads /downloads");
 }
+/* rb-report.sh for the plugin with the right "report", in a group of its own: ended with all it started, it closes what it opened */
+static pid_t report_pid;
+static bool report_runs(void) { if (report_pid && waitpid(report_pid, NULL, WNOHANG)) report_pid = 0; return report_pid; }
+static void report_start(void) {
+    if (!live || report_runs()) return;
+    if (!(report_pid = fork())) {
+        setsid();
+        int z = open("/dev/null", O_RDWR);
+        dup2(z, 0); dup2(z, 1); dup2(z, 2);
+        if (syscall(436, 3, ~0u, 0)) for (int i = 3; i < 1024; i++) close(i);
+        signal(SIGPIPE, SIG_DFL);
+        if (nice(5) == -1) {}
+        execl("/system/bin/sh", "sh", "/system/bin/rb-report.sh", (char *)NULL);
+        _exit(127);
+    }
+    if (report_pid < 0) report_pid = 0;
+}
+static void report_stop(void) {
+    if (!report_runs()) return;
+    kill(-report_pid, SIGTERM);
+    for (int i = 0; i < 500 && report_runs(); i++) usleep(10000);
+    if (report_pid) kill(-report_pid, SIGKILL);
+}
 static void addon_let_go(addon *x, bool end) {
+    if (may(x, "report")) report_stop();
     if (!x->pid) return;
     if (!may(x, "background")) addon_freeze(x, false);
     x->released = false;
@@ -309,6 +333,7 @@ static void addon_word(addon *x, char *l) {
         if (*a == '1') { char key[64]; snprintf(key, sizeof key, "addon_%s_folder", x->id); rb_setting_set_str(key, x->once); x->once[0] = 0; }
         else { x->once[0] = 0; addon_folder_give(x); }
     }
+    else if (!strcmp(l, "report")) { if (may(x, "report")) report_start(); }
     else if (!strncmp(l, "home", 4)) { if (on_screen(x)) lv_async_call(nav_home_do, NULL); }
 }
 static void addon_tick(lv_timer_t *t) {
@@ -543,7 +568,8 @@ static void demo_what(ao_what *w) {
 /* its rights in words; what no plugin ever gets */
 static void rights_card(lv_obj_t *s, const char *rights) {
     static const char *const R[][3] = {{"network", LV_SYMBOL_WIFI, "Connect to the internet"}, {"downloads", LV_SYMBOL_DOWNLOAD, "Save downloads to the folder you choose"},
-                                       {"background", LV_SYMBOL_REFRESH, "Keep running in the background"}};
+                                       {"background", LV_SYMBOL_REFRESH, "Keep running in the background"},
+                                       {"report", LV_SYMBOL_EYE_OPEN, "Read a report about this phone, without private data"}};
     addon y = {0};
     snprintf(y.rights, sizeof y.rights, "%s", rights);
     lv_obj_t *c = card(s);

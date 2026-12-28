@@ -11,6 +11,7 @@
 #   rb-do.sh install-sysimg <plan>                     Ubuntu Touch's signed archives into a boot item (pkg=<device-*.tar.xz>)
 #   rb-do.sh delete-item <id> [free [keep]]            a boot item; free: its own partitions emptied, the ones made removed;
 #                                                      keep: its data partition stays, its files open without it
+#   rb-do.sh install-add <zip> <item>                 an addition (Google apps) for an Android in partitions of its own
 #   rb-do.sh install-zip <plan>                        a zip into its own partitions (map=<its name> <partition> lines)
 #   rb-do.sh can-write <partition|/dev/block/X>        only the write guard: says allowed or refused, writes nothing
 #   rb-do.sh rb-install-boot                           RobustBoot into boot; what boot held becomes the first boot item
@@ -203,7 +204,7 @@ sha_of_dev() { sha_first "$1" "$2"; }
 
 # The operations, by topic (rb-do.d/<topic>.sh; they share the helpers above and each other's)
 . /system/bin/rb-img.sh || { fail "RobustBoot is damaged: rb-img.sh is missing"; }
-for part_ in wipe-flash backup install boot partitions install-item install-zip ubuntu-touch delete mount resize logs-modules unlock files archives addons; do
+for part_ in wipe-flash backup install boot partitions install-item install-zip install-add ubuntu-touch delete mount resize logs-modules unlock files archives addons; do
     . /system/bin/rb-do.d/$part_.sh || { fail "RobustBoot is damaged: rb-do.d/$part_.sh is missing"; }
 done
 
@@ -241,7 +242,7 @@ esac
 # does it read the zip on the computer (core/rb-sideload)?
 if [ -s /tmp/rb-side.zip ]; then
     case $cmd in
-    install) [ "$1" != "$(cat /tmp/rb-side.zip)" ] || SIDE=1 ;;
+    install|flash|install-add) [ "$1" != "$(cat /tmp/rb-side.zip)" ] || SIDE=1 ;;
     install-item|install-zip) ! grep -qF "$(cat /tmp/rb-side.zip)" "$1" || SIDE=1 ;;
     esac
     [ -z "$SIDE" ] || : > /tmp/rb-side.use
@@ -299,6 +300,7 @@ delete-snapshot) op_delete_snapshot "$1" ;;
 partition) [ $# = 1 ] || fail "usage: partition <plan file>"; op_partition "$1" ;;
 part-delete) [ $# = 1 ] || fail "usage: part-delete <name>"; op_part_delete "$1" ;;
 install-item) [ $# = 1 ] || fail "usage: install-item <plan file>"; op_install_item "$1" ;;
+install-add) [ $# = 2 ] || fail "usage: install-add <zip> <item>"; op_install_add "$1" "$2" ;;
 install-zip) [ $# = 1 ] || fail "usage: install-zip <plan file>"; op_install_zip "$1" ;;
 mount) op_mount "$1" ;;
 mount-storage) op_mount_storage "$1" ;;

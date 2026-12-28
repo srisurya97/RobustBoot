@@ -30,7 +30,7 @@ static lv_obj_t *build_install_from(void) {
         }
     }
     lv_obj_t *sd = card(s);
-    action_row(sd, LV_SYMBOL_USB, C_GREEN, "from a computer", "adb sideload or adb push: the zip opens in Install", "open",
+    action_row(sd, LV_SYMBOL_USB, C_GREEN, "from a computer", "adb sideload or adb push: a zip or an image", "open",
                C_ACCENT, SCR_SIDELOAD);
     lv_obj_t *k = card(s);
     text(k, "what can be installed", F_BIG, C_TEXT);

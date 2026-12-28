@@ -4,13 +4,21 @@ Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-l
 
 0.7.4 (not released yet), Linux 7.4
 -----------------------------------
+New
+- "Where should this zip go?" is asked before Install, for a zip by sideload, on the SD card or on USB: update or replace
+  a system, a new system, the phone's own partitions, or partitions chosen by hand. One is suggested. Google apps and
+  other additions only ask which system, and can now be added later to an Android in partitions of its own. The next page shows the details; nothing is written before the slide there.
+- "adb sideload" takes .img files too: RobustBoot asks which partition. A small image is read into memory first, so a
+  cable pulled out changes nothing.
+- Plugins can have the right "report": RobustBoot collects what is needed to find a fault (kept kernel logs of earlier
+  starts, partitions, touch, screen, Wi-Fi, installed systems) into one zip, without private data, and the plugin reads
+  it. For the plugin RobustBoot-Debug. Never together with the internet.
 Fixed
 - An Android on mainline Linux started from the menu was about three times slower than when the phone's own bootloader
   starts it: four of its eight processors stayed on their slowest clock. LineageOS 24 on a Redmi 4X opens Settings in
   1.0 s now, 2.9 s with 0.7.3. Not tried on the Redmi Note 5A Prime / Y1.
-- Sideload: the zip on the computer opens in Install like any other zip, where the system it goes into, its partitions,
-  its name and "install it anyway" are chosen; it is still read over adb while it installs. Before, it always went into
-  the phone's own partitions, and with two systems it could use the other system's boot image.
+- Sideload always went into the phone's own partitions, and with two systems it could use the other system's boot image.
+  Now it goes where you say (below).
 - Storage, one partition: wipe and format ask with a slide. One tap was enough before, also on modem, dsp and others that
   came with the phone; for those the screen now says what stops working without them.
 - Wi-Fi says so when the modem partition is empty.
@@ -19,8 +27,8 @@ Fixed
 - "save logs" saves Wi-Fi's log too, without network names and IP addresses.
 
 
-0.7.3 (2026-12-28, tagged, never released: 0.7.4 takes its place), Linux 7.4
-----------------------------------------------------------------------------
+0.7.3 (2026-12-28, never released: 0.7.4 takes its place), Linux 7.4
+--------------------------------------------------------------------
 New
 - Android zips without a super partition install as a new system too: every partition the zip writes (system, vendor on
   cust) and its metadata get a partition of their own, as big as the zip needs.

@@ -6,7 +6,6 @@ State: 0.7.4, 2026-12-28, not released yet. A finished point is deleted here and
 - [ ] Unzip: read ZIP64 sizes. A zip with a file over 2 GiB made by a new Python stopped Install for minutes.
 - [ ] The update page says "Android ... stays" also when no Android is installed.
 - [ ] Rescue for "DO NOT RESTART": put a saved partition table back from the screen. The web page promises it.
-- [ ] Debug plugin: a plugin that collects the logs and states of a system that does not work into one zip to send. The sandbox shows a plugin none of that, so it needs a right of its own (*reserved* in [design/ADDONS.md](design/ADDONS.md)): RobustBoot collects and masks, the plugin only asks for it and shows the file. Until then: the script RobustBoot-Debug.
 
 
 ## Waiting for a tester
@@ -16,6 +15,7 @@ State: 0.7.4, 2026-12-28, not released yet. A finished point is deleted here and
 - [ ] The general profile msm89x7 (rolex, riva, ugglite, land, prada), with 4.19.
 
 ## Not tried yet
+- [ ] Google apps added to an Android in partitions of its own (0.7.4): tried with a test zip that writes one file, not with a real package.
 - [ ] The start of a second Android beside the first (its data's security label is repaired since 0.6.2).
 - [ ] fastbootd: `flashall`, `update`, and from Windows.
 - [ ] Plugins with 4.19: exFAT and internal storage as the download folder.
@@ -26,6 +26,7 @@ State: 0.7.4, 2026-12-28, not released yet. A finished point is deleted here and
 - [ ] What deep sleep saves in battery: to be measured without a cable.
 
 ## Later
+- [ ] A newer zip of an Android without a super partition cannot update the installed one in place: delete it first.
 - [ ] Plugin kinds and rights marked *reserved* in [design/ADDONS.md](design/ADDONS.md).
 - [ ] Magisk modules: taken out in 0.7.1, never tested.
 - [ ] Program comments that still name another recovery: reword.

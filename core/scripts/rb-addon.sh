@@ -6,7 +6,7 @@
 #   rb-addon.sh start <folder> <frame file> <folder file> [arguments]    checks it again, then runs it locked in (rb-addon)
 # addon.prop is the only text that is signed; it holds the SHA-256 of addon.img, so the signature covers all of it.
 B=/rb/bin; BB=$B/busybox; KEYS=/rb/keys/addons.gpg
-KNOWN_RIGHTS=" screen network downloads background "
+KNOWN_RIGHTS=" screen network downloads background report "
 T=/tmp/.rb-addon.$$; umask 077
 val() { sed -n "s/^$1=//p" "$T/addon.prop" | head -1 | tr -d '\000-\037\177'; }
 at_least() {   # version wanted: is it as new as that
@@ -29,6 +29,7 @@ why_not() {   # the first thing that stops it, in words for the screen; nothing:
     case $(val memory) in *[!0-9]*|??????*) echo "its memory is not a number"; return ;; esac
     case ",$(val rights)," in *,screen,*) ;; *) echo "an app has to ask for the right \"screen\""; return ;; esac
     for r in $(val rights | tr -c 'a-zA-Z0-9:._-' ' '); do case $KNOWN_RIGHTS in *" $r "*) ;; *) unknown "right $r"; return ;; esac; done
+    case ",$(val rights | tr -d ' ')," in *,report,*) case ",$(val rights | tr -d ' ')," in *,network,*) echo "it asks for the report of this phone and the internet: only one of them is given"; return ;; esac ;; esac
     for n in $(val needs | tr ',' ' '); do
         case $n in "kernel>="[0-9]*) at_least "$(uname -r)" "${n#*>=}" || { echo "it needs Linux ${n#*>=} or newer"; return; } ;; *) unknown "need $(echo "$n" | cut -c1-24)"; return ;; esac
     done
@@ -80,6 +81,7 @@ start)
     cat "$d/addon.img" > "$img" && [ "$(sha256sum "$img" | cut -d' ' -f1)" = "$want" ] || { rm -f "$img"; echo "not started: its files are damaged: install it again" >&2; exit 1; }
     [ -n "$mem" ] || mem=$(awk '/^MemTotal/ {print int($2 / 2048)}' /proc/meminfo)
     rm -rf $T; trap - EXIT
+    case ",$rights," in *,report,*) mkdir -p /tmp/rb-report; chmod 755 /tmp/rb-report ;; esac
     exec $B/rb-addon "$id" "$img" "$start" "$rights" "$mem" "$frame" "$folder" "$@" ;;
 *) sed -n 's/^#   //p' "$0"; exit 2 ;;
 esac

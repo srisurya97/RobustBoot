@@ -572,7 +572,7 @@ static lv_obj_t *build_file(void) {
     text(d, t, F_SMALL, C_MUTED);
 
     if (!strcmp(k, "zip")) {
-        on_tap(button(d, LV_SYMBOL_DOWNLOAD "  install", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
+        on_tap(button(d, LV_SYMBOL_DOWNLOAD "  install", C_ACCENT, 0xffffff, 84), SCR_WHERE);
     } else if (!strcmp(k, "img")) {
         on_tap(button(d, LV_SYMBOL_DRIVE "  flash to a partition", C_ACCENT, 0xffffff, 84), SCR_FLASH);
     }
@@ -663,18 +663,33 @@ static int guess_partition(const char *file) {
     return best;
 }
 
+/* RobustBoot's own image, by the command line inside it: a file from the computer has no name that says so */
+static bool own_image(const char *path) {
+    char h[576] = "", c[513] = "";
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(h, 1, sizeof h, f) : 0;
+    if (f) fclose(f);
+    if (n != sizeof h || memcmp(h, "ANDROID!", 8) || !(f = fopen("/rb/own-cmdline.txt", "r"))) return false;
+    if (!fgets(c, sizeof c, f)) c[0] = 0;
+    fclose(f);
+    c[strcspn(c, "\n")] = 0;
+    return c[0] && strlen(c) < 512 && !strncmp(h + 64, c, 512);
+}
+static bool side_chosen(void);
+static void side_cancel_cb(lv_event_t *e);
 static int flash_target = -1;
 static void flash_go(void) {
     static char path[400];
     if (sel_entry < 0 || sel_entry >= nent || flash_target < 0) return;
     snprintf(path, sizeof path, "%s/%s", cwd, ENT[sel_entry].name);
-    op_run(SCR_FILES, "flash", path, M->parts[flash_target].name, NULL);
+    op_run(side_chosen() ? SCR_HOME : SCR_FILES, "flash", path, M->parts[flash_target].name, NULL);
 }
 
 static lv_obj_t *build_flash(void) {
     lv_obj_t *s = screen_base();
-    status_bar(s, "flash image", SCR_FILES);
     files_enter();
+    bool side = side_chosen();
+    status_bar(s, "flash image", side ? SCR_HOME : SCR_FILES);
     const rb_entry *e = chosen("img");
     if (!e) { wrap_text(s, "Choose an .img file in Files first.", F_ROW, C_MUTED); return s; }
     char sz[32], t[200];
@@ -683,13 +698,18 @@ static lv_obj_t *build_flash(void) {
     lv_obj_t *h = card(s);
     lv_obj_t *hr = row(h, 14);
     text(hr, LV_SYMBOL_DRIVE, F_HEAD, C_AMBER);
-    lv_obj_t *nm = wrap_text(hr, e->name, F_ROW, C_TEXT);
+    char path[800];
+    snprintf(path, sizeof path, "%s/%s", cwd, e->name);
+    bool own = strstr(e->name, "robustboot") || (live && own_image(path));
+    lv_obj_t *nm = wrap_text(hr, side ? own ? "RobustBoot, from the computer" : "an image from the computer" : e->name, F_ROW, C_TEXT);
     lv_obj_set_flex_grow(nm, 1);
     lv_obj_set_width(nm, 1);
-    snprintf(t, sizeof t, "%s, from %s", sz, cwd_stor >= 0 ? STOR[cwd_stor].name : "-");
+    if (side) lv_obj_add_event_cb(small_button(hr, "cancel", C_RED), side_cancel_cb, LV_EVENT_CLICKED, NULL);
+    if (side) snprintf(t, sizeof t, "%s, read over the cable: keep it in", sz);
+    else snprintf(t, sizeof t, "%s, from %s", sz, cwd_stor >= 0 ? STOR[cwd_stor].name : "-");
     text(h, t, F_SMALL, C_MUTED);
 
-    int target = flash_part >= 0 ? flash_part : guess_partition(e->name);
+    int target = flash_part >= 0 ? flash_part : guess_partition(own ? "robustboot" : e->name);
     lv_obj_t *c = grow_card(s);
     text(c, "write it to", F_BIG, C_TEXT);
     wrap_text(c, "Ordinary partitions only; ones too small for the image are greyed out. Critical and do-not-touch "
@@ -716,9 +736,8 @@ static lv_obj_t *build_flash(void) {
     /* what does not fit together is said here; only critical and do-not-touch partitions are ever refused */
     if (target >= 0) {
         const char *pn = M->parts[target].name, *w = NULL;
-        bool bootish = strstr(pn, "boot") || strstr(pn, "recovery"), img = false, own = strstr(e->name, "robustboot") != NULL;
-        char path[800], mg[8] = "";
-        snprintf(path, sizeof path, "%s/%s", cwd, e->name);
+        bool bootish = strstr(pn, "boot") || strstr(pn, "recovery"), img = false;
+        char mg[8] = "";
         FILE *ff = fopen(path, "rb");
         if (ff) { img = fread(mg, 1, 8, ff) == 8 && !memcmp(mg, "ANDROID!", 8); fclose(ff); }
         uint32_t wc = C_AMBER;

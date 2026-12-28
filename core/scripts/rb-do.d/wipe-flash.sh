@@ -19,15 +19,22 @@ item_boot_set() {   # boot image, item id: checked, then in place of the old one
 }
 op_flash() {   # any image to any ordinary partition: what does not fit together is said (rb-ui warns first), not refused
     f=$1; p=$2
-    say "title Flash $(basename "$f") to $p"
+    fn=$(basename "$f"); [ -z "$SIDE" ] || fn="the image from the computer"
+    say "title Flash $fn to $p"
     [ -r "$f" ] || fail "cannot read $f"
     d=$(dev_of "$p") || fail "no partition $p"
     guard $d
     sparse=""; sz=$(stat -c %s "$f"); psz=$(size_of $d)
     if [ "$($B/busybox od -An -tx4 -N4 "$f" | tr -d ' ')" = "ed26ff3a" ]; then
-        sparse=1; sz=$($B/rb-simg size "$f" 2>>$LOG) || fail "$(basename "$f") is a damaged sparse image"
+        sparse=1; sz=$($B/rb-simg size "$f" 2>>$LOG) || fail "$fn is a damaged sparse image"
     fi
-    [ "$sz" -le "$psz" ] || fail "$(basename "$f") is $sz bytes${sparse:+ unpacked}, $p only $psz"
+    [ "$sz" -le "$psz" ] || fail "$fn is $sz bytes${sparse:+ unpacked}, $p only $psz"
+    # from the computer: into memory first where it fits, so that a cable pulled out changes nothing on the partition
+    if [ -n "$SIDE" ] && [ $(($(stat -c %s "$f") / 1024 * 2 + 262144)) -lt "$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)" ]; then
+        say "step Reading it from the computer"
+        cat "$f" > /tmp/rb-side.img && [ "$(stat -c %s /tmp/rb-side.img)" = "$(stat -c %s "$f")" ] || fail "the computer stopped sending: nothing was written"
+        f=/tmp/rb-side.img
+    fi
     magic=$($BB dd if="$f" bs=8 count=1 2>/dev/null | tr -d '\000'); whole=1
     [ "$magic" = "ANDROID!" ] && [ "$(img_bytes "$f")" -gt "$sz" ] && whole=""
     if [ "$(name_of $d)" = boot ] && is_rb_boot $d && [ "$magic" = "ANDROID!" ]; then
@@ -46,7 +53,7 @@ op_flash() {   # any image to any ordinary partition: what does not fit together
         say "step Unpacking and writing $((sz / 1048576)) MiB, then comparing"
         run $B/rb-simg write "$f" $d || fail "$(tail -1 $LOG)"
         say "ok written and read back"
-        say "done $p now holds $(basename "$f") (unpacked)"
+        say "done $p now holds $fn (unpacked)"
         return
     fi
     say "step Writing $((sz / 1048576)) MiB"
@@ -58,13 +65,13 @@ op_flash() {   # any image to any ordinary partition: what does not fit together
     got=$(sha_of_dev $d $sz)
     [ "$got" = "$want" ] || fail "read back differs: $got"
     say "ok read back, same sha256"
-    say "done $p now holds $(basename "$f")"
+    say "done $p now holds $fn"
 }
 flash_rb_boot() {   # RobustBoot's own image over the RobustBoot in boot: with the marker that makes it the boot menu
     say "step Updating RobustBoot in boot"
     first "$1" $(img_bytes "$1") > /tmp/rb-self.img && img_set_cmdline /tmp/rb-self.img "$(cat /rb/own-cmdline.txt) rb.slot=boot"
     write_verify /tmp/rb-self.img $2; rm -f /tmp/rb-self.img
-    say "done RobustBoot in boot was updated from $(basename "$1")"
+    say "done RobustBoot in boot was updated from $fn"
 }
 
 # a formatted partition's old files are gone: so are the keys kept for them

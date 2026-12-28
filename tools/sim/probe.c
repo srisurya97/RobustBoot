@@ -47,6 +47,7 @@ int main(int argc, char **argv) {
     pid_t p = fork();   /* a room of its own inside, as the browser makes for a page */
     if (!p) _exit(unshare(CLONE_NEWNS) || mount(NULL, "/", NULL, MS_REC | MS_SLAVE, NULL) || mount("e", "/tmp", "tmpfs", 0, "size=64k") || chdir("/tmp") || mount(".", "/", NULL, MS_MOVE, NULL) || chroot(".") || setresuid(500, 500, 500) || !setresuid(0, 0, 0));
     int st = 1; waitpid(p, &st, 0); say("it can lock a part of itself in further", st != 0);
+    printf("report %d %d\n", can_open("/report/facts.txt", O_RDONLY), can_open("/report/facts.txt", O_WRONLY) || can_open("/report/new", O_WRONLY | O_CREAT));
     printf("adb %d\n", reach(5555));
     char x[300]; snprintf(x, sizeof x, "%s/from-probe", down);
     printf("downloads %d\n", *down && can_open(x, O_WRONLY | O_CREAT)); fflush(stdout);

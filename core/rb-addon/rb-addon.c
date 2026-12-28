@@ -5,6 +5,7 @@
  *   files     a root of its own: /app (the image, read-only), /tmp (in memory), /run/frame (its picture), /downloads, a small
  *             /dev and /proc. No storage, no partition, no key is there; the other mounts are taken out of its view
  *   rights    an own range of user ids that owns nothing here. It is "root" only in its own room, so it can lock parts of itself in further
+ *   report    only with "report": /report, what core/scripts/rb-report.sh collected, read-only
  *   network   only with "network"; it cannot be reached from outside
  *   memory    a limit of its own, and a limit of processes
  *   calls     those that change the kernel, the clock or other programs are refused
@@ -107,7 +108,7 @@ static void copy_text(const char *from, const char *to) {   /* a small file: res
     if (fd >= 0) { if (write(fd, s, strlen(s)) < 0) {} close(fd); }
 }
 /* the room, put over the old root; then every other mount is let go, so that none of them is kept busy from in here */
-static void room(const char *img, const char *frame, bool net) {
+static void room(const char *img, const char *frame, bool net, bool report) {
     static char line[4096], *at[1024];
     int n = 0;
     umask(022);              /* whoever starts this may have a stricter one: the plugin could not enter its own folders */
@@ -139,6 +140,10 @@ static void room(const char *img, const char *frame, bool net) {
     if (!access("/sys/devices/system/cpu", F_OK)) {   /* which cores are the fast ones */
         DO(mount("/sys/devices/system/cpu", "sys/devices/system/cpu", NULL, MS_BIND, NULL));
         DO(mount(NULL, "sys/devices/system/cpu", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
+    }
+    if (report) {
+        DO(mkdir("report", 0755) || mount("/tmp/rb-report", "report", NULL, MS_BIND, NULL));
+        DO(mount(NULL, "report", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY | MS_NOSUID | MS_NODEV | MS_NOEXEC, NULL));
     }
     int f = open("run/frame", O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
     DO(f < 0); close(f);
@@ -186,7 +191,7 @@ static void inside(const char *img, const char *start, const char *rights, const
     char c, prog[300], *argv[40];
     int n = 0;
     bool net = has(rights, "network");
-    room(img, frame, net);
+    room(img, frame, net, has(rights, "report"));
     DO(sethostname("plugin", 6));
     DO(unshare(CLONE_NEWUSER));
     DO(write(to, "u", 1) != 1 || read(from, &c, 1) != 1);     /* outside, the ids and /downloads are being set */

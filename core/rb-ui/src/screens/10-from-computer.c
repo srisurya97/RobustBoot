@@ -1,6 +1,6 @@
 /* Part of ui.c (included by it, in this order: one translation unit, so the screens share its static helpers). */
 /* ---------- Sideload ----------
- * Started here, then `adb sideload file.zip` on the computer: the zip opens in Install like any other, where the system
+ * Started here, then `adb sideload file.zip` on the computer: the zip opens like any other: where it goes is asked,
  * and the options are chosen, and is read over adb while it installs (core/rb-sideload: nothing is stored on the phone).
  * adb asks for no key, so nothing comes in unless this screen is waiting (/tmp/rb-sideload.on, taken by the first zip).
  * The other way stays: adb push into the same folder, in RAM (/tmp/rb-sideload, the model's "pc" storage). */
@@ -33,12 +33,15 @@ static void side_cancel_cb(lv_event_t *e) {
     sel_entry = -1;
     lv_async_call(go_now, (void *)(intptr_t)SCR_HOME);
 }
-static void side_open(int k) {   /* the first zip in that folder, in Install */
+static bool side_kind(const char *name) { const char *k = rb_file_kind(name); return !strcmp(k, "zip") || !strcmp(k, "img"); }
+static void side_open(int k) {   /* the first zip in that folder: where it goes is asked; an image: which partition */
     side_last = -1;
     open_stor = k;
     files_enter();
-    for (int i = 0; i < nent && sel_entry < 0; i++) if (!ENT[i].dir && !strcmp(rb_file_kind(ENT[i].name), "zip")) sel_entry = i;
-    lv_async_call(go_now, (void *)(intptr_t)SCR_INSTALL);
+    for (int i = 0; i < nent && sel_entry < 0; i++) if (!ENT[i].dir && side_kind(ENT[i].name)) sel_entry = i;
+    flash_part = -1;
+    bool img = sel_entry >= 0 && !strcmp(rb_file_kind(ENT[sel_entry].name), "img");
+    lv_async_call(go_now, (void *)(intptr_t)(img ? SCR_FLASH : SCR_WHERE));
 }
 static void side_tick(lv_timer_t *t) {
     static bool was;
@@ -51,7 +54,7 @@ static void side_tick(lv_timer_t *t) {
     was = on;
     static bool here;   /* a zip on the computer is open: when it goes, Install must not go on showing it */
     bool h = !access(SIDE_ZIP, F_OK);
-    if (here && !h && current == SCR_INSTALL && cwd_stor >= 0 && cwd_stor < nstor && !strcmp(STOR[cwd_stor].kind, "pc")) {
+    if (here && !h && (current == SCR_INSTALL || current == SCR_WHERE || current == SCR_FLASH) && cwd_stor >= 0 && cwd_stor < nstor && !strcmp(STOR[cwd_stor].kind, "pc")) {
         here = false;
         sel_entry = -1;
         lv_async_call(go_now, (void *)(intptr_t)SCR_SIDELOAD);
@@ -64,7 +67,7 @@ static void side_tick(lv_timer_t *t) {
     static rb_entry e[16];
     int n = rb_dir_list(STOR[k].path, e, 16);
     long long sz = -1;
-    for (int i = 0; i < n; i++) if (!e[i].dir && !strcmp(rb_file_kind(e[i].name), "zip")) { sz = (long long)e[i].size; break; }
+    for (int i = 0; i < n; i++) if (!e[i].dir && side_kind(e[i].name)) { sz = (long long)e[i].size; break; }
     if (sz > 0 && sz == side_last) {   /* the same size twice in a row: it has arrived */
         side_open(k);
         return;
@@ -99,20 +102,20 @@ static lv_obj_t *build_sideload(void) {
         text(r, "waiting for the computer", F_BIG, C_TEXT);
         lv_obj_t *code = code_box(c);
         text_as_is(code, "adb sideload file.zip", F_CODE, C_ACCENT);
-        wrap_text(c, "The zip opens in Install. Nothing is written before you slide there. Keep the cable in until it is done.", F_SMALL, C_MUTED);
+        wrap_text(c, "A zip or an .img file. Then RobustBoot asks where it goes. Nothing is written before you slide. Keep the cable in until it is done.", F_SMALL, C_MUTED);
         lv_obj_add_event_cb(button(s, LV_SYMBOL_CLOSE "  cancel", C_CARD, C_TEXT, 76), side_stop_cb, LV_EVENT_CLICKED, NULL);
     } else {
         lv_obj_t *c = card(s);
-        text(c, "install a zip from the computer", F_BIG, C_TEXT);
-        wrap_text(c, "It is read over adb while it installs: its size does not matter. The system and the options are chosen "
-                  "in Install, which opens by itself.", F_SMALL, C_MUTED);
+        text(c, "install from the computer", F_BIG, C_TEXT);
+        wrap_text(c, "A zip or an .img file. It is read over adb while it installs, so its size does not matter. "
+                  "RobustBoot asks where it goes.", F_SMALL, C_MUTED);
         lv_obj_add_event_cb(button(c, LV_SYMBOL_PLAY "  start sideload", C_ACCENT, 0xffffff, 80), side_start_cb, LV_EVENT_CLICKED, NULL);
         c = card(s);
         text(c, "or send it first, then choose", F_ROW, C_TEXT);
         lv_obj_t *code = code_box(c);
         snprintf(t, sizeof t, "adb push file.zip %s/", k >= 0 ? STOR[k].path : "/tmp/rb-sideload");
         wrap_text_as_is(code, t, F_CODE, C_ACCENT);
-        wrap_text(c, "It opens in Install, where the system and the options are chosen. It has to fit in memory.", F_SMALL, C_MUTED);
+        wrap_text(c, "RobustBoot asks where it goes. The file has to fit in memory.", F_SMALL, C_MUTED);
     }
     if (k >= 0 && live) {
         mkdir(STOR[k].path, 0777);

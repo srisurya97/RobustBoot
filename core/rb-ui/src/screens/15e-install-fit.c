@@ -191,6 +191,13 @@ static void inst_plan_make(inst_plan *P, int target) {
     }
     /* a system in partitions of its own */
     if (P->zk == ZK_UT) goto repartition;
+    if (P->zk == ZK_OTHER && !zip_legacy_sys) {   /* an addition: Google apps, a kernel */
+        P->cmd = "install-add";
+        P->replace = false;
+        P->ok = !strcmp(b->kind, "android");
+        if (!P->ok) snprintf(P->why, sizeof P->why, "This zip is for an Android; %s is not one.", b->name);
+        return;
+    }
     P->cmd = P->zk == ZK_ANDROID ? "install-item" : "install-zip";
     P->need_sys = P->zk == ZK_ANDROID ? sys : P->zk == ZK_LINUX ? need : 0;
     P->need_data = P->zk == ZK_ANDROID ? 2 * G : P->zk == ZK_HYBRIS ? need * 4 : 0;
@@ -340,6 +347,12 @@ static void fit_card(lv_obj_t *s) {
     inst_plan_make(&IP, inst_target);
     snprintf(t, sizeof t, IP.replace ? "replace %s" : "install over %s", b->name);
     text(c, t, F_BIG, IP.replace ? C_AMBER : C_TEXT);
+    if (!strcmp(IP.cmd, "install-add")) {
+        lv_label_set_text(lv_obj_get_child(c, -1), "what happens");
+        snprintf(t, sizeof t, "The zip's installer runs on %s's own partitions and its boot image. The other systems are locked meanwhile.", b->name);
+        wrap_text(c, t, F_SMALL, C_MUTED);
+        return;
+    }
     uint32_t col = item_color(inst_target);
     if (!IP.repart) {
         if (IP.need_sys) { snprintf(t, sizeof t, "system into %s", IP.sys[0] ? IP.sys : "-");

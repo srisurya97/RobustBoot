@@ -3,7 +3,7 @@
  *   rb-sideload <socket fd> <size> <block size>      started by adbd (patch 0101) for the service "sideload-host:<size>:<block>"
  * It runs only while the Sideload screen waits for it (/tmp/rb-sideload.on): adb has no key check here, and a computer
  * must not be able to install by itself. The screen then opens the file in Install, where the system is chosen.
- * /tmp/rb-side.zip   its path, while it is here (a new name each time: the screens remember what they read by name)
+ * /tmp/rb-side.zip   its path, while it is here: a .zip, or an .img when it is anything else (a new name each time: the screens remember what they read by name)
  * /tmp/rb-side.use   an operation reads it now (rb-do.sh): its Cancel counts
  * /tmp/rb-side.end   how that ended (rb-do.sh), or 1 from the screen's cancel: told to the computer, and the file goes
  * Host protocol (adb, sideload_host): we send an 8-digit block number, it sends that block; DONEDONE or FAILFAIL ends it.
@@ -147,15 +147,17 @@ int main(int argc, char **argv) {
     if (!size || !block || block > 1 << 20) return 2;
     if (access("/tmp/rb-sideload.on", F_OK)) { fprintf(stderr, "rb-sideload: refused: the Sideload screen is not waiting\n"); all(host, "FAILFAIL", 8, 1); return 1; }
     if (!access(HERE, F_OK) && !umount2(DIR_, MNT_DETACH)) unlink(HERE);   /* left by one that died */
+    unlink(USE); unlink(END);
+    uint8_t *b = get(0);   /* its first block says what it is: the computer does not send the file's name */
+    if (!b) { fprintf(stderr, "rb-sideload: the computer sent nothing\n"); return 1; }
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    snprintf(name, sizeof name, "computer-%ld.zip", (long)now.tv_sec);
+    snprintf(name, sizeof name, "computer-%ld.%s", (long)now.tv_sec, size > 4 && !memcmp(b, "PK\3\4", 4) ? "zip" : "img");
     char opt[96];
     dev = open("/dev/fuse", O_RDWR | O_CLOEXEC);
     mkdir(DIR_, 0777);
     snprintf(opt, sizeof opt, "fd=%d,rootmode=40000,user_id=0,group_id=0,allow_other,max_read=%d", dev, MAXREAD);
     if (dev < 0 || mount("rb-sideload", DIR_, "fuse", MS_NOSUID | MS_NODEV | MS_RDONLY | MS_NOEXEC, opt)) { perror("rb-sideload: fuse mount"); all(host, "FAILFAIL", 8, 1); return 1; }
-    unlink(USE); unlink(END);
     FILE *f = fopen(HERE, "w");
     if (f) { fprintf(f, DIR_ "/%s\n", name); fclose(f); }
     unlink("/tmp/rb-sideload.on");   /* once; the screen sees that it is gone and opens the file */
