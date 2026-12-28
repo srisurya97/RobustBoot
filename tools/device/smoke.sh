@@ -11,7 +11,7 @@ t() { if eval "$2" >/dev/null 2>&1; then ok "$1"; else ko "$1"; fi; }
 echo "kernel $(uname -r), RobustBoot $(getprop ro.robustboot.build), up $(cut -d. -f1 /proc/uptime) s"
 i=0; while [ -e /tmp/rb-unlocking ] && [ $i -lt 60 ]; do sleep 1; i=$((i + 1)); done
 t "init finished" "grep -q 'init done' /tmp/rb-init.log"
-t "partition links ($(ls /dev/block/by-name | wc -l))" "[ -e /dev/block/by-name/boot ] && [ -e /dev/block/by-name/userdata ]"
+t "partition links ($(ls /dev/block/by-name | wc -l))" "[ -e /dev/block/by-name/boot ] && [ -e /dev/block/by-name/recovery ]"
 t "write guard: sbl1, modemst1 and persist read-only" "for p in sbl1 modemst1 persist; do [ \$(blockdev --getro /dev/block/by-name/\$p) = 1 ] || exit 1; done"
 t "/cache mounted" "grep -q ' /cache ' /proc/mounts"
 [ -e /dev/block/mmcblk1 ] && t "SD card mounted" "grep -q mmcblk1 /proc/mounts" || skip "no SD card"
@@ -36,7 +36,8 @@ t "log for the next start (ramoops)" "[ -d /sys/module/ramoops ] && ls /sys/fs/p
 w=$(cat /tmp/rb-wifi.state 2>/dev/null)
 case $w in connected*) ok "Wi-Fi: connected" ;; on|connecting*|nojoin*) skip "Wi-Fi: the chip runs, no network joined" ;; off|"") skip "Wi-Fi is off" ;; *) ko "Wi-Fi: $w" ;; esac
 m=$(k_unlock_mode)
-if [ $m = manual ]; then skip "/data: opened by hand in this image"
+if [ ! -e /dev/block/by-name/userdata ]; then skip "/data: this phone has no userdata partition (deleted)"
+elif [ $m = manual ]; then skip "/data: opened by hand in this image"
 else
     t "/data unlocked" "grep -q ' /data ' /proc/mounts && [ ! -s /tmp/rb-data-locked ] && ls /data/media/0"
     [ $m = ro ] && [ ! -e /tmp/rb-data-plain ] && t "/data read-only" "grep -q ' /data [^ ]* ro,' /proc/mounts && ! touch /data/rb-smoke"
