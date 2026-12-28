@@ -97,7 +97,7 @@ fact mem_mib "$(awk '/^MemTotal/ {print int($2 / 1024)}' /proc/meminfo)"; fact m
 { see $T/model; for x in machine soc_id revision family raw_version foundry_id hw_platform platform_subtype; do see /sys/devices/soc0/$x; done
   for x in /sys/block/mmcblk[0-9]; do see $x/device/name $x/device/type $x/size $x/device/fwrev $x/device/life_time $x/device/pre_eol_info; done
   cat /proc/meminfo; grep -E 'System RAM|eserved' /proc/iomem; cat /proc/interrupts; } 2>/dev/null | put phone/parts.txt
-fact disk_life "$(one /sys/block/mmcblk0/device/life_time)"
+fact disk_life "$(one "$(dirname "$(readlink -f /sys/class/block/$(basename "$(readlink -f /dev/block/by-name/boot)"))")/device/life_time")"
 
 step "Touch, keys, screen"
 cat /proc/bus/input/devices | put phone/input-devices.txt
