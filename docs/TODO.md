@@ -1,6 +1,6 @@
 # To do
 
-State: 0.7.3, 2026-12-28, not released yet. A finished point is deleted here and gets its line in `changelog.txt`.
+State: 0.7.4, 2026-12-28, not released yet. A finished point is deleted here and gets its line in `changelog.txt`.
 
 ## Next version
 - [ ] Unzip: read ZIP64 sizes. A zip with a file over 2 GiB made by a new Python stopped Install for minutes.
@@ -9,7 +9,7 @@ State: 0.7.3, 2026-12-28, not released yet. A finished point is deleted here and
 - [ ] Debug plugin: a plugin that collects the logs and states of a system that does not work into one zip to send. The sandbox shows a plugin none of that, so it needs a right of its own (*reserved* in [design/ADDONS.md](design/ADDONS.md)): RobustBoot collects and masks, the plugin only asks for it and shows the file. Until then: the script RobustBoot-Debug.
 
 ## Waiting for a tester
-- [ ] 0.7.3 on the Redmi Note 5A Prime (ugg): starting LineageOS 24 with Linux 7.1.3; its /data unlock, USB drives, `RAMDISK_END_MAX`.
+- [ ] 0.7.4 on the Redmi Note 5A Prime (ugg): starting LineageOS 24 with Linux 7.1.3; its /data unlock, USB drives, `RAMDISK_END_MAX`.
 - [ ] The general profile msm89x7 (rolex, riva, ugglite, land, prada), with 4.19.
 
 ## Not tried yet

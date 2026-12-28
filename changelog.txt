@@ -2,8 +2,16 @@ RobustBoot: what changed, version by version, newest first.
 Dates are year-month-day. The kernel's own list is changelog.txt in RobustBoot-linux.
 
 
-0.7.3 (not released yet), Linux 7.4
+0.7.4 (not released yet), Linux 7.4
 -----------------------------------
+Fixed
+- An Android on mainline Linux started from the menu was about three times slower than when the phone's own bootloader
+  starts it: four of its eight processors stayed on their slowest clock. LineageOS 24 on a Redmi 4X opens Settings in
+  1.0 s now, 2.9 s with 0.7.3. Not tried on the Redmi Note 5A Prime / Y1.
+
+
+0.7.3 (2026-12-28, tagged, never released: 0.7.4 takes its place), Linux 7.4
+----------------------------------------------------------------------------
 New
 - Android zips without a super partition install as a new system too: every partition the zip writes (system, vendor on
   cust) and its metadata get a partition of their own, as big as the zip needs.
