@@ -272,7 +272,8 @@ android() {   # item id, its uses=: an Android as it lies on its partitions
             put "$a/dynamic-partitions.txt" < $W/lp
             for x in system system_a vendor vendor_a; do o=$(awk -v n=$x '$1 == "extent" && $2 == n {print $3; exit}' $W/lp); [ -z "$o" ] || look="$look $BY/$l:$x:$((o * 512))"; done
         else look="$look $BY/$l::0"; fi; done
-    fact "system_$1_part_missing" "$miss"; opened=0
+    for l in $(echo "$2" | tr ',' '\n' | sed -n 's/:data$//p; s/:meta$//p'); do [ -e "$BY/$l" ] || miss="$miss $l"; done
+    [ -z "$miss" ] || fact "system_$1_part_missing" "${miss# }"; opened=0
     for u_ in $(echo "$2" | tr ',' '\n' | sed 's/:.*//'); do [ -e "$BY/$u_" ] || echo "$1: its partition $u_ is not there" >&2; done
     for l in $look; do
         of=${l##*:}; l=${l%:*}; nm=${l##*:}; l=${l%:*}; dv=$(readlink -f "$l"); l=${l##*/}${nm:+-$nm}; echo "$l" > $W/at
