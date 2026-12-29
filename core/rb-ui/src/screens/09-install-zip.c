@@ -8,6 +8,7 @@ static uint64_t zip_need(char *how, int hl, uint64_t *sysp);
 static void multiboot_gate(lv_obj_t *s);
 static uint32_t item_color(int b);
 static void disk_map(lv_obj_t *parent, int k, bool pick);
+static void disk_map_now(lv_obj_t *parent, int k, bool pick);
 static int plan_scr = SCR_BI_DISK;   /* the screen the plan is edited on: the hand editor, or Install's Room */
 static void legend(lv_obj_t *parent);
 static void legend_with(lv_obj_t *parent, bool planner);

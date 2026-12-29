@@ -171,8 +171,8 @@ static lv_obj_t *build_parts(void) {
              "free (green) space to make a new one.", hidden);
     wrap_text(s, t, F_SMALL, C_MUTED);
     /* the map shows the disks as they are: no planned partitions, nothing picked */
-    int keep_bi = bi_part, keep_nsl = nsl;
-    bi_part = -1; nsl = 0;
+    int keep_bi = bi_part;
+    bi_part = -1;
     const int cols = W > H ? 5 : 3, tw = (MAP_W - (cols - 1) * 12) / cols;
     color_each = true;   /* until the end of this screen: its map, blocks and legend */
     for (int k = 0; k < DK.ndisks; k++) {
@@ -182,7 +182,7 @@ static lv_obj_t *build_parts(void) {
         spacer(hr);
         snprintf(t, sizeof t, "%s, %s", a, DK.disk[k].dev);
         text(hr, t, F_SMALL, C_MUTED);
-        disk_map(c, k, false);
+        disk_map_now(c, k, false);
         lv_obj_t *g = row(c, 12);
         lv_obj_set_flex_flow(g, LV_FLEX_FLOW_ROW_WRAP);
         lv_obj_set_flex_align(g, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
@@ -226,7 +226,7 @@ static lv_obj_t *build_parts(void) {
             if (p->gap) on_pick(b, SCR_PART_NEW, &pn_gap, i);
         }
     }
-    bi_part = keep_bi; nsl = keep_nsl;
+    bi_part = keep_bi;
     legend_with(s, false);
     color_each = false;
     return s;
@@ -504,6 +504,14 @@ static void disk_map(lv_obj_t *parent, int k, bool pick) {
     }
 }
 
+/* The disk as it is, also while a plan for a new system is kept (the Install page works one out by itself) */
+static void disk_map_now(lv_obj_t *parent, int k, bool pick) {
+    int n = nsl, sh = shrink_part, x = nxd;
+    bool man = don_manual;
+    nsl = 0; shrink_part = -1; nxd = 0; don_manual = false;
+    disk_map(parent, k, pick);
+    nsl = n; shrink_part = sh; nxd = x; don_manual = man;
+}
 static void legend_item(lv_obj_t *r, uint32_t c, const char *t) {
     lv_obj_t *it = row(r, 10);
     lv_obj_set_width(it, LV_SIZE_CONTENT);

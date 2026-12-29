@@ -449,12 +449,8 @@ static lv_obj_t *build_add_room(void) {
     lv_obj_set_flex_grow(ht, 1);
     lv_obj_set_width(ht, 1);
     {
-        int ks = nsl, kp = shrink_part, kx = nxd;
-        bool km = don_manual;
         text(mc, "now", F_SMALL, C_MUTED);
-        nsl = 0; shrink_part = -1; nxd = 0; don_manual = false;
-        disk_map(mc, bi_disk, true);
-        nsl = ks; shrink_part = kp; nxd = kx; don_manual = km;
+        disk_map_now(mc, bi_disk, true);
         text(mc, "after the install", F_SMALL, C_MUTED);
         disk_map(mc, bi_disk, false);
     }
