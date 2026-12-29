@@ -69,6 +69,9 @@ Fixed
 - Deleting a system that has no data partition of its own says that your files inside it go too.
 - A start image put into boot from outside is named after the system it belongs to.
 - With no system installed the boot menu says so.
+- An old Android beside a new one (Android 7 with 15 or 17) restarted after 48 seconds, because the new one had relabelled
+  the persist partition both share. When another Android than last time is started, RobustBoot now takes Android's note
+  "labelled already" off that partition's folders, and the Android sets its labels again. No file is changed.
 
 
 0.7.3 (2026-12-28, never released: 0.7.4 takes its place), Linux 7.4

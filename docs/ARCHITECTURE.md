@@ -51,7 +51,7 @@ each name's `bak`, `_a`, `_b` copies); first match wins:
 | Class | Comes from | Written |
 |---|---|---|
 | protected | boot chain, TrustZone, secure config | never |
-| identity | IMEI/EFS, calibration, device info, `/data`'s key (oem) | only by a restore of the phone's own backup; a factory reset deletes the old key folder |
+| identity | IMEI/EFS, calibration, device info, `/data`'s key (oem) | only by a restore of the phone's own backup; a factory reset deletes the old key folder; before another Android starts, two label notes are taken off `persist` (`rb-labels.sh`) |
 | other | the lists' `writable` and `keep` names, partitions RobustBoot made | yes |
 | unknown | named by neither file | never (shown as protected) |
 
@@ -61,7 +61,7 @@ Two layers enforce it. rb-do's `guard` refuses a command on a protected, identit
 `rb-part-class.sh --apply` sets those partitions read-only in the kernel (`blockdev --setro`), so zip installers,
 the terminal and `adb shell dd` are refused too: at start before adb (rb-init.sh), after /cache is mounted
 (rb-ui-start.sh), for each new partition (rb-hotplug.sh), and when every rb-do operation ends. rb-do lifts it only
-for an identity partition it restores, and for the factory reset's key folder. Whole disks stay writable for
+for an identity partition it restores, for the factory reset's key folder, and rb-labels.sh for `persist`. Whole disks stay writable for
 rb-do's own table changes (which keep protected partitions in place).
 
 A phone whose profile is `unverified` gets ordinary writes to known partitions (flash, install, format, restore,

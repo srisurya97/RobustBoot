@@ -130,6 +130,7 @@ fi
     fail "kexec load: $(tail -1 $w/kexec.log)"
 $BB umount /proc/iomem 2>/dev/null; trap - EXIT
 say "ok loaded"
+lb=$(sh /system/bin/rb-labels.sh "$src" 2>/dev/null); [ -z "$lb" ] || { say "$lb"; echo "rb-$lb" > /dev/kmsg; }   # the persist partition's labels
 # When and what: a phone that is back within two minutes did not get it going, and its menu then waits for a choice
 if [ -d $KEEP ]; then
     nm=$(sed -n 's/^name=//p' "$(dirname "$src")/item" 2>/dev/null)

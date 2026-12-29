@@ -186,6 +186,23 @@ M=$(readlink -f $BY/modem); blockdev --setrw $M; dd if=/dev/zero of=$M bs=1M cou
 sh /system/bin/rb-wifi.sh on >/dev/null 2>&1; c "Wi-Fi firmware named in capitals is found" '[ -e /tmp/rb-fw/fw/wcnss.mdt ] && [ -e /tmp/rb-fw/fw/wcnss.b00 ]'; cat /tmp/rb-wifi.state; umount /tmp/rb-fw/modem /tmp/rb-fw/persist 2>/dev/null; rm -f /tmp/rb-wifi-used
 modem_was=$(readlink $BY/modem); /rb/bin/busybox truncate -s 40M /tmp/empty.img; /rb/bin/mkfs.fat -F 32 /tmp/empty.img >/dev/null; el=$(losetup -f); losetup $el /tmp/empty.img; ln -sfn $el $BY/modem; rm -rf /tmp/rb-fw/fw
 sh /system/bin/rb-wifi.sh on >/dev/null 2>&1; c "an empty modem partition is named as such" 'grep -q "modem partition is empty" /tmp/rb-wifi.state'; umount /tmp/rb-fw/modem /tmp/rb-fw/persist 2>/dev/null; losetup -d $el; ln -sfn "$modem_was" $BY/modem; rm -f /tmp/empty.img /tmp/rb-wifi-used
+# the persist partition's labels, when another Android starts than last time (rb-labels.sh)
+P=$(readlink -f $BY/persist); lab() { sh /system/bin/rb-labels.sh /cache/robustboot/items/$1/boot.img; }; sums() { (cd /tmp/pp && find . -exec stat -c '%n %a %u %g %s %Y' {} + | sort; find . -type f -exec sha256sum {} + | sort; find . -exec getfattr -n security.selinux {} \; 2>/dev/null) | sha256sum; }
+marks() { mount -t ext4 -o ro,noload $P /tmp/pp; for a in restorecon_last sehash; do find /tmp/pp -exec getfattr -n security.$a {} \; 2>/dev/null; done | grep -ac '^security'; umount /tmp/pp; }
+state() { mount -t ext4 -o ro,noload $P /tmp/pp; sums; umount /tmp/pp; }
+mark() { blockdev --setrw $P; mount -t ext4 $P /tmp/pp; for x in /tmp/pp /tmp/pp/rfs /tmp/pp/rfs/msm; do setfattr -n security.restorecon_last -v old $x; setfattr -n security.sehash -v new $x; done; umount /tmp/pp; blockdev --setro $P; }
+rm -f /cache/robustboot/labels-of; mkdir -p /tmp/pp; for n in la:android lb:android lc:linux; do mkdir -p /cache/robustboot/items/${n%:*}; printf "name=${n%:*}\nkind=${n#*:}\nsha256=1\n" > /cache/robustboot/items/${n%:*}/item; done
+blockdev --setrw $P; busybox mke2fs -t ext4 $P >/dev/null 2>&1 || mke2fs -q -t ext4 -F $P >/dev/null 2>&1; mount -t ext4 $P /tmp/pp; mkdir -p /tmp/pp/rfs/msm; echo calibration > /tmp/pp/WCNSS_qcom_wlan_nv.bin; echo x > /tmp/pp/rfs/msm/f; setfattr -n security.selinux -v u:object_r:persist_file:s0 /tmp/pp/WCNSS_qcom_wlan_nv.bin; umount /tmp/pp; mark; was=$(state)
+c "labels: a Linux system starts: persist as it was" '[ -z "$(lab lc)" ] && [ "$(marks)" = 6 ] && [ ! -e /cache/robustboot/labels-of ]'
+c "labels: an Android starts: the notes are gone" 'lab la | grep -q "sets the shared labels again" && [ "$(marks)" = 0 ]'; mark
+c "labels: the same Android again: nothing written" '[ -z "$(lab la)" ] && [ "$(marks)" = 6 ]'
+c "labels: another Android: gone again" 'lab lb | grep -q again && [ "$(marks)" = 0 ]'; mark
+sed -i s/sha256=1/sha256=2/ /cache/robustboot/items/lb/item; c "labels: another Android in the same menu entry: gone again" 'lab lb | grep -q again && [ "$(marks)" = 0 ]'
+c "labels: files, rights, times and labels as before" '[ -n "$was" ] && [ "$(state)" = "$was" ]'
+c "labels: persist cannot be written afterwards, nothing mounted" '[ "$(blockdev --getro $P)" = 1 ] && ! grep -q rb-labels /proc/mounts'; mark
+mount -t ext4 -o ro,noload $P /tmp/pp; c "labels: persist in use: a note, not written" 'lab la | grep -q "note: persist is in use"'; umount /tmp/pp; c "labels:   and tried again next time" '[ "$(marks)" = 6 ] && lab la | grep -q again'
+blockdev --setrw $P; dd if=/dev/zero of=$P bs=1M count=2 conv=notrunc 2>/dev/null; blockdev --setro $P; c "labels: persist without a file system: a note, the start goes on" 'lab lb | grep -q "note: persist does not open" && lab lb; [ "$(blockdev --getro $P)" = 1 ]'
+rm -rf /cache/robustboot/items/la /cache/robustboot/items/lb /cache/robustboot/items/lc /cache/robustboot/labels-of /tmp/pp
 grep -v "^new=md8" /tmp/plana > /tmp/planb; RB_AS_DEVICE=1 WANT=no t "  no metadata partition planned: refused" $D install-zip /tmp/planb; c "  nothing made" '[ ! -e $BY/super8 ]'
 echo /cache/al.zip > /tmp/rb-side.zip; RB_AS_DEVICE=1 t "  installed because the user says so" $D install-zip /tmp/plana; c "  the computer hears that it worked" '[ "$(cat /tmp/rb-side.end)" = 0 ]'; rm -f /tmp/rb-side.*; c "  the phone has its own name again" '[ -n "$own" ] && [ "$(getprop ro.product.device)" = "$own" ]'
 # an addition for it later on: its installer finds that system's partitions and boot image under the usual names, the others locked

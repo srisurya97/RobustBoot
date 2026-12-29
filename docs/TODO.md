@@ -19,9 +19,6 @@ State: 0.7.4, 2026-12-29, not released yet. A finished point is deleted here and
 - [ ] Plugins with 4.19: exFAT and internal storage as the download folder.
 
 ## Open questions
-- [ ] Android 7 beside a newer Android: Android 15 gives the shared `persist` partition labels that Android 7 does not know. Its
-      modem then cannot reach its files and the phone restarts after 48 s, also when the phone's own bootloader starts it. With the
-      labels set back it runs. RobustBoot could let the starting Android set them again; that writes to `persist`: to be decided.
 - [ ] USB drops off under load with every kernel; a hub's power supply makes it worse, the cause is not known.
 - [ ] 7.4 makes small files 22 % slower than 4.19 ([KERNEL.md](KERNEL.md)).
 - [ ] What deep sleep saves in battery: to be measured without a cable.

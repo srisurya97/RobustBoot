@@ -12,8 +12,8 @@
 # rb-part-class.sh --apply [name...]: the write guard in the kernel: protected, identity and unknown partitions are
 #   made read-only (blockdev --setro: the kernel refuses every write, from any program: zip installers, the
 #   terminal, adb shell dd), the others writable. Run at start (rb-init.sh, rb-ui-start.sh), for every new partition
-#   (rb-hotplug.sh) and after every rb-do operation (a table change makes new devices, writable). Only rb-do's restore
-#   of the phone's own backup lifts it, for the identity partition it writes.
+#   (rb-hotplug.sh) and after every rb-do operation (a table change makes new devices, writable). Two things lift
+#   it, for the one partition they write: rb-do's restore of the phone's own backup, and rb-labels.sh (persist).
 B=/rb/bin/busybox
 BYNAME=$(sed -n 's/^BYNAME=//p' /rb/device.env 2>/dev/null); BYNAME=${BYNAME:-/dev/block/by-name}
 G=/rb/qcom-partitions.conf; P=/rb/partitions.conf; M=/cache/robustboot/made
