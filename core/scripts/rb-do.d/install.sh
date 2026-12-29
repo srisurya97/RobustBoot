@@ -129,10 +129,23 @@ item_target() {
 KEPT_MOUNTS="/ /proc /sys /dev /tmp /config /cache"
 # Which ROM an item holds, from its zip's own metadata: the product's name (lineage_<device>, infinity_<device>...) and
 # the Android level. Install tells an update from another ROM, or an older Android, by them.
+android_name() {   # mounted system, name so far: "LineageOS 14.1" or "Android 7.1.2" from its build.prop
+    _bp=$1/system/build.prop; [ -f $_bp ] || _bp=$1/build.prop
+    _av=$(sed -n 's/^ro\.lineage\.build\.version=\([0-9.]*\).*/\1/p' $_bp | head -1)
+    [ -n "$_av" ] && { echo "LineageOS $_av"; return; }
+    if grep -q "^ro.build.flavor=lineage_" $_bp; then   # LineageOS 14.1 still had the older property
+        _av=$(sed -n 's/^ro\.cm\.version=\([0-9.]*\).*/\1/p' $_bp | head -1)
+        [ -n "$_av" ] && { echo "LineageOS $_av"; return; }
+    fi
+    case $2 in "Android "[0-9]*) echo "$2"; return ;; esac   # from its API level: 12.1, where the system only says 12
+    _av=$(sed -n 's/^ro\.build\.version\.release=\([0-9.]*\).*/\1/p' $_bp | head -1)
+    [ -n "$_av" ] && echo "Android $_av" || echo "$2"
+}
 item_rom_set() {   # id zip
     _if=$ITEMS/$1/item; [ -f "$_if" ] || return 0
     zx "$2" META-INF/com/android/metadata 2>/dev/null | tr -d '\r' > /tmp/rb-zm.$$
     _rm=$(sed -n 's#^post-build=[^/]*/\([^/]*\)/.*#\1#p' /tmp/rb-zm.$$ | head -1); _sd=$(sed -n 's/^post-sdk-level=\([0-9]*\).*/\1/p' /tmp/rb-zm.$$ | head -1)
+    grep -q "^post-build=[^/]*/\([^/]*\)/\1:" /tmp/rb-zm.$$ && _rm=""   # the phone maker's own words, copied by many ROMs: they name no ROM
     rm -f /tmp/rb-zm.$$
     { grep -vE '^(rom|sdk)=' "$_if" | if [ -n "$RB_ITEM_ID" ] && [ -n "$RB_ITEM_NAME" ]; then sed "s/^name=.*/name=$(echo "$RB_ITEM_NAME" | tr -cd 'A-Za-z0-9 ._-' | cut -c1-40)/"; else cat; fi
       [ -n "$_rm" ] && echo "rom=$_rm"; [ -n "$_sd" ] && echo "sdk=$_sd"; true; } > "$_if.new" && mv "$_if.new" "$_if" && sync
@@ -398,8 +411,35 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
     wait $reader
     props_as phone
     rm -f $w/pipe
+    # not a whole system: those bring their images with labels in them
+    [ $_r != 0 ] || $BB unzip -l "$1" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|payload\.bin|system\.(new\.dat|transfer\.list|img).*)$' || labels_new "$2"
     flush_checked $_ioe || { [ $_r = 0 ] && _r=5; }
     return $_r
+}
+# Android refuses a file without a security label: apps cannot even read their own APK. The kernel gives a new file its
+# folder's label, and lets cp carry labels over, only while an Android's policy is loaded; here that is so by chance (one
+# whose data was unlocked). So after an addition (GApps and the like) every file without one gets its folder's.
+labels_new() {   # by-name dir of the installer ("" for the phone's own)
+    _nw=/tmp/rb-nolabel; _nm=/tmp/rb-nlm; _nn=0; mkdir -p $_nm
+    for _nd in $(ls /dev/block/mapper 2>/dev/null | grep -vE '^(by-uuid|rbdata.*)$' | sed 's#^#/dev/block/mapper/#') \
+               $(for _np in system cust vendor product odm; do echo "${1:-$BYNAME}/$_np"; done); do
+        _nd=$(readlink -f $_nd) && [ -b "$_nd" ] && [ "$(fs_of $_nd)" = ext4 ] || continue
+        $B/tune2fs -l $_nd 2>/dev/null | grep -q '^Filesystem features:.*shared_blocks' && continue
+        ! grep -q "^$_nd " /proc/mounts && mount -t ext4 -o ro,noload $_nd $_nm 2>>$LOG || continue
+        ( cd $_nm && $BB find . -xdev ! -name lost+found -exec getfattr -h -n security.selinux {} + ) > $_nw.out 2> $_nw.err
+        umount $_nm
+        { sed -n 's/^getfattr: \(.*\): No data available$/\1/p' $_nw.err
+          awk '/^# file: / {f = substr($0, 9)} /^security.selinux=.*:unlabeled:/ {print f}' $_nw.out; } | sort -u > $_nw
+        [ -s $_nw ] && ! grep -qx '[.]' $_nw || continue   # nothing missing; or a file system without any labels
+        mount -t ext4 -o rw $_nd $_nm 2>>$LOG || { say "ok note: $(wc -l < $_nw) new files on $(basename $_nd) have no security label"; continue; }
+        while IFS= read -r _nf; do   # sorted: a folder before what is in it
+            _nl=$(cd $_nm && getfattr -h -n security.selinux "$(dirname "$_nf")" 2>/dev/null | sed -n 's/^security.selinux="\([^"]*\)"$/\1/p' | sed 's/\\000$//')
+            [ -n "$_nl" ] && ( cd $_nm && setfattr -h -n security.selinux -v "$_nl" "$_nf" ) 2>>$LOG && _nn=$((_nn + 1))
+        done < $_nw
+        sync; umount $_nm || fail "cannot unmount $_nd"
+    done
+    rm -f $_nw $_nw.out $_nw.err
+    [ $_nn = 0 ] || say "ok $_nn new files got their folder's security label"
 }
 # The queue (TWRP's "Add more zips"): RB_EXTRA, zip paths separated by |, each run after the main one, in order, with
 # the same partitions (by-name dir $1, empty for the phone's own). Returns the first error; the main zip's
@@ -426,13 +466,37 @@ run_extras() {
 plan_parts() {   # plan: its new= partitions made (or there already from an earlier run), its use= ones formatted
     have=0 want=0
     for n in $(sed -n 's/^new=//p' $1 | awk '{print $1}'); do want=$((want + 1)); [ -e $BYNAME/$n ] && have=$((have + 1)); done
-    if [ $want -gt 0 ] && { [ $have = 0 ] || grep -q '^delete=' $1; }; then part_apply $1
+    if [ $want -gt 0 ] && { [ $have = 0 ] || grep -q '^delete=' $1; }; then UNDO=1; UNDO_ITEM=$(plan_get item $1); part_apply $1
     elif [ $have != $want ]; then fail "$have of the plan's $want partitions exist: change the plan"
     elif [ $want -gt 0 ]; then say "ok partitions $(sed -n 's/^new=//p' $1 | awk '{printf "%s ", $1}')exist already (used as they are)"; fi
     for u in $(sed -n 's/^use=//p' $1 | awk '$3 != "keep" {print $1 ":" $3}'); do
         ud=$(dev_of ${u%%:*}) || fail "no partition ${u%%:*}"; guard $ud
         say "step Formatting ${u%%:*}"; unmount_dev $ud; fs_format $ud ${u#*:}; say "ok ${u#*:}"
     done
+}
+# An install that stops halfway must not leave its new partitions behind: they would fill the table, and the next try makes
+# others. Run when rb-do ends (trap). The files of a system it replaced went with its partitions: its entry is gone already.
+undo_new() {   # exit code
+    [ "$1" != 0 ] && [ "$UNDO" = 1 ] && [ -n "$MADE_NOW$GONE" ] || return 0
+    UNDO=""; _us=$(grep "^step " $ST | tail -1); _ul=$(tail -1 $ST); case $_ul in "fail "*) ;; *) _ul="fail stopped" ;; esac
+    if [ -n "$MADE_NOW" ]; then
+        say "step Taking back the partitions made for it"
+        (   for _un in $MADE_NOW; do
+                _ud=$(dev_of $_un) || continue; unmount_dev $_ud
+                for _uh in /sys/class/block/$(basename $_ud)/holders/dm-*; do [ -e "$_uh" ] && run $RBLP dm-remove $(cat $_uh/dm/name); done
+                for _uo in $($BB losetup -a | grep -F "$_ud" | grep -E "$_ud([^0-9]|\$)" | cut -d: -f1); do run $BB losetup -d $_uo; done
+            done
+            part_delete $MADE_DISK "$UNDO_ITEM" $MADE_NOW ) && _ul="$_ul. The partitions made for it are taken back" || _ul="$_ul. The partitions made for it are still there:$MADE_NOW"
+    fi
+    if [ -n "$GONE" ]; then
+        _ul="$_ul. $GONE is gone: its partitions had been given up for this zip"
+        if [ "$(get_setting boot_default)" = "$UNDO_ITEM" ]; then
+            _ux=""; for _uy in $ITEMS/*/item; do [ -f "$_uy" ] && { _ux=$(basename $(dirname $_uy)); break; }; done
+            set_setting boot_default "$_ux"
+        fi
+    fi
+    [ -z "$_us" ] || echo "$_us" >> $ST   # the step it stopped at, not this one
+    echo "$_ul" >> $ST
 }
 store_item() {   # id folder sha: the new boot item into place, its boot image checked
     mkdir -p $ITEMS; rm -rf "${ITEMS:?}/${1:?}.old"; [ -d $ITEMS/$1 ] && mv $ITEMS/$1 $ITEMS/$1.old

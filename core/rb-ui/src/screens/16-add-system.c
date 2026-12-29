@@ -107,7 +107,12 @@ static void plan_from_entry(void) {   /* the name and the plan, from the chosen 
         zip_rom(rom, sizeof rom, &sdk);
         rom[strcspn(rom, "_")] = 0;
         if (rom[0]) name_from_file(rom, zk, bi_name, sizeof bi_name);
-        else snprintf(bi_name, sizeof bi_name, "%s", zk_name(zk));
+        else if (zk_android(zk)) {   /* only its version, from the API level */
+            static const char *const V[] = {"7.0", "7.1", "8.0", "8.1", "9", "10", "11", "12", "12.1"};
+            if (sdk >= 24 && sdk <= 32) snprintf(bi_name, sizeof bi_name, "Android %s", V[sdk - 24]);
+            else if (sdk > 32) snprintf(bi_name, sizeof bi_name, "Android %d", sdk - 20);
+            else snprintf(bi_name, sizeof bi_name, "Android");
+        } else snprintf(bi_name, sizeof bi_name, "%s", zk_name(zk));
     } else name_from_file(ENT[sel_entry].name, zk, bi_name, sizeof bi_name);
     add_force = -2;
     add_data_gib = 0;
@@ -165,6 +170,30 @@ static void add_cancel_cb(lv_event_t *e) {
     add_queue_mode = false;
     lv_async_call(go_now, (void *)(intptr_t)SCR_INSTALL);
 }
+/* Something to add to a system: an installer that is neither a whole system nor a plugin for RobustBoot. Read once per file */
+static bool pk_adds(int i) {
+    static struct { char path[300]; uint64_t size; bool adds; } S[32];
+    static int ns;
+    char path[300], cmd[700], l[300];
+    if (!live) return true;
+    snprintf(path, sizeof path, "%s/%s", PK[i].dir, PK[i].name);
+    if (strchr(path, '\'')) return true;
+    for (int k = 0; k < ns; k++) if (S[k].size == PK[i].size && !strcmp(S[k].path, path)) return S[k].adds;
+    bool inst = false, whole = false;
+    snprintf(cmd, sizeof cmd, "unzip -l '%s' 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && NF > 3 {print $4}'", path);
+    FILE *f = popen(cmd, "r");
+    while (f && fgets(l, sizeof l, f)) {
+        l[strcspn(l, "\n")] = 0;
+        inst |= !strcmp(l, "META-INF/com/google/android/update-binary");
+        whole |= !strcmp(l, "dynamic_partitions_op_list") || !strncmp(l, "system.transfer.list", 20) || !strncmp(l, "system.new.dat", 14) ||
+                 !strcmp(l, "payload.bin") || !strcmp(l, "addon.prop") || !strcmp(l, "rootfs.img") || !strncmp(l, "rootfs.img.", 11);
+    }
+    if (f) pclose(f);
+    int k = ns < 32 ? ns++ : 0;
+    snprintf(S[k].path, sizeof S[k].path, "%s", path);
+    S[k].size = PK[i].size;
+    return S[k].adds = inst && !whole;
+}
 static lv_obj_t *build_add(void) {
     bool q = add_queue_mode && zip_chosen_now();
     lv_obj_t *s = scroll_screen(q ? "add a zip" : "install", q ? SCR_INSTALL : add_back);
@@ -176,7 +205,11 @@ static lv_obj_t *build_add(void) {
               F_SMALL, C_MUTED);
     add_scan();
     char t[200], a[32];
+    int shown = 0;
     for (int i = 0; i < npk; i++) {
+        if (q && sel_entry >= 0 && !strcmp(PK[i].name, ENT[sel_entry].name) && PK[i].size == ENT[sel_entry].size) continue;   /* the zip it comes after */
+        if (q && !pk_adds(i)) continue;
+        shown++;
         lv_obj_t *r = list_row(row(c, 18));
         text(r, LV_SYMBOL_FILE, F_ROW, C_ACCENT);
         lv_obj_t *col = column(box(r, C_CARD2, 0), 2);
@@ -192,7 +225,7 @@ static lv_obj_t *build_add(void) {
         lv_obj_set_clickable(r, true);
         lv_obj_add_event_cb(r, add_pick, LV_EVENT_CLICKED, (void *)(intptr_t)i);
     }
-    if (!npk) wrap_text(c, live ? "None found on the storages. Copy one there, or send it from a computer."
+    if (!shown) wrap_text(c, live ? "None found on the storages. Copy one there, or send it from a computer."
                                 : "The packages on internal storage, SD card and USB are listed here.",
                         F_SMALL, C_MUTED);
     if (q) {
@@ -269,14 +302,20 @@ static lv_obj_t *build_add_disk(void) {
         rb_human_size(DK.disk[k].bytes, a, sizeof a);
         snprintf(t, sizeof t, "%s, %s", DK.disk[k].label, a);
         text(c, t, F_ROW, C_TEXT);
+        int over = 0;   /* room is not all: each new partition needs a name in the disk's table */
+        if (ok && DK.disk[k].entries) {
+            over = g.n - DK.disk[k].entries;
+            for (int i = 0; i < DK.nparts; i++) over += DK.part[i].disk == k && !DK.part[i].gap;
+        }
         nsl = 0; shrink_part = -1;   /* drawn as it is */
         disk_map(c, k, false);
         if (!ok) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  no one partition gives enough: take room from several "
                                      "(next step)");
+        else if (over > 0) snprintf(t, sizeof t, LV_SYMBOL_WARNING "  enough space, but its partition table is full: tap a partition to give up (next step)");
         else if (g.shrink < 0) snprintf(t, sizeof t, LV_SYMBOL_OK "  fits in its free space");
         else snprintf(t, sizeof t, LV_SYMBOL_WARNING "  fits if %d GiB is taken from %s (next step)", g.shrink_gib,
                       pname(&DK.part[g.shrink]));
-        wrap_text(c, t, F_SMALL, !ok ? C_AMBER : g.shrink < 0 ? C_GREEN : C_AMBER);
+        wrap_text(c, t, F_SMALL, ok && over <= 0 && g.shrink < 0 ? C_GREEN : C_AMBER);
         {
             lv_obj_t *b = button(c, k == keep_disk ? "use this disk  " LV_SYMBOL_RIGHT : "use this disk", k == keep_disk ?
                                  C_ACCENT : C_CARD2, k == keep_disk ? 0xffffff : C_TEXT, 64);
@@ -504,7 +543,7 @@ static lv_obj_t *build_add_room(void) {
         lv_obj_set_width(l, 1);
         lv_obj_t *x = small_button(r, LV_SYMBOL_CLOSE, C_MUTED);
         lv_obj_add_event_cb(x, room_untake_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pi);
-        if (don_manual && whole_ok(pi)) {   /* no system uses it: it can go entirely */
+        if (don_manual && whole_ok(pi) && whole_last(pi, false)) {   /* no system uses it: it can go entirely */
             lv_obj_t *wb = small_button(zc, xwhole[pi] ? "keep it, smaller" : "take all of it (remove it)",
                                         xwhole[pi] ? C_MUTED : C_ACCENT);
             lv_obj_add_event_cb(wb, room_whole_cb, LV_EVENT_CLICKED, (void *)(intptr_t)pi);
@@ -517,6 +556,11 @@ static lv_obj_t *build_add_room(void) {
                        F_SMALL, C_AMBER);
     else if (don_manual) wrap_text(zc, "Tap another partition to take room from it too.", F_TINY,
                                    C_MUTED);
+    int over = nsl ? entries_short(bi_disk) : 0;
+    if (over) {
+        snprintf(t, sizeof t, LV_SYMBOL_WARNING "  The partition table is full: %d more needed. Tap a partition above that you do not need, then \"take all of it\".", over);
+        wrap_text(zc, t, F_SMALL, C_AMBER);
+    }
     if (nsl && ok) on_tap(button(s, LV_SYMBOL_OK "  done", C_ACCENT, 0xffffff, 84), SCR_INSTALL);
     return s;
 }

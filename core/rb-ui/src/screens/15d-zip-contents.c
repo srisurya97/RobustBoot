@@ -245,10 +245,11 @@ static void zip_writes_card(lv_obj_t *s, bool multiboot, const boot_entry *targe
         else if (multiboot && zip_legacy_sys) snprintf(t, sizeof t, "written to a partition of its own");
         else if (multiboot && sys_slot >= 0) snprintf(t, sizeof t, "written to a partition of its own");   /* the plan's map= lines: plan_write */
         else if (multiboot) snprintf(t, sizeof t, "not written: %s belongs to the system in boot", w->part);
+        else if (w->logical && target && IP.repart) snprintf(t, sizeof t, "into its new system partition");
         else if (w->logical) snprintf(t, sizeof t, "inside super, replacing %s%s %s", target ? target->name : "its",
                                       target ? "'s" : "", w->name);
         else if (is_boot && rb_in_boot()) snprintf(t, sizeof t, "into the boot menu as %s%s boot image; RobustBoot "
-                                                   "stays in boot", target ? target->name : "its", target ? "'s" : "");
+                                                   "stays in boot", target && !IP.repart ? target->name : "its", target && !IP.repart ? "'s" : "");
         else {
             const char *to = w->part;   /* the overlay onto the target's own partitions (fit card) */
             for (int m = 0; m < IP.nmap; m++) if (!strcmp(IP.mfrom[m], w->part)) to = IP.mto[m];

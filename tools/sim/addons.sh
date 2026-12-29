@@ -67,6 +67,13 @@ kill $N
 t "one without the network" $D addon-add /tmp/offline.zip $OWN; busybox nc -lk -p 5555 -e true >/dev/null 2>&1 & N=$!; go $OWN/probe; c "  reaches nothing, gets no folder" 'grep -qx "adb 0" /tmp/lines && grep -qx "downloads 0" /tmp/lines'; off; kill $N
 c "the report and the internet together: refused" 'no spy.zip "only one of them"'
 sh /system/bin/rb-report.sh; c "a report is made, with its zip" 'grep -qx done /tmp/rb-report/status && grep -q "^saved .*|SD card" /tmp/rb-report/status && ls $SD/RobustBoot-report-1.zip && ! grep -q "rb-report" /proc/mounts'; grep -E "^(fail|nosave)" /tmp/rb-report/status
+# tools that hang, fail or kill their part: the rest is collected all the same, and what is missing is named
+mkdir -p /tmp/fault; sed "s,^export PATH=,export PATH=/tmp/fault:," /system/bin/rb-report.sh > /tmp/rep.sh; bad() { printf '#!/system/bin/sh\n%s\n' "$2" > /tmp/fault/$1; chmod 755 /tmp/fault/$1; }
+rep() { rm -f $SD/RobustBoot-report-*; sh /tmp/rep.sh /tmp/rep; rm -f /tmp/fault/*; grep -qx done /tmp/rep/status; }
+bad dmesg "sleep 1000"; bad sgdisk 'kill -9 $PPID'; c "a report with a tool that hangs and one that dies: finished" 'rep && grep -q "^saved" /tmp/rep/status'; c "  the parts left out are named" 'grep -q "^skip .*|it ended early" /tmp/rep/status && grep -q "NOT COLLECTED" /tmp/rep/summary.txt'
+bad bsdtar "exit 1"; c "without the zip program: a .tar.gz" 'rep && ls $SD/RobustBoot-report-1.tar.gz && [ ! -e $SD/RobustBoot-report-1.zip ]'
+bad df "exit 1"; c "no storage to save it on: said, the texts are there" 'rep && grep -q "^nosave" /tmp/rep/status && [ -s /tmp/rep/summary.txt ]'
+mkdir -p /tmp/.rb-report.old; echo 999999 > /tmp/.rb-report.old/pid; c "what a killed one left is cleared" 'rep && ! ls -d /tmp/.rb-report.*'; rm -rf /tmp/rep $SD/RobustBoot-report-*
 t "a plugin that may read it" $D addon-add /tmp/report.zip $OWN; go $OWN/reporter; c "  it sees the report, and cannot change it" 'grep -qx "report 1 0" /tmp/lines'; c "  and no more than that" '! grep "^bad" /tmp/lines'; off; c "one without the right does not" 'go $OWN/probe; grep -qx "report 0 0" /tmp/lines'; off; $D addon $OWN/reporter remove >/dev/null 2>&1
 printf X | dd of=$OWN/probe/addon.img bs=1 seek=20000 conv=notrunc 2>/dev/null; go $OWN/probe; c "changed on the storage: not started" 'grep -q "damaged" /tmp/errs && ! grep -q ^root /tmp/lines'; exec 9>&-
 t "switch it off" $D addon $ONSD/probe off; go $ONSD/probe; c "  not started" 'grep -q "switched off" /tmp/errs'; exec 9>&-; t "and on" $D addon $ONSD/probe on; c "  it is on" '[ ! -e $ONSD/probe/disable ]'

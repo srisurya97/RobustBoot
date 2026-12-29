@@ -118,6 +118,12 @@ up() {
     chmod 0660 /dev/qseecom /dev/mmcblk0rpmb; chmod 0664 /dev/ion
     # the linker's namespaces (init has linkerconfig write them)
     [ -s $K/linkerconfig/ld.config.txt ] || chroot $K /apex/com.android.runtime/bin/linkerconfig --target /linkerconfig 2>/dev/null
+    # Android 15 writes the old kind of map here (no property service: it takes the phone for one without Treble). That
+    # one knows no APEX, and the vendor's libxml2 needs ICU from one
+    lc=$K/linkerconfig/ld.config.txt
+    if grep -q '^\[legacy\]' $lc 2>/dev/null && ! grep -q '/apex/com.android.i18n' $lc; then
+        sed -i 's#^\(namespace.default.search.paths\) = .*#&\n\1 += /apex/com.android.i18n/${LIB}#' $lc
+    fi
     # properties: the Android's own build properties (rb-props-shim.so reads them)
     if [ ! -s $K/tmp/rb-props ]; then
         cat $K/system/build.prop $K/vendor/build.prop $K/product/etc/build.prop \

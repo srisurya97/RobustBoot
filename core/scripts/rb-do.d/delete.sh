@@ -6,11 +6,11 @@ op_delete_item() {   # id [free [keep]]: the boot item goes; with free, its part
     # and fastboot know them by name. Shared, firmware, identity and protected partitions are never touched.
     id=$1; it=$ITEMS/$id/item
     [ -n "$id" ] && [ -f "$it" ] || fail "no boot item $id"
-    nm=$(sed -n 's/^name=//p' $it)
-    say "title Delete $nm"
+    dnm=$(sed -n 's/^name=//p' $it)
+    say "title Delete $dnm"
     b=$(dev_of boot) && ! is_rb_boot $b && [ "$(sha256sum < $ITEMS/$id/boot.img | cut -d' ' -f1)" = \
         "$(sha_first $b $(stat -c %s $ITEMS/$id/boot.img))" ] &&
-        fail "$nm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
+        fail "$dnm is in the boot partition: the phone starts it. Install RobustBoot to boot first"
     fmt="" rm_="" odisk="" kept="" mnew=""
     # RobustBoot's own store (items, settings, made list, table snapshots) lives on this partition: never emptied
     store=$(blk "$($BB df $ITEMS 2>/dev/null | awk 'NR==2 {print $1}')" 2>/dev/null)
@@ -39,8 +39,8 @@ op_delete_item() {   # id [free [keep]]: the boot item goes; with free, its part
         # before anything is deleted: the keys, kept and read back
         for pn in $kept; do
             say "step Keeping your files in $pn"
-            w_=$(sh /system/bin/rb-saved.sh keep $pn "$nm") || fail "its files cannot be kept: $w_. Nothing was deleted"
-            say "ok they open without $nm from now on, for anyone who holds this phone"
+            w_=$(sh /system/bin/rb-saved.sh keep $pn "$dnm") || fail "its files cannot be kept: $w_. Nothing was deleted"
+            say "ok they open without $dnm from now on, for anyone who holds this phone"
         done
         [ -n "$kept" ] || case "$fmt " in *" userdata "*) meta_check ;; esac
         for pn in $kept; do   # its apps and settings are of no use without it; where this kernel may write there
@@ -70,7 +70,7 @@ op_delete_item() {   # id [free [keep]]: the boot item goes; with free, its part
     fi
     # the table changed under them: open again, and listed in Storage as a deleted system's
     [ -z "$kept$mnew" ] || { end=""; reopen_moved; }
-    say "done $nm is deleted${kept:+; your files stay in:$kept}${fmt:+; emptied:$fmt}${rm_:+; unallocated now:$rm_}"
+    say "done $dnm is deleted${kept:+; your files stay in:$kept}${fmt:+; emptied:$fmt}${rm_:+; unallocated now:$rm_}"
 }
 op_delete_snapshot() {
     say "title Delete a snapshot"

@@ -73,6 +73,15 @@ entry_args() {   # disk number new-number [first last]: sgdisk's words that writ
     case $_en in ""|*[!A-Za-z0-9_-]*) fail "entry $2 has no plain name: not handled" ;; esac
     echo "-n $3:$_es:$_ee -t $3:$_et -u $3:$_eu -c $3:$_en"
 }
+events_done() {   # the kernel's events up to now are dealt with (rb-hotplug.sh, one after the other): the one for a
+    # removed partition also removes the name that led to it, and must not meet the same name given anew
+    [ -s /tmp/rb-hotplug.seq ] || return 0
+    _ew=$(cat /sys/kernel/uevent_seqnum 2>/dev/null) || return 0
+    for _ei in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
+        [ "$(cat /tmp/rb-hotplug.seq)" -ge "$_ew" ] 2>/dev/null && return 0; sleep 0.2
+    done
+    echo "events_done: still at $(cat /tmp/rb-hotplug.seq) of $_ew after 5 s" >> $LOG
+}
 kernel_add() {   # disk number name: the kernel hears of this entry; its place is checked against the table, its name linked
     case $1 in *[0-9]) _kb=${1}p$2 ;; *) _kb=$1$2 ;; esac
     [ -e /sys/class/block/$_kb ] || run $B/partx -a --nr $2 /dev/block/$1
@@ -165,6 +174,7 @@ part_delete() {   # disk item name...: the item's own partitions out of the tabl
             fail "${x##*:} changed as it moved in the table (saved table: $dsnap)"
     done
     for dno in $dnums $moved; do run $B/partx -d --nr $dno $dk; done
+    events_done
     for dn in $dels; do
         rm -f $BYNAME/$dn; [ -f $MADE ] && sed -i "/^$dn\$/d" $MADE
         sh /system/bin/rb-saved.sh drop $dn   # files kept in it are gone with it: Storage does not list them
@@ -222,7 +232,12 @@ EOF
     # delete=<name>: a system's own partitions, removed first so new ones can be made in their place (replacing
     # that system). Written as its own table change, checked entry by entry; the table before is saved.
     dels=$(sed -n 's/^delete=//p' $plan)
-    [ -n "$dels" ] && { say "step Removing the partitions it replaces"; part_delete $disk "$(plan_get item $plan)" $dels; }
+    [ -n "$dels" ] && { say "step Removing the partitions it replaces"; part_delete $disk "$(plan_get item $plan)" $dels
+        _gi=$(plan_get item $plan)   # its entry in the boot menu would start nothing from here on
+        if [ -n "$_gi" ] && [ -f $ITEMS/$_gi/item ]; then for _gd in $dels; do
+            sed -n 's/^uses=//p' $ITEMS/$_gi/item | tr ',' '\n' | grep -q "^$_gd:" || continue
+            GONE=$(sed -n 's/^name=//p' $ITEMS/$_gi/item); rm -rf "${ITEMS:?}/${_gi:?}"; break
+        done; fi; }
     # shrink=<name> <bytes> <fs|keep>: partitions made smaller (up to 4); each frees the space after it.
     # new=<name> <bytes|rest> <fs> [role] [after=<partition>]: made in the space right after that partition (its
     # shrunk end, or its end and the unallocated space after it), packed in plan order. Without after=: after the
@@ -261,7 +276,7 @@ EOF
     else
         dpos=$($SGD -f $dk | tail -1); dlim=$($SGD -E $dk | tail -1)
     fi
-    args="" news="" rooms=" "; free=1
+    args="" news="" rooms=" " placed=""; free=1
     while read -r ln; do
         case "$ln" in new=*) ;; *) continue ;; esac
         set -- ${ln#new=}; pnm=$1; bytes=$2; fs=$3; aft=""
@@ -278,9 +293,11 @@ EOF
             [ -n "$dpos$dlim" ] || fail "no unallocated space on $disk"
             pos=$dpos; limit=$dlim
         fi
+        # the same unallocated space can be known by two names (after=, and the largest one): behind what this plan put there already
+        for _a in $placed; do [ "${_a%:*}" -ge "${pos:-0}" ] && [ "${_a#*:}" -le "${limit:-0}" ] && pos=$((${_a#*:} + 1)); done
         case "$pos$limit" in *[!0-9]*|"") fail "no room for $pnm on $disk" ;; esac
         while case "$used" in *" $free "*) true ;; *) false ;; esac; do free=$((free + 1)); done
-        [ $free -le $max ] || fail "the partition table has no free entry (it holds $max)"
+        [ $free -le $max ] || fail "the partition table of $disk is full: it can name $max partitions. Delete a system or a partition you do not need, or use one that is there"
         case $bytes in rest) sec=$(( (limit + 1 - (pos + al - 1) / al * al) / al * al )) ;;
                        *) sec=$(( (bytes / 512 + al - 1) / al * al )) ;; esac
         start=$(( (pos + al - 1) / al * al )); end=$((start + sec - 1))
@@ -294,6 +311,7 @@ EOF
         args="$args -n $free:$start:$end -t $free:8300 -c $free:$pnm"
         news="$news $free:$pnm:$fs"; used="$used$free "
         if [ -n "$aft" ]; then eval "RP_$aft=$((end + 1)) RL_$aft=$limit"; else dpos=$((end + 1)); fi
+        placed="$placed $start:$end"
     done < $plan
     [ -n "$news" ] || [ $nsh -gt 0 ] || fail "the plan changes no partition"
     shr=""; j=1; while [ $j -le $nsh ]; do eval "shr=\"\$shr\$SN$j: \$((SSZ$j / 2048)) MiB -> \$((SNEW$j / 2048)) MiB; \""; j=$((j + 1)); done
@@ -376,6 +394,7 @@ EOF
         # made by RobustBoot: removed again when its system is deleted. Noted before the kernel hears of it, or the write
         # guard (rb-hotplug.sh) takes it for an unknown one and the format is refused
         grep -qsx "$pnm" $MADE || echo $pnm >> $MADE
+        MADE_NOW="$MADE_NOW $pnm" MADE_DISK=$disk
         kernel_add $disk $num $pnm
     done
     say "ok without a restart"

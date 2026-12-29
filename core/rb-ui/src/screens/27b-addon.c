@@ -226,7 +226,17 @@ static void addon_folder_give(addon *x) {
 }
 /* rb-report.sh for the plugin with the right "report", in a group of its own: ended with all it started, it closes what it opened */
 static pid_t report_pid;
-static bool report_runs(void) { if (report_pid && waitpid(report_pid, NULL, WNOHANG)) report_pid = 0; return report_pid; }
+static bool report_runs(void) {
+    if (report_pid && waitpid(report_pid, NULL, WNOHANG)) {   /* ended: a last word is written for it when it could not (killed, no memory) */
+        char l[400], e[8] = "";
+        FILE *f = fopen("/tmp/rb-report/status", "a+");
+        report_pid = 0;
+        while (f && fgets(l, sizeof l, f)) snprintf(e, sizeof e, "%.7s", l);
+        if (f && strcmp(e, "done\n") && strcmp(e, "stopped") && strncmp(e, "fail ", 5)) fputs("fail The collector was ended before it was finished.\n", f);
+        if (f) fclose(f);
+    }
+    return report_pid;
+}
 static void report_start(void) {
     if (!live || report_runs()) return;
     if (!(report_pid = fork())) {
@@ -338,6 +348,7 @@ static void addon_word(addon *x, char *l) {
 }
 static void addon_tick(lv_timer_t *t) {
     addon *x = lv_timer_get_user_data(t);
+    report_runs();
     bool shown = on_screen(x) && !rb_ui_dark();
     if (!x->pid) { lv_timer_delete(t); x->timer = NULL; return; }
     if (shown == x->hidden) {
@@ -569,7 +580,7 @@ static void demo_what(ao_what *w) {
 static void rights_card(lv_obj_t *s, const char *rights) {
     static const char *const R[][3] = {{"network", LV_SYMBOL_WIFI, "Connect to the internet"}, {"downloads", LV_SYMBOL_DOWNLOAD, "Save downloads to the folder you choose"},
                                        {"background", LV_SYMBOL_REFRESH, "Keep running in the background"},
-                                       {"report", LV_SYMBOL_EYE_OPEN, "Read a report about this phone, without private data"}};
+                                       {"report", LV_SYMBOL_EYE_OPEN, "Read a report about this phone"}};
     addon y = {0};
     snprintf(y.rights, sizeof y.rights, "%s", rights);
     lv_obj_t *c = card(s);
@@ -647,6 +658,7 @@ static lv_obj_t *build_addon_add(void) {
         lv_obj_set_style_border_color(b, lv_color_hex(C_RED), 0);
         text(b, "it cannot be added", F_BIG, C_RED);
         wrap_text(b, w.no, F_ROW, C_TEXT);
+        if (side_chosen()) lv_obj_add_event_cb(button(s, LV_SYMBOL_CLOSE "  cancel", C_CARD, C_TEXT, 76), side_cancel_cb, LV_EVENT_CLICKED, NULL);
         return s;
     }
     rights_card(s, w.rights);
@@ -689,6 +701,7 @@ static lv_obj_t *build_addon_add(void) {
     else if (!strcmp(x->version, w.version)) snprintf(t, sizeof t, LV_SYMBOL_REFRESH "  add %s again", w.version);
     else snprintf(t, sizeof t, LV_SYMBOL_REFRESH "  change %s to %s", x->version, w.version);
     lv_obj_add_event_cb(button(s, t, C_ACCENT, 0xffffff, 88), add_go_cb, LV_EVENT_CLICKED, NULL);
+    if (side_chosen()) lv_obj_add_event_cb(button(s, LV_SYMBOL_CLOSE "  cancel", C_CARD, C_TEXT, 76), side_cancel_cb, LV_EVENT_CLICKED, NULL);   /* the computer waits for an answer */
     return s;
 }
 

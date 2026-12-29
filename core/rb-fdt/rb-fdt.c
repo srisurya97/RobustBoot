@@ -11,6 +11,10 @@
  * tree has in its place, and "touchscreen-compatible" the controller to switch on. Done here as it does them.
  * The memory where a kernel's last words survive a restart (ramoops): a system whose tree names none gets the running
  * one's, so RobustBoot can read why it stopped.
+ *   rb-fdt fstab <boot image> [from:to ...]
+ * Androids of some years keep the first lines of their fstab (system, vendor) in the kernel's device trees, under
+ * /firmware/android/fstab. Prints them, "<mount point> <partition>" each, once; with pairs, the partitions are renamed
+ * in place in every tree first. A name can only get shorter or stay as long. Exit 2: the image has none.
  * Exit 0: written (prints the model, then the tree's own command line, which the bootloader puts first); 1: an error; 2: no tree for this phone. */
 #include <stdint.h>
 #include <stdio.h>
@@ -182,7 +186,61 @@ static uint32_t name_of(const char *n) {
 }
 static void prop(const char *n, val v) { cell(PROP); cell(v.len); cell(name_of(n)); bytes(v.p, v.len); }
 
+/* The entries of /firmware/android/fstab in one tree (inside the writable buffer b): renamed, then handed to line() */
+static void fstab_tree(const fdt *t, uint8_t *b, char **pair, int pairs, void (*line)(const char *, const char *)) {
+    const char *path[4] = {0};
+    int depth = 0;
+    for (uint32_t o = 0;;) {
+        token k = next(t, &o);
+        if (k.kind == FIN) return;
+        if (k.kind == BEGIN) { if (depth < 5 && depth > 0) path[depth - 1] = k.name; depth++; continue; }
+        if (k.kind == END) { if (--depth < 0) die("damaged device tree"); continue; }
+        if (k.kind != PROP || depth != 5 || strcmp(k.name, "dev") || strcmp(path[0], "firmware") || strcmp(path[1], "android") ||
+            strcmp(path[2], "fstab") || !str_of(k.v)) continue;
+        char *dev = (char *)b + (k.v.p - t->b), *nm = strstr(dev, "/by-name/");
+        if (!nm) continue;
+        nm += 9;
+        for (int i = 0; i < pairs; i++) {
+            char *to = strchr(pair[i], ':');
+            size_t fl = to ? (size_t)(to - pair[i]) : 0;
+            if (!fl || strlen(nm) != fl || strncmp(nm, pair[i], fl)) continue;
+            if (strlen(++to) > fl) die("a name is longer than the one it replaces");
+            memset(nm, 0, fl); memcpy(nm, to, strlen(to));
+            uint32_t was = (k.v.len + 3) & ~3u, len = (uint32_t)strlen(dev) + 1, now = (len + 3) & ~3u;
+            put((uint8_t *)dev - 8, len);
+            for (; now < was; now += 4) put((uint8_t *)dev + now, NOP);   /* the words it no longer needs */
+            break;
+        }
+        line(path[3], nm);
+    }
+}
+static char fs_seen[2048];
+static void fs_line(const char *mount, const char *part) {
+    char l[256];
+    snprintf(l, sizeof l, "/%s %s\n", mount, part);
+    if (strstr(fs_seen, l) || strlen(fs_seen) + strlen(l) >= sizeof fs_seen) return;
+    strcat(fs_seen, l);
+}
+static int fstab_mode(int argc, char **argv) {
+    size_t n;
+    uint8_t *b = load(argv[2], &n);
+    fdt t;
+    for (size_t o = 0; o + 40 <= n;) {
+        if (be(b + o) != MAGIC || !open_fdt(&t, b + o, n - o)) { o++; continue; }
+        fstab_tree(&t, b + o, argv + 3, argc - 3, fs_line);
+        o += t.size;
+    }
+    if (!fs_seen[0]) return 2;
+    if (argc > 3) {
+        FILE *f = fopen(argv[2], "r+b");
+        if (!f || fwrite(b, 1, n, f) != n || fclose(f)) die("cannot write the image");
+    }
+    fputs(fs_seen, stdout);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 3 && !strcmp(argv[1], "fstab")) return fstab_mode(argc, argv);
     if (argc != 4 && argc != 5) die("usage: rb-fdt <running tree> <device trees> <out> [second bootloader]");
     size_t rn, tn;
     uint8_t *rb = load(argv[1], &rn), *tb = load(argv[2], &tn);

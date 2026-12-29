@@ -113,6 +113,7 @@ static lv_obj_t *scroll_screen_as_is(const char *name, int back) {
     lv_obj_set_scroll_dir(s, LV_DIR_VER);
     lv_obj_t *bar = status_row(s, title, back);
     lv_obj_set_floating(bar, true);
+    lv_obj_set_clickable(bar, true);   /* a tap on it is not one on the row that scrolled behind it */
     int h = ROW_TOP + STATUS_H, room = h + 10;
     lv_obj_set_style_pad_top(s, room, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
@@ -193,6 +194,7 @@ static void add_nav_bar(lv_obj_t *s, int scr) {
     lv_obj_t *bar = box(s, C_BG, 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_set_floating(bar, true);
+    lv_obj_set_clickable(bar, true);   /* nor between its buttons */
     lv_obj_set_size(bar, W, NAVBAR_H);
     lv_obj_set_pos(bar, -lv_obj_get_style_pad_left(s, 0), H - NAVBAR_H - lv_obj_get_style_pad_top(s, 0));
     lv_obj_set_style_pad_hor(bar, PAD, 0);

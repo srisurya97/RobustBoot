@@ -94,7 +94,8 @@ static void zip_rom(char *rom, size_t len, int *sdk) {
         snprintf(cmd, sizeof cmd, "unzip -p '%s' META-INF/com/android/metadata 2>/dev/null", path);
         FILE *f = popen(cmd, "r");
         while (f && fgets(l, sizeof l, f)) {
-            sscanf(l, "post-build=%*[^/]/%63[^/]", r);
+            char dev[64];   /* product and device alike: the phone maker's words, many ROMs copy them */
+            if (sscanf(l, "post-build=%*[^/]/%63[^/]/%63[^:]", r, dev) == 2 && !strcmp(r, dev)) r[0] = 0;
             sscanf(l, "post-sdk-level=%d", &s);
         }
         if (f) pclose(f);
@@ -124,21 +125,28 @@ static const char *zip_other_device(void) {
     return d;
 }
 static int rom_vs(int i) {
-    char rom[64], have[64], id[24];
+    char rom[64], have[64];
     int sdk, was = 0;
     const char *v;
     zip_rom(rom, sizeof rom, &sdk);
     for (int k = 0; (v = rb_get_n("bootrom", k)); k++) {
-        have[0] = 0;
-        if (sscanf(v, "%23[^|]|%63[^|]|%d", id, have, &was) < 2 || strcmp(id, BOOTS[i].id)) continue;
+        size_t il = strlen(BOOTS[i].id);
+        if (strncmp(v, BOOTS[i].id, il) || v[il] != '|') continue;
+        const char *h = v + il + 1, *q = strchr(h, '|');
+        snprintf(have, sizeof have, "%.*s", q ? (int)(q - h) : (int)strlen(h), h);
+        was = q ? atoi(q + 1) : 0;
         if (sdk && was && sdk < was) return ROM_OLDER;
-        return !rom[0] || !strcmp(rom, have) ? ROM_SAME : ROM_OTHER;
+        if (rom[0] && have[0]) return !strcmp(rom, have) ? ROM_SAME : ROM_OTHER;
+        break;   /* one of them does not say it: by their names */
     }
     const char *a = bi_name, *b = BOOTS[i].name;
     size_t n = strcspn(a, " "), m = strcspn(b, " ");
-    return n == m && !strncasecmp(a, b, n) ? ROM_SAME : ROM_OTHER;
+    return n == m && strncasecmp(a, "Android", n) && !strncasecmp(a, b, n) ? ROM_SAME : ROM_OTHER;
 }
-static bool zk_updates(int zk, int i) { return zk_same(zk, BOOTS[i].kind) && zk != ZK_LINUX && (zk != ZK_ANDROID || rom_vs(i) == ROM_SAME); }
+/* an Android without a super partition says no kind of its own (ZK_OTHER): it is one all the same */
+static uint64_t zip_legacy_sys;
+static bool zk_android(int zk) { return zk == ZK_ANDROID || (zk == ZK_OTHER && zip_legacy_sys); }
+static bool zk_updates(int zk, int i) { if (zk_android(zk)) zk = ZK_ANDROID; return zk_same(zk, BOOTS[i].kind) && zk != ZK_LINUX && (zk != ZK_ANDROID || rom_vs(i) == ROM_SAME); }
 typedef struct {
     int zk;                       /* what the zip installs */
     bool replace, ok, bootpart;   /* another kind than the target; it fits; the target is the one in boot */
@@ -152,7 +160,9 @@ typedef struct {
     char unm[8][32];
     bool own;                     /* the target has partitions of its own (it can be remade, TWRP-style) */
     uint64_t need_sys, room_sys, need_data, room_data, need_meta, room_meta, need_tot, room_tot;
+    bool legacy;                  /* an Android without a super partition: system and more, an image each */
     uint64_t new_sys, new_meta;   /* repartition: the sizes made (data gets the rest) */
+    uint64_t left, new_rest;      /* free space beside it that stays free for one more system; data's size then (0: all of it) */
     const char *cmd;              /* install | install-item | install-zip */
 } inst_plan;
 static bool inst_fmt_data;        /* format the target's data partition first (TWRP: wipe before installing) */
@@ -184,9 +194,9 @@ static void install_go(void) {
     if (!strcmp(IP.cmd, "install")) {   /* the phone's own partitions: the zip's own installer, as TWRP runs it */
         char skip[300], fmt[80] = "", nm[48] = "";
         zip_skipped(skip, sizeof skip);
-        if (!zk_updates(IP.zk, inst_target) && IP.zk == ZK_ANDROID) shell_name(nm, sizeof nm);   /* another ROM: its name too */
+        if (!zk_updates(IP.zk, inst_target) && zk_android(IP.zk)) shell_name(nm, sizeof nm);   /* another ROM: its name too */
         if (inst_fmt_data && IP.data[0])
-            snprintf(fmt, sizeof fmt, "%s:%s", IP.data, IP.datafs[0] ? IP.datafs : IP.zk == ZK_ANDROID ? "f2fs-android" : "ext4");
+            snprintf(fmt, sizeof fmt, "%s:%s", IP.data, IP.datafs[0] ? IP.datafs : zk_android(IP.zk) ? "f2fs-android" : "ext4");
         snprintf(cmd, sizeof cmd, "%sRB_AS_DEVICE=%d RB_ITEM_ID='%s' RB_ITEM_NAME='%s' RB_SKIP='%s' RB_FORMAT='%s' RB_KEEP_BOOT=%d RB_WIPE_CACHE=%d "
                  "RB_REBOOT=%d sh /system/bin/rb-do.sh install", qe, inst_as_dev, b->id, nm, skip, fmt, inst_keep_boot, inst_wipe, inst_reboot);
         sh_arg(cmd, sizeof cmd, path);
@@ -209,7 +219,7 @@ static void install_go(void) {
              qe, inst_as_dev, inst_wipe, inst_reboot, IP.cmd);
     op_start(SCR_HOME, cmd);
     char nm[48] = "";
-    if (IP.zk == ZK_LINUX || (IP.zk == ZK_ANDROID && !zk_updates(IP.zk, inst_target))) shell_name(nm, sizeof nm);
+    if (IP.zk == ZK_LINUX || (zk_android(IP.zk) && !zk_updates(IP.zk, inst_target))) shell_name(nm, sizeof nm);
     finish_info(b->id, nm[0] ? nm : b->name);
 }
 

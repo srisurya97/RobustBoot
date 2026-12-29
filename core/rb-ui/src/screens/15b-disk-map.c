@@ -207,6 +207,7 @@ static lv_obj_t *build_parts(void) {
             text(b, a, F_SMALL, C_TEXT);
             int first;
             const char *who = p->gap ? "unallocated" : part_users(p->name, &first) == 1 ? BOOTS[first].name :
+                              kept_files_of(p->name) ? "your files" :
                               p->fs[0] ? p->fs : "no filesystem";
             lv_obj_t *w = text(b, who, F_TINY, th_mix(C_CARD, C_TEXT, 85));
             lv_label_set_long_mode(w, LV_LABEL_LONG_DOT);
@@ -330,8 +331,8 @@ static bool whole_ok(int i) {   /* it may be taken whole, on its own terms (the 
     snprintf(kl, sizeof kl, " %s ", rb_get("keep", ""));
     return !strstr(kl, w);
 }
-static bool whole_set(int i) {   /* taken whole now: asked for, allowed, and no used entry after it stays */
-    if (!xwhole[i] || !is_don(i) || !whole_ok(i)) return false;
+/* No used entry after it stays. now: with what is chosen; else: could that be, were all of them chosen */
+static bool whole_last(int i, bool now) {
     int k = DK.part[i].disk, me = part_entry(&DK.part[i]);
     bool boot_disk = false;
     for (int j = 0; j < DK.nparts; j++) if (DK.part[j].disk == k && !DK.part[j].gap) boot_disk |= rb_hidden(DK.part[j].name);
@@ -339,9 +340,12 @@ static bool whole_set(int i) {   /* taken whole now: asked for, allowed, and no 
     for (int j = 0; j < DK.nparts; j++) {
         const rb_dpart *q = &DK.part[j];
         if (q->disk != k || q->gap || j == i || part_entry(q) < me) continue;
-        if (!(xwhole[j] && is_don(j) && whole_ok(j))) return false;
+        if (!whole_ok(j) || (now && !(xwhole[j] && is_don(j)))) return false;
     }
     return true;
+}
+static bool whole_set(int i) {   /* taken whole now: asked for, allowed, and no used entry after it stays */
+    return xwhole[i] && is_don(i) && whole_ok(i) && whole_last(i, true);
 }
 /* Places the new partitions on disk k; true when every one has a place. The disk is walked in order: a room starts
  * after a partition that stays (what it gives when shrunk, then the free space and the partitions taken whole that

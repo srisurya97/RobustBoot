@@ -52,7 +52,19 @@ static int entries_short(int k) {
     for (int i = 0; i < nsl; i++) n += SL[i].src < 0 && SL[i].disk == k;
     return n > DK.disk[k].entries ? n - DK.disk[k].entries : 0;
 }
+/* A partition on the chosen disk that the new system can have as it is, named for the role (the zip's own names: system
+ * or super, userdata, metadata): no system uses it, it is not critical or firmware, and big enough. Formatted for it. */
+static int part_there(int role, uint64_t need) {
+    static const char *const N[][2] = {{"super", "system"}, {"userdata", ""}, {"metadata", ""}};
+    int n = role == R_SYSTEM ? 0 : role == R_DATA ? 1 : role == R_META ? 2 : -1;
+    for (int k = 0; n >= 0 && k < 2; k++)
+        for (int j = 0; j < DK.nparts; j++)
+            if (N[n][k][0] && DK.part[j].disk == bi_disk && !DK.part[j].gap && !strcmp(DK.part[j].name, N[n][k]) &&
+                DK.part[j].bytes >= need && whole_ok(j)) return j;
+    return -1;
+}
 static bool suggest_any;   /* Room: the new partitions planned even when no one partition gives the room */
+static bool suggest_keep;   /* room only from a partition whose files stay */
 static bool suggest_with(suggestion *g, int data_gib) {
     char how[200];
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
@@ -84,11 +96,12 @@ static bool suggest_with(suggestion *g, int data_gib) {
         g->role[1] = R_HOME; g->gib[1] = 2;
         g->n = 2;
     }
-    int total = 0;
-    for (int i = 0; i < g->n; i++) total += g->gib[i];
-    uint64_t want = (uint64_t)total * G;
-    for (int i = 0; i < g->n; i++) if (g->role[i] == R_META && !g->gib[i]) want += meta_bytes() + (1u << 20);
-    for (int i = 0; i < g->n; i++) if (g->zx[i]) want += ZX[g->zx[i] - 1].bytes + (1u << 20);
+    uint64_t want = 0;
+    for (int i = 0; i < g->n; i++) {
+        uint64_t b = g->zx[i] ? ZX[g->zx[i] - 1].bytes : g->role[i] == R_META && !g->gib[i] ? meta_bytes() : (uint64_t)g->gib[i] * G;
+        if (part_there(g->role[i], g->role[i] == R_DATA ? 2 * G : b) >= 0) continue;   /* one is there already */
+        want += b + (b % G ? 1u << 20 : 0);
+    }
     bool fits = want <= room_free(bi_disk, -1);
     if (!fits && add_force == -1) return false;   /* free space only, and it is not enough */
     if (!fits) {
@@ -100,9 +113,10 @@ static bool suggest_with(suggestion *g, int data_gib) {
             bool sys_of_other = false;
             for (int k = 0; k < nboots; k++) {
                 const char *r = uses_role(BOOTS[k].id, p->name);
-                sys_of_other |= r && !strcmp(r, "sys");
+                sys_of_other |= r && !strcmp(r, "sys") && (!suggest_keep || !strcmp(BOOTS[k].kind, "android"));   /* (a Linux root is an ordinary filesystem) */
             }
             char w[200];
+            if (suggest_keep && !keep_ok(p, w, sizeof w)) continue;
             uint64_t mn = keep_min(p, keep_ok(p, w, sizeof w)), at = room_free(bi_disk, i);
             int deficit = want > at ? (int)((want - at + G - 1) / G) : 1;
             if (sys_of_other || p->bytes < mn || (int)((p->bytes - mn) >> 30) < deficit) continue;
@@ -115,7 +129,8 @@ static bool suggest_with(suggestion *g, int data_gib) {
     return true;
 }
 
-/* userdata 4 GiB if the free space holds it, else 3 or 2 there; only then room is taken from a partition (4, else the 2 GiB minimum); how much was needed is kept for the "does not fit" message */
+#define NEXT_GIB 8   /* room left for one more system: about 4 GiB for it and 4 for its files */
+/* userdata at least 4 GiB if the free space holds it, else 3 or 2 there; only then room is taken from a partition (4, else the 2 GiB minimum); how much was needed is kept for the "does not fit" message */
 static int suggest_need_gib;
 static int add_data_gib;   /* the userdata (home) size the user chose in Install's Room step; 0: the planner's */
 static bool suggest(suggestion *g) {
@@ -127,10 +142,20 @@ static bool suggest(suggestion *g) {
         add_force = -2;
         if (in_free) return true;
     }
-    if (suggest_with(g, 4)) {   /* one partition for all of it: free space too small for another system goes to it as well */
-        int rest = (int)(room_free(bi_disk, -1) >> 30) - g->gib[0];
-        if (g->n == 1 && g->shrink < 0 && rest > 0 && rest < 4) g->gib[0] += rest;
-        return true;
+    if (add_force == -2) {   /* then one that keeps its files; only then one that is erased */
+        bool kept = false;
+        suggest_keep = true;
+        for (int d = 4; d >= 2 && !kept; d--) kept = suggest_with(g, d) && g->shrink >= 0;
+        suggest_keep = false;
+        if (kept) return true;
+    }
+    if (suggest_with(g, 4)) {   /* free space is there to be used: all of it, but the room for one more system where there is plenty */
+        if (g->shrink >= 0) return true;
+        int rest = (int)(room_free(bi_disk, -1) >> 30);
+        for (int i = 0; i < g->n; i++) if (part_there(g->role[i], (uint64_t)g->gib[i] << 30) < 0) rest -= g->gib[i];
+        int keep = rest < NEXT_GIB + 4 ? 0 : rest / 2 > NEXT_GIB ? rest / 2 : NEXT_GIB;
+        for (int d = 4 + rest - keep; d >= 4; d--) if (suggest_with(g, d) && g->shrink < 0) return true;   /* (what is left over of a GiB) */
+        return suggest_with(g, 4);
     }
     if (suggest_with(g, 2)) return true;
     char how[200];
@@ -143,34 +168,6 @@ static bool suggest(suggestion *g) {
  * after that the plan is the user's (removing everything does not bring it back). */
 static bool plan_from_zip_done;
 static char plan_zip[120];
-/* A partition on the chosen disk that the new system can have as it is named for the role (the zip's own names:
- * system or super, userdata, metadata), when no system uses it, it is not critical or firmware, and it is big enough.
- * Its slot then uses it (formatted) instead of a new one. Returns how many were found. */
-static const char *part_delete_why(const char *name);
-static int plan_use_existing(void) {
-    static const char *const SYSN[] = {"super", "system", NULL}, *const DATAN[] = {"userdata", NULL},
-                             *const METAN[] = {"metadata", NULL};
-    int found = 0;
-    for (int i = 0; i < nsl; i++) {
-        bi_slot *sl = &SL[i];
-        if (sl->src >= 0) continue;
-        const char *const *names = sl->role == R_SYSTEM ? SYSN : sl->role == R_DATA ? DATAN : sl->role == R_META ? METAN :
-                                   NULL;
-        if (!names) continue;
-        uint64_t need = sl->role == R_DATA ? 2ull << 30 : slot_bytes(sl);
-        for (int n = 0; names[n] && sl->src < 0; n++)
-            for (int j = 0; j < DK.nparts; j++) {
-                const rb_dpart *p = &DK.part[j];
-                if (p->gap || p->disk != bi_disk || strcmp(p->name, names[n]) || p->bytes < need) continue;
-                if (part_delete_why(p->name) || slot_of_part(j) >= 0) continue;   /* in use, critical or firmware */
-                sl->src = j;
-                sl->act = 0;   /* formatted for it */
-                found++;
-                break;
-            }
-    }
-    return found;
-}
 static void plan_from_zip(void) {
     if (plan_from_zip_done || nsl || shrink_part >= 0) return;
     suggestion g;
@@ -182,11 +179,7 @@ static void plan_from_zip(void) {
     bi_kind = g.kind;
     for (int i = 0; i < g.n; i++) SL[nsl++] = (bi_slot){g.role[i], bi_disk, -1, 0, g.role[i] == R_DATA ? 1 : 0, g.gib[i], g.zx[i]};
     shrink_part = g.shrink;
-    if (plan_use_existing()) {   /* partitions there already: used, and the new ones may fit in free space now */
-        uint64_t want = 0;
-        for (int i = 0; i < nsl; i++) if (SL[i].src < 0) want += slot_bytes(&SL[i]) + (1u << 20);
-        if (want <= room_free(bi_disk, -1)) g.shrink = shrink_part = -1;
-    }
+    for (int i = 0; i < nsl; i++) SL[i].src = part_there(SL[i].role, SL[i].role == R_DATA ? 2ull << 30 : slot_bytes(&SL[i]));
     if (g.shrink >= 0) {
         char w[200];
         shrink_gib = g.shrink_gib;

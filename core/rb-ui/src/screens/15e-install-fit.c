@@ -105,10 +105,38 @@ static bool overlay_to(const char *id, const char *zp, char *out, size_t len) {
     if (!role) return false;
     return own_part(id, role, out, len) > 0 || role_part(id, role, out, len);
 }
+/* the target's partition made for the zip's zp: the same name with a number at its end (zpart_name) */
+static bool made_for(const char *id, const char *zp, char *out, size_t len) {
+    size_t zl = strlen(zp);
+    for (int i = 0; i < DK.nparts; i++) {
+        const char *n = DK.part[i].name;
+        size_t l = strlen(n), k = l;
+        while (k && n[k - 1] >= '0' && n[k - 1] <= '9') k--;
+        if (DK.part[i].gap || k == l || !k || l < zl || strncmp(n, zp, k) || !uses_role(id, n)) continue;
+        snprintf(out, len, "%s", n);
+        return true;
+    }
+    return false;
+}
+/* the item's own partitions of which this plan uses none: made for another kind of zip */
+static bool own_left(const inst_plan *P, const char *id) {
+    for (int i = 0; i < DK.nparts; i++) {
+        const rb_dpart *p = &DK.part[i];
+        const char *r = p->gap || rb_hidden(p->name) ? NULL : uses_role(id, p->name);
+        int first;
+        if (!r || (strcmp(r, "sys") && strcmp(r, "data") && strcmp(r, "meta")) || part_users(p->name, &first) != 1) continue;
+        bool used = !strcmp(p->name, P->sys) || !strcmp(p->name, P->data) || (P->need_meta && !strcmp(p->name, P->meta));
+        for (int k = 0; k < P->nmap; k++) used |= !strcmp(p->name, P->mto[k]);
+        if (!used) return true;
+    }
+    return false;
+}
 static uint64_t part_bytes_of(const char *name) {
     for (int i = 0; i < DK.nparts; i++) if (!strcmp(DK.part[i].name, name)) return DK.part[i].bytes;
     return 0;
 }
+static void zpart_name(const char *part, int n, char *out, size_t len);
+static uint64_t meta_bytes(void);
 static void inst_plan_make(inst_plan *P, int target) {
     char how[200];
     const uint64_t G = 1ull << 30, MB = 1ull << 20;
@@ -118,6 +146,7 @@ static void inst_plan_make(inst_plan *P, int target) {
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
     if (!live) { sys = 3100ull << 20; need = sys + (2ull << 30); }
     P->zk = zip_kind(sys);
+    P->legacy = P->zk == ZK_OTHER && zip_legacy_sys;
     const boot_entry *b = &BOOTS[target];
     P->replace = !zk_updates(P->zk, target);
     bool own = item_own_parts(b->id);
@@ -168,8 +197,10 @@ static void inst_plan_make(inst_plan *P, int target) {
         role_part(b->id, "data", P->data, sizeof P->data);
         P->room_data = part_bytes_of(P->data);
         P->need_sys = sys;
+        char sysp[40] = "";
+        role_part(b->id, "sys", sysp, sizeof sysp);
         if (sys > P->room_sys) { P->ok = false; snprintf(P->why, sizeof P->why, "Its system partitions need %llu MiB; "
-                                 "%s's super holds %llu MiB.", (unsigned long long)(sys / MB), b->name,
+                                 "%s's %s holds %llu MiB.", (unsigned long long)(sys / MB), b->name, sysp[0] ? sysp : "super",
                                  (unsigned long long)(P->room_sys / MB)); }
         if (P->zk == ZK_HYBRIS) { P->need_data = need * 4; P->need_sys = 0; }
         if (P->need_data && P->need_data > P->room_data) { P->ok = false; snprintf(P->why, sizeof P->why, "It needs about "
@@ -199,9 +230,9 @@ static void inst_plan_make(inst_plan *P, int target) {
         return;
     }
     P->cmd = P->zk == ZK_ANDROID ? "install-item" : "install-zip";
-    P->need_sys = P->zk == ZK_ANDROID ? sys : P->zk == ZK_LINUX ? need : 0;
-    P->need_data = P->zk == ZK_ANDROID ? 2 * G : P->zk == ZK_HYBRIS ? need * 4 : 0;
-    P->need_meta = P->zk == ZK_ANDROID ? 16 * MB : 0;
+    P->need_sys = P->zk == ZK_ANDROID ? sys : P->legacy ? zip_legacy_sys : P->zk == ZK_LINUX ? need : 0;
+    P->need_data = zk_android(P->zk) ? 2 * G : P->zk == ZK_HYBRIS ? need * 4 : 0;
+    P->need_meta = P->zk == ZK_ANDROID || (P->legacy && zip_sdk >= 29) ? 16 * MB : 0;
     P->room_sys = own_part(b->id, "sys", P->sys, sizeof P->sys);
     P->room_data = own_part(b->id, "data", P->data, sizeof P->data);
     P->room_meta = own_part(b->id, "meta", P->meta, sizeof P->meta);
@@ -213,7 +244,7 @@ static void inst_plan_make(inst_plan *P, int target) {
             char to[40];
             if (zw_off[i]) snprintf(to, sizeof to, "@skip");
             else if (P->zk == ZK_LINUX && P->sys[0]) snprintf(to, sizeof to, "%s", P->sys);   /* its one partition, whatever the names */
-            else if (!overlay_to(b->id, ZW[i].part, to, sizeof to)) {   /* unmatched */
+            else if (!overlay_to(b->id, ZW[i].part, to, sizeof to) && !made_for(b->id, ZW[i].part, to, sizeof to)) {   /* unmatched */
                 if (P->nunm < 8) snprintf(P->unm[P->nunm++], sizeof P->unm[0], "%s", ZW[i].part);
                 P->ok = false;
                 snprintf(P->why, sizeof P->why, "%s has no partition for the zip's %s: untick it, or remake %s's "
@@ -233,13 +264,21 @@ static void inst_plan_make(inst_plan *P, int target) {
             if (!have) { snprintf(P->mfrom[P->nmap], sizeof P->mfrom[0], "system");
                          snprintf(P->mto[P->nmap++], sizeof P->mto[0], "%s", P->sys); }
         }
-        if (P->zk == ZK_OTHER) { P->ok = false; snprintf(P->why, sizeof P->why, "RobustBoot cannot tell what this zip "
+        if (P->zk == ZK_OTHER && !P->legacy) { P->ok = false; snprintf(P->why, sizeof P->why, "RobustBoot cannot tell what this zip "
                                  "installs, so it cannot make it start from %s's partitions.", b->name); }
         if (P->zk == ZK_HYBRIS && P->sys[0] && strcmp(part_fs_of(P->sys), "ext4"))
             snprintf(P->warn, sizeof P->warn, "It runs on an Android base system (an ext4 image the zip does not carry) "
                      "in %s: flash it there too (Install > image), or it installs but does not start.", P->sys);
+        if (P->legacy && !inst_remake) {
+            if (P->ok && (!same || own_left(P, b->id))) {
+                P->ok = false;
+                snprintf(P->why, sizeof P->why, "%s's partitions were made for another kind of zip, or are too small for this one: "
+                         "remake them, or install as a new system.", b->name);
+            }
+            return;
+        }
         if (!inst_remake && (same || !P->ok)) return;
-    } else if (same && !inst_remake) return;
+    } else if (same && !own_left(P, b->id) && !inst_remake) return;
     else if (!inst_remake) {   /* too small: remade only when asked (all of its partitions erased) */
         P->ok = false;
         snprintf(P->why, sizeof P->why, "%s's partitions are too small for this zip: remake them for it, or install "
@@ -252,6 +291,7 @@ repartition:
     P->ok = true;
     P->nmap = 0;
     P->warn[0] = 0;
+    uint64_t had = 0;
     int disk = -1;
     for (int i = 0; i < DK.nparts; i++) {
         const rb_dpart *p = &DK.part[i];
@@ -263,20 +303,48 @@ repartition:
                                             "disks: install it as a new system instead.", b->name); return; }
         disk = p->disk;
         if (P->ndels < 6) snprintf(P->dels[P->ndels++], sizeof P->dels[0], "%s", p->name);
-        P->room_tot += p->bytes;
+        had += p->bytes;
     }
     if (disk < 0) { P->ok = false; snprintf(P->why, sizeof P->why, "%s has no partitions of its own to replace: "
                     "install it as a new system.", b->name); return; }
     snprintf(P->disk, sizeof P->disk, "%s", DK.disk[disk].dev);
-    P->room_tot += disk_left(disk, -1);
-    P->new_sys = P->zk == ZK_ANDROID ? (sys + sys / 10 + G - 1) / G * G : P->zk == ZK_UT || P->zk == ZK_LINUX ? (P->need_sys + G - 1) / G * G :
+    P->room_tot = 0;   /* the new ones go into one piece: the largest free one there is once its own are gone */
+    uint64_t piece = 0;
+    int names = 0;
+    for (int i = 0; i < DK.nparts; i++) {
+        if (DK.part[i].disk != disk) continue;
+        bool goes = DK.part[i].gap;
+        for (int k = 0; k < P->ndels; k++) goes |= !strcmp(DK.part[i].name, P->dels[k]);
+        names += !goes;
+        piece = goes ? piece + DK.part[i].bytes : 0;
+        if (piece > P->room_tot) P->room_tot = piece;
+    }
+    P->new_sys = P->legacy ? (zip_legacy_sys + G - 1) / G * G : P->zk == ZK_ANDROID ? (sys + sys / 10 + G - 1) / G * G : P->zk == ZK_UT || P->zk == ZK_LINUX ? (P->need_sys + G - 1) / G * G :
                  (uint64_t)T[P->zk >= 0 ? P->zk : 0].sys_mib * MB;
-    P->new_meta = P->need_meta ? 64 * MB : 0;
+    P->new_meta = P->need_meta ? P->legacy ? meta_bytes() : 64 * MB : 0;
     P->need_tot = P->new_sys + P->new_meta + (P->need_data ? P->need_data : G);
+    if (P->legacy) for (int i = 0; i < nzx; i++) P->need_tot += ZX[i].bytes + MB;
+    names += P->zk == ZK_LINUX ? 1 : 2 + (P->new_meta > 0) + (P->legacy ? nzx : 0);
+    if (DK.disk[disk].entries && names > DK.disk[disk].entries) {
+        P->ok = false;
+        snprintf(P->why, sizeof P->why, "The partition table can name %d partitions; with this system there would be %d. Delete a "
+                 "partition you do not need first.", DK.disk[disk].entries, names);
+        return;
+    }
     if (P->need_tot > P->room_tot) {
         P->ok = false;
         snprintf(P->why, sizeof P->why, "It needs %llu MiB in all; %s's own partitions and the unallocated space hold "
                  "%llu MiB.", (unsigned long long)(P->need_tot / MB), b->name, (unsigned long long)(P->room_tot / MB));
+    }
+    else {   /* the free space beside it: room for one more system stays, as for a new one (suggest) */
+        uint64_t beside = P->room_tot > had ? P->room_tot - had : 0, next = (uint64_t)NEXT_GIB << 30,
+                 fixed = P->need_tot - (P->need_data ? P->need_data : G);
+        if (P->zk == ZK_LINUX) fixed = P->need_sys;
+        if (beside / 2 > next) next = beside / 2 / G * G;
+        if (beside >= next && P->room_tot >= fixed + next + 4 * G) {
+            P->left = next;
+            P->new_rest = (P->room_tot - next - (P->zk == ZK_LINUX ? 0 : fixed)) / MB * MB - 8 * MB;   /* 8: alignment of each */
+        }
     }
     if (P->zk == ZK_HYBRIS) snprintf(P->warn, sizeof P->warn, "Then flash its Android base system image to the new "
                                      "system partition, or it installs but does not start.");
@@ -286,9 +354,11 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
     FILE *f = fopen("/tmp/rb-plan.txt", "w");
     if (!f) return false;
     char nm[48] = "";
-    if (P->zk == ZK_LINUX || (P->zk == ZK_ANDROID && !zk_updates(P->zk, inst_target))) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
+    if (P->zk == ZK_LINUX || (zk_android(P->zk) && !zk_updates(P->zk, inst_target))) shell_name(nm, sizeof nm);   /* another system in its place: its name too */
     fprintf(f, "zip=%s\nitem=%s\nname=%s\n", zip, b->id, nm[0] ? nm : b->name);
     if (P->bootpart) fprintf(f, "bootpart=1\n");
+    char rest[24] = "rest";
+    if (P->new_rest) snprintf(rest, sizeof rest, "%llu", (unsigned long long)P->new_rest);
     if (P->zk == ZK_UT) {   /* install-sysimg: system made fresh (ext4); data kept only when it is ext4 already */
         fprintf(f, "pkg=%s\n", zip);
         if (inst_adb) fprintf(f, "adb=1\n");
@@ -296,7 +366,7 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
             int n = plan_num();
             fprintf(f, "disk=%s\n", P->disk);
             for (int i = 0; i < P->ndels; i++) fprintf(f, "delete=%s\n", P->dels[i]);
-            fprintf(f, "new=sys%d %llu ext4 sys\nnew=data%d rest ext4 data\n", n, (unsigned long long)P->new_sys, n);
+            fprintf(f, "new=sys%d %llu ext4 sys\nnew=data%d %s ext4 data\n", n, (unsigned long long)P->new_sys, n, rest);
         } else {
             bool keep = !inst_fmt_data && !strcmp(part_fs_of(P->data), "ext4");
             fprintf(f, "use=%s sys ext4\nuse=%s data %s\n", P->sys, P->data, keep ? "keep" : "ext4");
@@ -304,7 +374,7 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
         fclose(f);
         return true;
     }
-    const char *dfs = P->datafs[0] ? P->datafs : P->zk == ZK_ANDROID ? "f2fs-android" : "ext4";
+    const char *dfs = P->datafs[0] ? P->datafs : zk_android(P->zk) ? "f2fs-android" : "ext4";
     if (P->repart) {
         int n = plan_num();
         fprintf(f, "disk=%s\n", P->disk);
@@ -312,21 +382,33 @@ static bool inst_plan_write(const inst_plan *P, const boot_entry *b, const char 
         if (P->zk == ZK_ANDROID) {
             fprintf(f, "new=super%d %llu none sys\n", n, (unsigned long long)P->new_sys);
             fprintf(f, "new=md%d %llu ext4 meta\n", n, (unsigned long long)P->new_meta);
-            fprintf(f, "new=data%d rest f2fs-android data\n", n);
+            fprintf(f, "new=data%d %s f2fs-android data\n", n, rest);
+        } else if (P->legacy) {   /* as plan_write makes a new one */
+            char nm2[40];
+            fprintf(f, "new=super%d %llu none sys\nmap=system super%d\n", n, (unsigned long long)P->new_sys, n);
+            for (int i = 0; i < nzx; i++) {
+                zpart_name(ZX[i].part, n, nm2, sizeof nm2);
+                fprintf(f, "new=%s %llu none other\nmap=%s %s\n", nm2, (unsigned long long)ZX[i].bytes, ZX[i].part, nm2);
+            }
+            if (P->new_meta) fprintf(f, "new=md%d %llu ext4 meta\n", n, (unsigned long long)P->new_meta);
+            fprintf(f, "new=data%d %s %s data\n", n, rest, dfs);
         } else if (P->zk == ZK_LINUX) {   /* one partition for all of it */
-            fprintf(f, "new=root%d rest none sys\n", n);
+            fprintf(f, "new=root%d %s none sys\n", n, rest);
             for (int i = 0; i < nzw; i++)
                 if (!ZW[i].logical && strcmp(ZW[i].part, "boot")) fprintf(f, "map=%s root%d\n", ZW[i].part, n);
         } else {
             fprintf(f, "new=sys%d %llu none sys\n", n, (unsigned long long)P->new_sys);
-            fprintf(f, "new=data%d rest %s data\nmap=userdata data%d\nmap=system sys%d\n", n, dfs, n, n);
+            fprintf(f, "new=data%d %s %s data\nmap=userdata data%d\nmap=system sys%d\n", n, rest, dfs, n, n);
         }
     } else if (P->zk == ZK_ANDROID) {
         fprintf(f, "use=%s sys keep\n", P->sys);
         fprintf(f, "use=%s data %s\n", P->data, inst_fmt_data ? "f2fs-android" : "keep");
         fprintf(f, "use=%s meta %s\n", P->meta, inst_fmt_data ? "ext4" : "keep");
     } else {
-        if (inst_fmt_data && P->data[0]) fprintf(f, "use=%s data %s\n", P->data, dfs);
+        if (P->legacy) {   /* its data and metadata: what its fstab is pointed at */
+            fprintf(f, "use=%s data %s\n", P->data, inst_fmt_data ? dfs : "keep");
+            if (P->need_meta) fprintf(f, "use=%s meta %s\n", P->meta, inst_fmt_data ? "ext4" : "keep");
+        } else if (inst_fmt_data && P->data[0]) fprintf(f, "use=%s data %s\n", P->data, dfs);
         for (int i = 0; i < P->nmap; i++) fprintf(f, "map=%s %s\n", P->mfrom[i], P->mto[i]);
     }
     fclose(f);
@@ -366,8 +448,14 @@ static void fit_card(lv_obj_t *s) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  Repartitioning: %s's partitions do not fit the zip. Removed:", b->name);
         size_t l = strlen(t);
         for (int i = 0; i < IP.ndels; i++) l += snprintf(t + l, sizeof t - l, " %s", IP.dels[i]);
-        snprintf(t + l, sizeof t - l, ". Made in their space and the free space beside it: system %llu MiB%s, data the rest.",
-                 (unsigned long long)(IP.new_sys >> 20), IP.new_meta ? ", metadata 64 MiB" : "");
+        snprintf(t + l, sizeof t - l, ". Made in their space and the free space beside it: system %llu MiB%s, data ",
+                 (unsigned long long)(IP.new_sys >> 20), IP.new_meta ? ", metadata" : "");
+        if (IP.new_rest) {
+            char ra[32], rl[32];
+            rb_human_size(IP.new_rest, ra, sizeof ra); rb_human_size(IP.left, rl, sizeof rl);
+            l = strlen(t);
+            snprintf(t + l, sizeof t - l, "%s. %s stays free, for one more system.", ra, rl);
+        } else { l = strlen(t); snprintf(t + l, sizeof t - l, "the rest."); }
         wrap_text(c, t, F_SMALL, C_AMBER);
         fit_bar(c, "all of it", IP.need_tot, IP.room_tot, col);
     }
@@ -390,7 +478,7 @@ static void fit_card(lv_obj_t *s) {
         else if (IP.datafs[0] && strcmp(IP.datafs, now))
             snprintf(sub, sizeof sub, "The zip expects %s there; it is %s now: format it, or the zip may stop.",
                      IP.datafs, now[0] ? now : "empty");
-        else if (IP.zk == ZK_ANDROID && zk_same(IP.zk, b->kind) && rom_vs(inst_target) != ROM_SAME)
+        else if (zk_android(IP.zk) && zk_same(ZK_ANDROID, b->kind) && rom_vs(inst_target) != ROM_SAME)
             snprintf(sub, sizeof sub, rom_vs(inst_target) == ROM_OLDER
                      ? "This zip's Android is older than %s's: it does not start with the newer one's data."
                      : "Another ROM than %s: it seldom starts with that one's data.", b->name);

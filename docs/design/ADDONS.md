@@ -207,7 +207,7 @@ Lines of text: to the plugin on its standard input, from it on its standard outp
 | `saved <right, wrong or unknown> <path>` | a file is complete, and how its checksum was |
 | `where <0 or 1>` | let the user choose the folder for downloads; 1: it was asked for one file, `keep` follows |
 | `keep <0 or 1>` | that folder for later files too, or only for this one |
-| `report` | collect it (again): `/report/status` says what it is doing, a line each (`step`, `file`, `saved`, `nosave`, `fail`, `stopped`, `done`), `/report/facts.txt` what was found, as `key=value` |
+| `report` | collect it (again): `/report/status` says what it is doing, a line each (`steps <how many>`, `step`, `skip <part>\|<why>` for a part that hung or failed, `file`, `saved`, `nosave`, `fail`, `stopped`, `done`), `/report/facts.txt` what was found, as `key=value` |
 | `released`, `home` | all files are closed; leave this screen |
 
 Unknown lines are ignored, on both sides.

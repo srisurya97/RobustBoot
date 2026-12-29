@@ -10,11 +10,11 @@ u32() { $BB od -An -tu4 -j"$2" -N4 "$1" 2>/dev/null | tr -d ' \n'; }
 img_cmdline() { { $BB dd if=$1 bs=1 skip=64 count=512; $BB dd if=$1 bs=1 skip=608 count=1024; } 2>/dev/null | tr -d '\000'; }
 img_set_cmdline() {   # file "command line": written over both fields, the rest of each zeroed
     [ ${#2} -le 511 ] || fail "command line ${#2} characters: the bootloader reads only 511"
-    a=$(printf '%s' "$2" | $BB cut -c1-511); z=${2#"$a"}
+    _ca=$(printf '%s' "$2" | $BB cut -c1-511); _cz=${2#"$_ca"}
     $BB dd if=/dev/zero of=$1 bs=1 seek=64 count=512 conv=notrunc 2>/dev/null
     $BB dd if=/dev/zero of=$1 bs=1 seek=608 count=1024 conv=notrunc 2>/dev/null
-    printf '%s' "$a" | $BB dd of=$1 bs=1 seek=64 conv=notrunc 2>/dev/null
-    [ -z "$z" ] || printf '%s' "$z" | $BB dd of=$1 bs=1 seek=608 conv=notrunc 2>/dev/null
+    printf '%s' "$_ca" | $BB dd of=$1 bs=1 seek=64 conv=notrunc 2>/dev/null
+    [ -z "$_cz" ] || printf '%s' "$_cz" | $BB dd of=$1 bs=1 seek=608 conv=notrunc 2>/dev/null
     [ "$(img_cmdline $1)" = "$2" ] || fail "the command line did not go into the header"
 }
 img_set_opt() {   # file key value: key=value on the image's command line, replacing an earlier one

@@ -83,7 +83,7 @@ static void unlock_tick(lv_timer_t *t) {   /* the background unlock ended: the s
     if (data_unlocking()) return;
     lv_timer_delete(t);
     unlock_timer = NULL;
-    if (current == unlock_seen) lv_async_call(go_now, (void *)(intptr_t)current);
+    if (current == unlock_seen || current == SCR_HOME || current == SCR_STORAGE || current == SCR_INSTALL_FROM) lv_async_call(go_now, (void *)(intptr_t)current);
 }
 static bool watch_unlock(int scr) {
     bool on = data_unlocking();
@@ -430,6 +430,10 @@ static void sel_delete_cb(lv_event_t *e) {
     if (ok) { op_run(SCR_FILES, "delete-list", NULL); op_quick = true; }
 }
 static bool pick_card(lv_obj_t *s);   /* 27b-addon.c: a folder is being chosen for a plugin */
+/* the list stays where it was when a file's sheet closes, or a screen opened from it is left */
+static int32_t files_y;
+static char files_y_in[sizeof cwd];
+static void files_scrolled(lv_event_t *e) { files_y = lv_obj_get_scroll_y(lv_event_get_target_obj(e)); snprintf(files_y_in, sizeof files_y_in, "%s", cwd); }
 static lv_obj_t *build_files(void) {
     lv_obj_t *s = screen_base();
     status_bar(s, "files", SCR_STORAGE);
@@ -496,6 +500,8 @@ static lv_obj_t *build_files(void) {
         }
         else { nf++; on_pick(r, SCR_FILE, &sel_entry, i); }
     }
+    if (files_y > 0 && !strcmp(files_y_in, cwd)) { lv_obj_update_layout(s); lv_obj_scroll_to_y(list, files_y, LV_ANIM_OFF); }
+    lv_obj_add_event_cb(list, files_scrolled, LV_EVENT_SCROLL, NULL);
     if (sel_mode) {
         lv_obj_t *ar = row(s, 12);
         lv_obj_t *ab = button(ar, LV_SYMBOL_LIST " all", C_CARD2, C_TEXT, 76);
@@ -558,7 +564,7 @@ static lv_obj_t *build_file(void) {
     char sz[32], t[200];
     rb_human_size(e->size, sz, sizeof sz);
     snprintf(t, sizeof t, "%s, %s", sz,
-             !strcmp(k, "zip") ? "installer package" : !strcmp(k, "img") ? "partition image" : "file");
+             !strcmp(k, "zip") ? "zip" : !strcmp(k, "img") ? "partition image" : "file");
     struct stat fst;   /* with its date */
     char fp[700], dt[40] = "";
     snprintf(fp, sizeof fp, "%s/%s", cwd, e->name);

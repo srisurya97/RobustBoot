@@ -122,7 +122,7 @@ static const char *where_symbol(const char *w) {
 }
 
 static void op_runv(int back, int argc, const char *const *argv);
-static void op_run(int back, ...);
+__attribute__((sentinel)) static void op_run(int back, ...);   /* the last argument is NULL */
 static const char *storage_symbol(const char *kind);
 /* Where a new snapshot goes: a mounted storage (SD card first, then USB, then internal), or the one chosen */
 static int bk_dest = -1;
@@ -168,21 +168,49 @@ static const char *android_lock(void) {
 }
 /* "18 partitions, 4.1 GiB": what Start backup will really read, the critical ones that always come along included */
 static lv_obj_t *bk_sum, *bk_lock;
+static const char *uses_role(const char *id, const char *part);
+static bool holds_files(const char *part) {   /* someone's files and apps: userdata, a system's own data, a Linux with both in one */
+    if (!strcmp(part, "userdata")) return true;
+    for (int i = 0; i < nboots; i++) {
+        const char *r = uses_role(BOOTS[i].id, part);
+        if (r && (!strcmp(r, "data") || (!strcmp(r, "sys") && !strcmp(BOOTS[i].kind, "linux")))) return true;
+    }
+    return false;
+}
+static uint64_t holds_bytes(const char *part) {   /* what its file system says it holds; 0: not known */
+    char k[48];
+    const char *v;
+    unsigned long long u = 0;
+    snprintf(k, sizeof k, "%s|", part);
+    for (int i = 0; (v = rb_get_n("fsinfo", i)); i++)
+        if (!strncmp(v, k, strlen(k))) sscanf(v, "%*[^|]|%*[^|]|%*[^|]|%llu", &u);
+    return u;
+}
 static void bk_sum_now(void) {
     int n = 0, ni = 0;
+    uint64_t held = 0;
     uint64_t t = class_total(RB_PART_IDENTITY, &ni);
     bool data = false;
     for (int i = 0; i < M->nparts; i++) {
         if (M->parts[i].cls != RB_PART_NORMAL || part_off[i]) continue;
         t += M->parts[i].bytes;
         n++;
-        if (!strcmp(M->parts[i].name, "userdata")) data = true;
+        data |= holds_files(M->parts[i].name);
+        held += holds_bytes(M->parts[i].name);
     }
     char sz[32], b[200];
     rb_human_size(t, sz, sizeof sz);
     snprintf(b, sizeof b, "%d + %d critical, %s, %s", n, ni, sz,
              data ? "with your files and apps" : "without your files and apps");
+    int dk = backup_storage();
+    bool tight = dk >= 0 && held / 2 > STOR[dk].avail;   /* packed, a system takes about half */
+    if (tight) {
+        rb_human_size(held, sz, sizeof sz);
+        size_t l = strlen(b);
+        snprintf(b + l, sizeof b - l, ".\nThey hold %s or more: this will probably not fit on the %s. Untick some.", sz, STOR[dk].name);
+    }
     lv_label_set_text(bk_sum, b);
+    lv_obj_set_style_text_color(bk_sum, lv_color_hex(tight ? C_AMBER : C_MUTED), 0);
     if (bk_lock) lv_obj_set_hidden(bk_lock, !data);
 }
 static void bk_sum_cb(lv_event_t *e) { (void)e; bk_sum_now(); }
@@ -247,7 +275,7 @@ static lv_obj_t *build_backup(void) {
     strftime(day, sizeof day, "%Y-%m-%d", localtime(&now));
     snprintf(t, sizeof t, "new snapshot  %s", live ? day : rb_get("today", ""));
     text(lc, t, F_BIG, C_TEXT);
-    bk_sum = text(lc, "", F_SMALL, C_MUTED);
+    bk_sum = wrap_text(lc, "", F_SMALL, C_MUTED);
     const char *lock = android_lock();
     bk_lock = NULL;
     if (lock) {
@@ -262,6 +290,7 @@ static lv_obj_t *build_backup(void) {
         tick_bind(cb, &part_off[i], true);
         if (cb) lv_obj_add_event_cb(cb, bk_sum_cb, LV_EVENT_VALUE_CHANGED, NULL);   /* after tick_bind's */
     }
+    load_boots();
     bk_sum_now();
 
     advanced_link(s, SCR_ADV_BACKUP);

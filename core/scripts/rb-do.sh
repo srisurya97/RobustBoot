@@ -229,9 +229,19 @@ mount|mount-storage) trap sdcard_follow EXIT ;;
     fi
     sdcard_follow
     # the kernel write guard again at the end: a table change makes new partition devices, writable
-    SIDE=""; rs_parts=""; STILL=""; AS_DEV=""; OWN_DEV=""; trap '_rc=$?; bk_go; props_as phone; links_back; restore_open; unlock_parts; super_back; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low; side_end $_rc' EXIT
+    SIDE=""; rs_parts=""; UNDO=""; UNDO_ITEM=""; MADE_NOW=""; MADE_DISK=""; GONE=""; STILL=""; AS_DEV=""; OWN_DEV=""; trap '_rc=$?; bk_go; props_as phone; links_back; restore_open; unlock_parts; super_back; undo_new $_rc; sdcard_follow; [ -f /tmp/rb-lent ] && { _l=$(tail -1 $ST); boot_back; echo "$_l" >> $ST; }; sh /system/bin/rb-part-class.sh --apply >> $LOG 2>&1; rm -f /tmp/rb-op.lock /tmp/rb-op.lock.plan; sh /system/bin/rb-cores.sh low; job_keep $_rc; side_end $_rc' EXIT
     sh /system/bin/rb-cores.sh work ;;
 esac
+# What it did is kept on /cache, for a report after a restart (rb-report.sh): every job that changes systems or partitions, and
+# every one that failed; the newest 20, the end of each when it is long
+job_keep() {
+    [ -n "$JOB_AT" ] || return 0; case $1:$cmd in 0:install*|0:partition|0:part-*|0:resize-part|0:grow|0:lp|0:flash|0:restore|0:delete-item|0:wipe*|0:format|0:repair|0:rb-*) k_=ok ;; 0:*) return 0 ;; *) k_=fail ;; esac
+    grep -q ' /cache ' /proc/mounts || return 0; jd=/cache/robustboot/job-logs; mkdir -p $jd 2>/dev/null || return 0
+    jl=$(ls $jd | sort | tail -1); jn=$(echo "${jl%%-*}" | sed 's/^0*//'); case $jn in *[!0-9]*) jn=0 ;; esac; jn=$(printf '%04d' $((${jn:-0} + 1)))
+    { cat $ST; echo "== log, RobustBoot $(sed -n 's/^ro.robustboot.version=//p' /rb/prop.default)"; tail -c +$((JOB_AT + 1)) $LOG | tail -c 400000; } 2>/dev/null | $BB gzip -c > $jd/$jn-$cmd-$k_.txt.gz 2>/dev/null ||
+        rm -f $jd/$jn-$cmd-$k_.txt.gz
+    for j_ in $(ls $jd | sort -r | tail -n +21); do rm -f "$jd/$j_"; done
+}
 # a plan is read more than once during an operation: it is read from a private copy, so a plan written meanwhile
 # (the screen, for the next one) cannot change this one halfway
 case $cmd in
@@ -242,12 +252,12 @@ esac
 # does it read the zip on the computer (core/rb-sideload)?
 if [ -s /tmp/rb-side.zip ]; then
     case $cmd in
-    install|flash|install-add) [ "$1" != "$(cat /tmp/rb-side.zip)" ] || SIDE=1 ;;
-    install-item|install-zip) ! grep -qF "$(cat /tmp/rb-side.zip)" "$1" || SIDE=1 ;;
+    install|flash|install-add|addon-add) [ "$1" != "$(cat /tmp/rb-side.zip)" ] || SIDE=1 ;;
+    install-item|install-zip|install-sysimg) ! grep -qF "$(cat /tmp/rb-side.zip)" "$1" || SIDE=1 ;;
     esac
     [ -z "$SIDE" ] || : > /tmp/rb-side.use
 fi
-: > $ST; echo "== rb-do $cmd $* ($(date))" >> $LOG
+: > $ST; JOB_AT=$(stat -c %s $LOG 2>/dev/null || echo 0); echo "== rb-do $cmd $* ($(date))" >> $LOG
 # Is this RobustBoot on the phone it was built for? Phones of one family share a kernel and a ROM, and report the
 # same product names (the unified Mi8937 ROM says Mi8937_4_19 on all of them), so device.env names a compatible
 # string of this phone's device tree. A RobustBoot on another phone, or a profile not yet confirmed on a real phone

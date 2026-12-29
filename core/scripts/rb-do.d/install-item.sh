@@ -19,7 +19,7 @@ ext4_check() {
     echo "$_o" >> $LOG
     [ $_c = 0 ] && return 0
     [ $_c = 4 ] || return 1
-    _f=$(echo "$_o" | grep -E "\? no\$" | grep -v "^Padding at end of inode bitmap is not set\. Fix\? no\$")
+    _f=$(echo "$_o" | grep -E "[?] no\$" | grep -vF "Padding at end of inode bitmap is not set. Fix? no")
     [ -z "$_f" ] && echo "$_o" | grep -q "^Padding at end of inode bitmap is not set" || return 1
     say "ok $(basename "$1"): checked; only the inode bitmap's end padding is unset (made by Android's make_ext4fs: harmless)"
 }
@@ -110,7 +110,7 @@ labels_add() {   # maps file, data, meta: the item's partitions in the system's 
         _lr=1
         if [ -s $_lm$_lf ]; then
             { echo; echo "/dev/block/by-name/$2 u:object_r:userdata_block_device:s0"
-              [ -n "$3" ] && echo "/dev/block/by-name/$3 u:object_r:metadata_block_device:s0"; } >> $_lm$_lf 2>>$LOG &&
+              [ -z "$3" ] || echo "/dev/block/by-name/$3 u:object_r:metadata_block_device:s0"; } >> $_lm$_lf 2>>$LOG &&
                 sync && grep -q "^/dev/block/by-name/$2 " $_lm$_lf && _lr=0
         fi
         run umount $_lm || fail "cannot unmount ${_lp%%:*}"
@@ -281,9 +281,9 @@ where=Internal eMMC (its own partitions)
 uses=$uses
 sha256=$h
 EOF
-    store_item $id $ni $h
+    store_item $id $ni $h; item_rom_set $id "$(plan_get zip $plan)"
     say "ok /data -> $dp${om_:+, /metadata -> $mp}; super -> $sp"
     boot_too $plan $id
     rm -rf $w
-    install_finish "${nm:-$id} is a boot item"
+    install_finish "${nm:-$id} is installed and in the boot menu"
 }

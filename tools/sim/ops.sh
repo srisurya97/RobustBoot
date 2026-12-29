@@ -19,6 +19,7 @@ cat > $R/tmp/t.sh <<'T'
 export PATH=/rb/bin:/system/bin; D="sh /system/bin/rb-do.sh"; BY=/dev/block/by-name
 t() { n=$1; shift; rm -f /tmp/rb-op.status /tmp/rb-op.lock; if "$@" >/tmp/out 2>&1; then r=0; else r=1; fi; if [ "$WANT" = no ]; then [ $r = 1 ] && r=0 || r=1; fi; [ $r = 0 ] && echo "ok    $n: $(tail -1 /tmp/rb-op.status | cut -c1-100)" || { echo "FAIL  $n: $(tail -3 /tmp/rb-op.status | tr '\n' '|') $(tail -2 /tmp/out)"; }; }
 c() { if eval "$2" >/dev/null 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; fi; }
+[ "$(getprop ro.product.device)" ] || { [ -e /dev/__properties__ ] || rb-props init /rb/prop.default; setprop ro.product.device thisphone; setprop ro.build.product thisphone; }   # /dev is the machine's: an earlier run may have left them
 sh /system/bin/rb-part-class.sh | awk '{print $2}' | sort | uniq -c | tr '\n' ' '; echo
 sh /system/bin/rb-part-class.sh --apply
 c "guard: protected and identity cannot be written" 'for p in sbl1 aboot tz keymaster modemst1 fsg persist oem devinfo; do dd if=/dev/zero of=$BY/$p bs=512 count=1 conv=notrunc && exit 1; done; true'
@@ -26,7 +27,7 @@ t "format cache ext4" $D format cache ext4; mkdir -p /cache; mount $BY/cache /ca
 SD=$(sed -n 's/^STORAGE_SD=//p' /rb/device.env | tr -d '"'); mkdir -p $SD; mkfs.fat -F 32 $CARD >/dev/null 2>&1; mount -t vfat $CARD $SD || { mkfs.ext4 -q $CARD 2>/dev/null || mke2fs -q -t ext4 $CARD; mount $CARD $SD; }; grep " $SD " /proc/mounts | cut -d' ' -f3
 head -c 20000000 /dev/urandom > /tmp/a.img; t "flash logdump-size image to recovery" $D flash /tmp/a.img recovery; c "  content on it" 'cmp -n 20000000 /tmp/a.img $BY/recovery'
 echo /tmp/a.img > /tmp/rb-side.zip; t "an image from the computer" $D flash /tmp/a.img recovery; c "  read into memory first, on the partition, and the computer hears that it worked" 'grep -q "Reading it from the computer" /tmp/rb-op.status && cmp -n 20000000 /tmp/a.img $BY/recovery && [ "$(cat /tmp/rb-side.end)" = 0 ] && [ ! -e /tmp/rb-side.img ]'; rm -f /tmp/rb-side.*
-WANT=no t "flash to sbl1 refused" $D flash /tmp/a.img sbl1; WANT=no t "format persist refused" $D format persist ext4
+: > /tmp/empty.img; WANT=no t "an empty image file" $D flash /tmp/empty.img cust; WANT=no t "flash to sbl1 refused" $D flash /tmp/a.img sbl1; WANT=no t "format persist refused" $D format persist ext4
 for f in ext4 f2fs vfat exfat; do t "format cust $f" $D format cust $f; c "  no name on it" '[ -z "$(blkid -o value -s LABEL $BY/cust)" ]'; done
 t "format cust vfat with a name" $D format cust vfat MYCARD; c "  the name" '[ "$(blkid -o value -s LABEL $BY/cust)" = MYCARD ]' 
 t "format cust ext4 again" $D format cust ext4; t "mount cust" $D mount cust; m=$(grep "$(readlink -f $BY/cust) " /proc/mounts | cut -d' ' -f2); echo hello > $m/file; t "unmount cust" $D unmount cust; t "repair cust" $D repair cust; t "grow cust" $D grow cust
@@ -63,6 +64,8 @@ mkdir -p /tmp/z/META-INF/com/google/android; printf '#!/system/bin/sh\necho "ui_
 [ -f /tmp/t.zip ] && t "install a zip" $D install /tmp/t.zip; grep -h "hello\|device " /tmp/rb-op.status
 printf '#!/system/bin/sh\nexit 1\n' > /tmp/z/META-INF/com/google/android/update-binary; ZIPIT2
 [ -f /tmp/t2.zip ] && WANT=no t "a failing zip is reported" $D install /tmp/t2.zip
+c "  its log is kept for a report, the reason in it" 'f=$(ls /cache/robustboot/job-logs/*-install-fail.txt.gz | tail -1); gunzip -c $f | grep -q "^fail the installer stopped" && gunzip -c $f | grep -q "== log, RobustBoot"'
+c "  and not more than 20 of them" 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22; do sh /system/bin/rb-do.sh flash /tmp/none recovery; done; [ $(ls /cache/robustboot/job-logs | wc -l) = 20 ]' 
 # a Linux in one partition (kind linux): its zip names "distro", it goes into a partition of another name
 export RB_TEST=1
 lin() { mkdir -p /tmp/lr; mount $BY/root9 /tmp/lr || return 1; "$@"; _x=$?; umount /tmp/lr; return $_x; }
@@ -99,6 +102,9 @@ O=/cache/robustboot/items/ott; mkdir -p $O /mnt/rbos/ottd /data/app/two; printf 
 WANT=no t "  factory reset of another Android, its data not open" $D wipe data ottd; mount -t tmpfs o /mnt/rbos/ottd; mkdir -p /mnt/rbos/ottd/app/x /mnt/rbos/ottd/media/0 /mnt/rbos/ottd/system; echo hers > /mnt/rbos/ottd/media/0/photo
 t "  factory reset of another Android" $D wipe data ottd; c "  its apps gone, its files there; /data untouched" '[ ! -e /mnt/rbos/ottd/app ] && [ "$(cat /mnt/rbos/ottd/media/0/photo)" = hers ] && [ -e /data/app/two ]'
 WANT=no t "  one of a partition no Android uses: refused" $D wipe data persist; umount /mnt/rbos/ottd; rm -rf $O /cache/robustboot/items/ott /data/app
+$D unmount cust >/dev/null 2>&1; $D format cust ext4 >/dev/null 2>&1; mkdir -p $O /tmp/od; mount -t ext4 $BY/cust /tmp/od; mkdir -p /tmp/od/app/x /tmp/od/media/0 /tmp/od/system; echo hers > /tmp/od/media/0/photo; umount /tmp/od; printf 'name=Older\nkind=android\nuses=otts:sys,cust:data\n' > $O/item   # no metadata partition, not encrypted (Android 9 and older)
+t "factory reset of an older Android whose data is not open: opened for it" $D wipe data cust; c "  its apps gone, its files there; Storage lists it" '[ ! -e /mnt/rbos/cust/app ] && [ "$(cat /mnt/rbos/cust/media/0/photo)" = hers ] && grep -q "^cust|otts||Older" /tmp/rb-osdata'
+umount /mnt/rbos/cust; rm -rf $O /tmp/rb-osdata
 t "  advanced wipe: internal storage" $D wipe-list internal; c "  all gone; /sdcard is the new, empty /data, writable" '[ ! -e /sdcard/photo ] && touch /sdcard/new && [ -e /data/new ] && [ $(grep -c " /sdcard " /proc/mounts) = 2 ]'
 t "  format userdata" $D format userdata ext4; c "  /sdcard follows" '[ ! -e /sdcard/new ]'; mount | grep -q " /data " || mount $UD /data; mkdir -p /data/media/0; t "  (an operation)" $D can-write cust
 t "  unmount userdata" $D unmount userdata; c "  both are gone" '! grep -q " /data " /proc/mounts && ! touch /sdcard/x && [ $(grep -c " /sdcard " /proc/mounts) = 1 ]'
@@ -117,6 +123,7 @@ blockdev --setrw $o; dd if=/dev/zero of=$o bs=1024 seek=2 count=200 conv=notrunc
 WANT=no t "wipe everything, /metadata broken: stops" $D wipe everything; mount $BY/userdata /tmp/ud 2>/dev/null; c "  and nothing was erased" '[ "$(cat /tmp/ud/f)" = mine ]'; dd if=/dev/zero of=$o bs=1M count=1 conv=notrunc 2>/dev/null
 c "userdata is mounted by its by-name path now" 'grep -q "by-name/userdata /tmp/ud" /proc/mounts'
 t "resize userdata 600 -> 300 MiB, files kept, while mounted" $D resize-part userdata 314572800 keep; sleep 1; c "  300 MiB" '[ $(size userdata) = 300 ]'; mount $BY/userdata /tmp/ud; c "  the file and 200 others unchanged" '[ "$(cat /tmp/ud/f)" = mine ] && cd /tmp/ud && sha256sum -c /tmp/ud.sum && cd /'; cd /; umount /tmp/ud
+printf 'disk=%s\nnew=aa9 20971520 none other after=userdata\nnew=bb9 20971520 none\nnew=cc9 20971520 none other after=userdata\n' $RBDISK > /tmp/plan; t "three in the same free space, two after a named one, one anywhere" $D partition /tmp/plan; c "  side by side, no overlap" '[ -e $BY/aa9 ] && [ -e $BY/bb9 ] && [ -e $BY/cc9 ]'; for x in cc9 bb9 aa9; do $D part-delete $x >/dev/null 2>&1; done
 printf 'disk=%s\nnew=super9 104857600 ext4\nnew=data9 rest f2fs\n' $RBDISK > /tmp/plan; t "two new partitions after it" $D partition /tmp/plan; c "  both there: $(G)" '[ -b $(readlink -f $BY/super9) ] && [ -b $(readlink -f $BY/data9) ]'
 umount $BY/data9 2>/dev/null; mkdir -p /tmp/super8.was; mount $BY/data9 /tmp/super8.was; cp /tmp/t.zip /tmp/super8.was/rom.zip; printf 'disk=%s\nzip=/tmp/super8.was/rom.zip\nshrink=data9 104857600 ext4\n' $RBDISK > /tmp/plan2; WANT=no t "a plan that would erase the ROM file's own partition: refused" $D partition /tmp/plan2; c "  the file is there" '[ -s /tmp/super8.was/rom.zip ]'; umount /tmp/super8.was
 mkdir -p /tmp/s9; mount $BY/super9 /tmp/s9; c "  mounted" 'grep -q /tmp/s9 /proc/mounts'
@@ -169,7 +176,7 @@ c "  the kernel alone cannot open it" '! mount -t ext4 -o ro $O /tmp/om'; umount
 t "  wipe internal storage with it" $D wipe everything; umount /data 2>/dev/null; sh /system/bin/rb-part-class.sh --apply >/dev/null
 # an Android without a super partition: vendor on cust, /metadata on oem, its boot image behind a second bootloader
 printf 'zip=/cache/al.zip\nitem=al\nname=Al\ndisk=%s\nnew=super8 25165824 none system\nnew=data8 104857600 f2fs-android data\nnew=cus8 16777216 none other\nnew=md8 16777216 ext4 meta\nmap=system super8\nmap=cust cus8\nmode=zip\n' $RBDISK > /tmp/plana
-[ "$(getprop ro.product.device)" ] || { [ -e /dev/__properties__ ] || rb-props init /rb/prop.default; setprop ro.product.device thisphone; setprop ro.build.product thisphone; }; own=$(getprop ro.product.device)
+own=$(getprop ro.product.device)
 cp /al.zip /cache/al.zip; WANT=no t "Android zip for another name: refused" $D install-zip /tmp/plana; c "  nothing made" '[ ! -e $BY/super8 ]'
 WANT=no t "  the same in plain install" $D install /cache/al.zip
 echo /cache/al.zip > /tmp/rb-side.zip; WANT=no t "  the same from the computer" $D install-zip /tmp/plana; c "  the computer hears that it failed" '[ -e /tmp/rb-side.use ] && [ "$(cat /tmp/rb-side.end)" != 0 ]'
@@ -196,6 +203,8 @@ A
 t "a zip added to it later" $D install-add /cache/add.zip al; grep -vE "^(title|progress)" /tmp/rb-op.status | sed "s/^/      /" | tail -14
 c "  on its system partition, its boot image as before, recovery untouched" 'mkdir -p /tmp/am; mount -o ro $BY/super8 /tmp/am && grep -q added /tmp/am/added; r=$?; umount /tmp/am; [ $r = 0 ] && cmp /tmp/al-boot $I/boot.img && head -c 1048576 $BY/recovery | cmp -s - /tmp/rec-was'
 c "  the links are the phone's again" '[ "$(readlink -f $BY/system)" != "$(readlink -f $BY/super8)" ]'
+mount $BY/super8 /tmp/am; rm -f /tmp/am/added; mkdir -p "/tmp/am/app/A b"; echo x > "/tmp/am/app/A b/x.apk"; echo y > /tmp/am/keep; setfattr -n security.selinux -v u:object_r:system_file:s0 /tmp/am; setfattr -n security.selinux -v u:object_r:vendor_file:s0 /tmp/am/keep; umount /tmp/am
+t "  one whose files get no security label" $D install-add /cache/add.zip al; mount -o ro $BY/super8 /tmp/am; c "  they have their folder's, one set already stays" '[ "$(cd /tmp/am && for f in added app "app/A b" "app/A b/x.apk"; do getfattr -n security.selinux "$f"; done 2>/dev/null | grep -c "u:object_r:system_file:s0")" = 4 ] && getfattr -n security.selinux /tmp/am/keep | grep -q vendor_file && grep -q "4 new files got" /tmp/rb-op.status'; umount /tmp/am
 touch /tmp/ad.boot; t "  one that changes the boot image" $D install-add /cache/add.zip al; c "  the new one is kept, with its checksum" '! cmp -s /tmp/al-boot $I/boot.img && [ "$(sha256sum $I/boot.img | cut -d" " -f1)" = "$(sed -n "s/^sha256=//p" $I/item)" ]'; rm /tmp/ad.boot
 touch /tmp/ad.stop; WANT=no t "  one that stops: said" $D install-add /cache/add.zip al; rm /tmp/ad.stop; WANT=no t "  a system that is not there" $D install-add /cache/add.zip nobody
 dd if=$BY/super8 of=/tmp/super8.was bs=1M 2>/dev/null; mkdir -p /dev/block/mapper; ( rb-lp init $BY/super8 super8; rb-lp create $BY/super8 system 12582912; rb-lp map $BY/super8 "" rw; ls -l /dev/block/mapper /dev/block/dm-* /dev/dm-*; mke2fs -q -F -t ext4 /dev/block/mapper/system; rb-lp dm-remove system ) 2>&1 | sed "s/^/      lp: /"
@@ -206,7 +215,43 @@ c "  the second bootloader is still in front" '[ "$(img_start $AL)" = 524288 ] &
 c "  plain: device trees after the kernel" 'img_plain $AL /tmp/alp && [ "$(img_u32 /tmp/alp 40)" = 0 ] && dd if=/tmp/alp bs=1 skip=2048 count=6004 2>/dev/null | tail -c 4 | grep -q TREE'
 mkdir -p /tmp/am; mount -t ext4 -o ro $BY/cus8 /tmp/am; c "  vendor's fstab: its own names, the same length" 'grep -q "^/dev/block/by-name/data8    /data" /tmp/am/etc/fstab.al && grep -q "^/dev/block/by-name/md8 /metadata" /tmp/am/etc/fstab.al && grep -q "^/dev/block/by-name/cus8 /vendor" /tmp/am/etc/fstab.al && grep -q "by-name/persist /mnt" /tmp/am/etc/fstab.al'; umount /tmp/am
 c "  its data formatted as its fstab says" '[ "$(blkid -o value -s TYPE $BY/data8)" = ext4 ]'; c "  its parts in the item" 'grep -q "^uses=super8:sys,data8:data,md8:meta,persist:fw,cus8:sys" $IT/al/item'
-t "  deleted again" $D delete-item al free; c "  its partitions too" '[ ! -e $BY/super8 ] && [ ! -e $BY/cus8 ]'
+# Android 7's image tool leaves the end of the inode bitmap unset: harmless, any other fault is not
+( . /system/bin/rb-img.sh; LOG=/tmp/x4.log; B=/tmp/x4; BB=/rb/bin/busybox; say() { :; }; eval "$(sed -n '/^ext4_check() {/,/^}/p' /system/bin/rb-do.d/install-item.sh)"; mkdir -p $B
+  printf '#!/system/bin/sh\necho "Pass 5"; echo "Padding at end of inode bitmap is not set. Fix? no"; cat /tmp/x4.more 2>/dev/null; exit 4\n' > $B/e2fsck; chmod 755 $B/e2fsck; rm -f /tmp/x4.more
+  ext4_check /dev/null && : > /tmp/x4.a; echo "Inode 12 has wrong i_blocks. Fix? no" > /tmp/x4.more; ext4_check /dev/null || : > /tmp/x4.b )
+c "an old Android's image with unset padding is accepted, one with a real fault is not" '[ -e /tmp/x4.a ] && [ -e /tmp/x4.b ]'; rm -rf /tmp/x4*
+# the line in its security rules, for a system without a metadata partition too
+( . /system/bin/rb-img.sh; LOG=/tmp/lb.log; B=/rb/bin; BB=/rb/bin/busybox; say() { echo "$*" >> /tmp/lb.say; }; fail() { say "fail $*"; exit 1; }; run() { "$@" 2>/dev/null; }; fs_of() { blkid -o value -s TYPE $1; }; ext4_check() { :; }
+  eval "$(sed -n '/^labels_add() {/,/^}/p' /system/bin/rb-do.d/install-item.sh)"; truncate -s 8M /tmp/lb.img; mke2fs -q -F -t ext4 /tmp/lb.img; l=$(losetup -f); losetup $l /tmp/lb.img; mkdir -p /tmp/lbm; mount -t ext4 $l /tmp/lbm; mkdir -p /tmp/lbm/etc/selinux; echo "/dev/x u:object_r:x:s0" > /tmp/lbm/etc/selinux/vendor_file_contexts; umount /tmp/lbm
+  echo "- i-vendor $l" > /tmp/lb.maps; labels_add /tmp/lb.maps data7 ""; losetup -d $l )
+c "an Android without a metadata partition gets its security rule, and is told so" 'grep -q "^ok Android.s security rules know data7 (vendor)" /tmp/lb.say'; cat /tmp/lb.say; rm -rf /tmp/lb*
+# an Android that the zip did not name: by its own build.prop
+( eval "$(sed -n '/^android_name() {/,/^}/p' /system/bin/rb-do.d/install.sh)"; mkdir -p /tmp/an/system
+  echo "ro.build.version.release=7.1.2" > /tmp/an/build.prop; a=$(android_name /tmp/an Android)
+  printf 'ro.build.version.release=15\nro.lineage.build.version=22.2\n' > /tmp/an/system/build.prop; b=$(android_name /tmp/an Android)
+  : > /tmp/an/system/build.prop; e=$(android_name /tmp/an Android); echo "ro.build.version.release=12" > /tmp/an/system/build.prop; echo "$a|$b|$e|$(android_name /tmp/an "Android 12.1")" > /tmp/an.r )
+c "an unnamed Android gets its own name and version" '[ "$(cat /tmp/an.r)" = "Android 7.1.2|LineageOS 22.2|Android|Android 12.1" ]'; rm -rf /tmp/an /tmp/an.r
+# the same ROM again (an update keeps its files), another in its place (its partitions made again), one that stops halfway
+printf 'zip=/cache/al.zip\nitem=al\nname=Al\nuse=data8 data keep\nuse=md8 meta keep\nmap=system super8\nmap=cust cus8\n' > /tmp/planu
+mkdir -p /tmp/am; mount $BY/data8 /tmp/am && echo mine > /tmp/am/mine; umount /tmp/am; tb=$(sgdisk -p /dev/block/$RBDISK | sha256sum)
+mkdir -p /tmp/bz; ( cd /tmp/bz; unzip -qo /cache/al.zip; printf '\n# by-name/userdata\n' >> META-INF/com/google/android/update-binary; bsdtar --format zip -cf /cache/ud.zip * ); rm -rf /tmp/bz; sed 's#^zip=.*#zip=/cache/ud.zip#' /tmp/planu > /tmp/planud
+RB_REPLACE=1 RB_AS_DEVICE=1 t "  one whose installer opens userdata too: its own data partition" $D install-zip /tmp/planud; rm -f /cache/ud.zip
+RB_REPLACE=1 RB_AS_DEVICE=1 t "  an update of it, in its own partitions" $D install-zip /tmp/planu; mount -o ro $BY/data8 /tmp/am; c "  its files are still there, the table as it was" 'grep -q mine /tmp/am/mine && [ "$tb" = "$(sgdisk -p /dev/block/$RBDISK | sha256sum)" ]'; umount /tmp/am
+printf 'zip=/cache/al.zip\nitem=al\nname=Bl\ndisk=%s\ndelete=super8\ndelete=data8\ndelete=cus8\ndelete=md8\nnew=super9 25165824 none sys\nmap=system super9\nnew=cus9 16777216 none other\nmap=cust cus9\nnew=md9 16777216 ext4 meta\nnew=data9 rest f2fs-android data\n' $RBDISK > /tmp/planr
+RB_REPLACE=1 RB_AS_DEVICE=1 t "  another in its place, partitions made again" $D install-zip /tmp/planr; c "  the old ones gone, the new ones its own, data as its fstab says" '[ ! -e $BY/super8 ] && [ -e $BY/data9 ] && grep -q "^uses=super9:sys,data9:data,md9:meta" $IT/al/item && grep -qx name=Bl $IT/al/item && [ "$(blkid -o value -s TYPE $BY/data9)" = ext4 ]'
+sed 's/=super8/=super9/; s/=data8/=data9/; s/=cus8/=cus9/; s/=md8/=md9/; s/super9 25/super8 25/; s/new=super9/new=super8/; s/new=data9/new=data8/; s/new=cus9/new=cus8/; s/new=md9/new=md8/; s/system super9/system super8/; s/cust cus9/cust cus8/' /tmp/planr > /tmp/planx
+sed -i 's/^zip=.*/zip=\/cache\/bad.zip/' /tmp/planx; mkdir -p /tmp/bz; ( cd /tmp/bz; unzip -qo /cache/al.zip; printf '#!/system/bin/sh\necho "ui_print no" > /proc/self/fd/$2\nexit 7\n# by-name/system by-name/cust by-name/boot\n' > META-INF/com/google/android/update-binary; bsdtar --format zip -cf /cache/bad.zip * ); rm -rf /tmp/bz
+RB_REPLACE=1 RB_AS_DEVICE=1 WANT=no t "  one that stops halfway" $D install-zip /tmp/planx; tail -1 /tmp/rb-op.status | sed "s/^/      /"; c "  no partition of it left behind, no entry that starts nothing" '[ ! -e $BY/super8 ] && [ ! -e $BY/super9 ] && [ ! -e $IT/al ] && ! sgdisk -p /dev/block/$RBDISK | grep -qE "(super|data|cus|md)[89]$"'; c "  it says so" 'tail -1 /tmp/rb-op.status | grep -q "^fail .*taken back.*Bl is gone"'; rm -f /cache/bad.zip
+RB_AS_DEVICE=1 t "  a new one after that" $D install-zip /tmp/plana
+t "  deleted again" $D delete-item al free; c "  its name is said" "tail -1 /tmp/rb-op.status | grep -q \"^done [^ ].* is deleted\""; c "  its partitions too" '[ ! -e $BY/super8 ] && [ ! -e $BY/cus8 ]'
+cp /dt.zip /cache/dt.zip; sed 's/^zip=.*/zip=\/cache\/dt.zip/; s/^item=.*/item=dt/; s/^name=.*/name=Dt/' /tmp/plana > /tmp/pland
+RB_AS_DEVICE=1 t "Android with its fstab in the device tree and on vendor" $D install-zip /tmp/pland
+c "  every device tree names its partitions" '[ "$(/rb/bin/rb-fdt fstab $IT/dt/boot.img | tr "\n" " ")" = "/vendor cus8 /system super8 " ] && ! grep -aq "by-name/cust" $IT/dt/boot.img'
+mkdir -p /tmp/am; mount -o ro $BY/cus8 /tmp/am; c "  vendor's fstab too, and the plan's data is ext4 as that says" 'grep -q "by-name/data8 *[ ]/data" /tmp/am/etc/fstab.al && [ "$(blkid -o value -s TYPE $BY/data8)" = ext4 ] && grep -q "^uses=super8:sys,data8:data,md8:meta.*cus8:sys" $IT/dt/item'; umount /tmp/am
+t "  deleted again" $D delete-item dt free
+cp /cache/dt.zip /tmp/dt2.zip; mkdir -p /tmp/bz; ( cd /tmp/bz; unzip -qo /tmp/dt2.zip; l=$(losetup -f); losetup $l vendor.new.dat; mkdir -p /tmp/vm; mount -t ext4 $l /tmp/vm; sed -i '/metadata/d' /tmp/vm/etc/fstab.al; umount /tmp/vm; losetup -d $l; bsdtar --format zip -cf /cache/dt.zip * ); rm -rf /tmp/bz /tmp/dt2.zip
+RB_AS_DEVICE=1 t "  one that uses no metadata partition" $D install-zip /tmp/pland; c "  the one made for it is still its own" 'grep -q "^uses=.*,md8:meta" $IT/dt/item'
+t "  deleted" $D delete-item dt free; c "  with every partition made for it" '! sgdisk -p /dev/block/$RBDISK | grep -qE "(super|data|cus|md)8$"'
 umount $SD /cache 2>/dev/null; true
 T
 python3 - $R/tmp/t.sh <<'P'
@@ -268,6 +313,27 @@ package_extract_file("boot.img", "/dev/block/bootdevice/by-name/boot");
 """)
     z.writestr('boot.img', b); z.write('as.img', 'system.new.dat'); z.write('av.img', 'vendor.new.dat')
     z.writestr('system.transfer.list', '4\n5120\n0\n0\nnew 2,0,5120\n'); z.writestr('vendor.transfer.list', '4\n2560\n0\n0\nnew 2,0,2560\n')
+P
+# the same Android as some of 10 to 12 are made: no fstab in the ramdisk, system and vendor in the kernel's device tree
+mkdir -p ae; echo x > ae/init; (cd ae; find . | cpio -o -H newc --quiet | gzip) > ae.gz
+python3 - $R/al.zip $R/dt.zip <<'P'
+import struct, sys, zipfile
+pad = lambda x, n: x + bytes(-len(x) % n)
+S = {}; names = b''
+def nm(n):
+    global names
+    if n not in S: S[n] = len(names); names += n.encode() + b'\0'
+    return S[n]
+w = lambda *v: struct.pack('>%dI' % len(v), *v)
+def node(n, props, *kids): return w(1) + pad(n.encode() + b'\0', 4) + b''.join(w(3, len(v) + 1, nm(k)) + pad(v.encode() + b'\0', 4) for k, v in props) + b''.join(kids) + w(2)
+part = lambda m, p: node(m, [('compatible', 'android,' + m), ('dev', '/dev/block/platform/soc/7824900.sdhci/by-name/' + p), ('type', 'ext4')])
+st = node('', [('model', 'al')], node('firmware', [], node('android', [('compatible', 'android,firmware')], node('fstab', [], part('vendor', 'cust'), part('system', 'system'))))) + w(9)
+dt = w(0xd00dfeed, 56 + len(st) + len(names), 56, 56 + len(st), 40, 17, 16, 0, len(names), len(st)) + bytes(16) + st + names
+k = b'\x1f\x8b' + bytes(2998) + pad(dt, 4) + dt; r = open('ae.gz', 'rb').read()
+b = pad(struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', len(k), 0, len(r), 0, 0, 0, 0, 2048, 0, 0, b'', b'androidboot.hardware=al', b'', b''), 2048) + pad(k, 2048) + pad(r, 2048)
+i = zipfile.ZipFile(sys.argv[1])
+with zipfile.ZipFile(sys.argv[2], 'w', zipfile.ZIP_DEFLATED) as z:
+    for n in i.namelist(): z.writestr(n, b if n == 'boot.img' else i.read(n))
 P
 # links for partitions made later, as rb-hotplug.sh makes them (the nodes are devtmpfs's, as on the phone)
 ( while [ -d /sys/class/block/$b ]; do for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); [ -e /dev/block/$p ] || ln -sf /dev/$p /dev/block/$p; done; sleep 0.1; done ) &

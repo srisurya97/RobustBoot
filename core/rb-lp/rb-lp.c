@@ -537,6 +537,24 @@ static int cmd_dm_list(void) {
     }
     return 0;
 }
+/* The "removed" events are dealt with (core/init/rb-hotplug.sh, one after the other; it notes the last one's number):
+ * later, it could take the link of a device that got the same number meanwhile. 5 s at most; no note, no waiting */
+static long file_num(const char *p) {
+    char b[32] = "";
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return -1;
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    return n > 0 ? atol(b) : -1;
+}
+static void events_done(void) {
+    long want = file_num("/sys/kernel/uevent_seqnum");
+    for (int i = 0; i < 100 && want > 0; i++) {
+        long at = file_num("/tmp/rb-hotplug.seq");
+        if (at >= want || (at < 0 && access("/tmp/rb-hotplug.seq", F_OK))) return;
+        usleep(50000);
+    }
+}
 static int cmd_dm_remove(int argc, char **argv) {
     int fd = dm_fd(), rc = 0;
     if (fd < 0) return die("device-mapper");
@@ -551,6 +569,7 @@ static int cmd_dm_remove(int argc, char **argv) {
             printf("removed %s\n", argv[i]);
         }
     }
+    events_done();
     return rc;
 }
 

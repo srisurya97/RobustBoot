@@ -22,6 +22,7 @@ op_flash() {   # any image to any ordinary partition: what does not fit together
     fn=$(basename "$f"); [ -z "$SIDE" ] || fn="the image from the computer"
     say "title Flash $fn to $p"
     [ -r "$f" ] || fail "cannot read $f"
+    [ -s "$f" ] || fail "$(basename "$f") is empty: the copy or download did not finish"
     d=$(dev_of "$p") || fail "no partition $p"
     guard $d
     sparse=""; sz=$(stat -c %s "$f"); psz=$(size_of $d)
@@ -236,7 +237,10 @@ op_factory_reset() {   # [data partition of an Android with partitions of its ow
         say "title Factory reset of ${n0_:-$1}"
         [ -n "$n0_" ] || fail "$1 is not the data of an installed Android"
         r0_=/mnt/rbos/$1
-        grep -q " $r0_ [^ ]* rw" /proc/mounts || fail "the data of $n0_ is not open: open it first (Storage). Nothing was wiped"
+        if ! grep -q " $r0_ " /proc/mounts && open_plain "$1"; then   # not encrypted: opened here
+            l0_=$(other_androids | grep "^$1 "); l0_=${l0_#* }; m0_=${l0_#* }; osdata_note "$1" "${l0_%% *}" "${m0_%% *}" "$n0_"
+        fi
+        grep -q " $r0_ [^ ]* rw" /proc/mounts || fail "the data of $n0_ is not open, so your files could not be kept. Open it in Storage, or erase it all: Storage, partitions, $1, wipe. Nothing was wiped"
     fi
     IN_LIST=1; op_wipe_android $r0_; op_wipe_cache; IN_LIST=""
     say "done $n0_ starts with its setup; your files are kept"

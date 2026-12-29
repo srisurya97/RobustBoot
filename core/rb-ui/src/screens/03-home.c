@@ -76,7 +76,7 @@ static const char *data_os(void) {
     for (int i = 0; i < nboots; i++) if (!strcmp(BOOTS[i].kind, "android")) return BOOTS[i].name;
     static char held[48];
     if (sscanf(rb_get("boot_holds", ""), "os|%47[^|]", held) == 1) return held;
-    return rb_get("os_name", "Android");
+    return "Android";   /* none: the name kept in the settings is of one that was here before */
 }
 
 /* What the boot partition holds now, as rbd reads it from the image header and ramdisk:

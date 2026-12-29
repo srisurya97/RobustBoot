@@ -32,7 +32,7 @@ static int wipe_targets(void) {
     if (wt_sel >= n) wt_sel = 0;
     return n;
 }
-static void wipe_data_go(void) { if (wt_sel < wipe_targets()) op_run(SCR_WIPE, "wipe", "data", WT[wt_sel].part); }
+static void wipe_data_go(void) { if (wt_sel < wipe_targets()) op_run(SCR_WIPE, "wipe", "data", WT[wt_sel].part, NULL); }
 
 static lv_obj_t *build_wipe(void) {
     lv_obj_t *s = scroll_screen("wipe", SCR_HOME);

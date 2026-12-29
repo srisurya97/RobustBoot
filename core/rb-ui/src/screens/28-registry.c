@@ -58,6 +58,11 @@ static const char *low_first(char *s) {   /* the job's words begin small, as eve
     }
     return s;
 }
+/* a stopped install: back to its page as it was filled in; when partitions changed already, to "where should it go?" */
+static void inst_again_cb(lv_event_t *e) {
+    if (!lv_event_get_user_data(e)) inst_into = INTO_UNSET;
+    lv_async_call(go_now, (void *)(intptr_t)SCR_INSTALL);
+}
 static lv_obj_t *build_op(void) {
     char line[300], title[200] = "", why[300] = "", done[300] = "", step[200] = "", disk[24] = "";
     static char oks[10][200];   /* the newest ten, going round */
@@ -221,6 +226,11 @@ static lv_obj_t *build_op(void) {
             lv_obj_set_flex_grow(ag, 1);
             on_tap(ag, SCR_UNLOCK_FILES);
         }
+        if (op_was_install && why[0] && strncmp(why, "Cancelled", 9) && zip_chosen_now() && !side_chosen()) {   /* one switch forgotten: not all of it again */
+            lv_obj_t *ag = button(r, LV_SYMBOL_LEFT "  change and retry", C_ACCENT, 0xffffff, 76);
+            lv_obj_set_flex_grow(ag, 2);
+            lv_obj_add_event_cb(ag, inst_again_cb, LV_EVENT_CLICKED, strstr(why, "Nothing was changed") ? (void *)1 : NULL);
+        }
         lv_obj_t *d = button(r, "done", why[0] ? C_CARD : C_ACCENT, why[0] ? C_TEXT : 0xffffff, 76);
         lv_obj_set_flex_grow(d, 1);
         on_tap(d, op_back);
@@ -300,6 +310,7 @@ static lv_obj_t *build_bi_delete(void) {
         if (live && access(t, F_OK) == 0) on_tap(ob, SCR_STORAGE);   /* open, its files behind a screen lock: asked for there */
         else lv_obj_add_event_cb(ob, del_open_cb, LV_EVENT_CLICKED, NULL);
     }
+    bool own = false;
     for (int i = 0; i < DK.nparts; i++) {
         const rb_dpart *p = &DK.part[i];
         const char *role = p->gap ? NULL : uses_role(b->id, p->name);
@@ -316,7 +327,9 @@ static lv_obj_t *build_bi_delete(void) {
         else { what = "emptied (the phone's own partition: it stays)"; col = C_AMBER; }
         snprintf(t, sizeof t, "%s  %s  " LV_SYMBOL_RIGHT "  %s", p->name, a, what);
         wrap_text(pc, t, F_SMALL, col);
+        own |= col == C_AMBER;
     }
+    if (own && !dp[0]) wrap_text(pc, "Its apps and your files are inside it: they are erased too. Copy out what you need first.", F_SMALL, C_AMBER);
     wrap_text(s, "Firmware, shared partitions and this phone's identity are never touched. The table is saved first.",
               F_SMALL, C_GREEN);
     slide_do(slide_to(s, "slide to delete", C_RED), bi_delete_go);
@@ -426,6 +439,7 @@ void rb_ui_init(rb_model *m, bool on_phone) {
     }
     if (live && lock_on && lock_pin[0]) locked = true;   /* locked from power-up */
     if (live) {
+        if (data_unlocking()) watch_unlock(SCR_HOME);
         rb_adb_ensure_usb();
         rb_adb_read(&ADB);
         lv_timer_create(adb_tick, 500, NULL);

@@ -2,12 +2,14 @@
 # unlock-data: /data's metadata encryption opened with the installed Android's own Keymaster (/rb/unlock, docs/design/UNLOCK.md)
 # and mounted at /data, then its files (internal storage, app data) for a user without a screen lock. With one they
 # stay encrypted: /tmp/rb-data-locked says so.
-other_androids() {   # boot items with an encrypted /data of their own: "<data> <super> <meta> <name>"
+other_androids() {   # Androids with a /data of their own: "<data> <system> <meta> <name>"; meta is - for one that has none (Android 9 and older)
     for it in $ITEMS/*/item; do
         [ -f "$it" ] || continue
         u=$(sed -n 's/^uses=//p' $it | tr ',' '\n')
         od=$(echo "$u" | sed -n 's/:data$//p' | head -1); os_=$(echo "$u" | sed -n 's/:sys$//p' | head -1); om=$(echo "$u" | sed -n 's/:meta$//p' | head -1)
-        [ -n "$od" ] && [ "$od" != userdata ] && [ -n "$os_" ] && [ -n "$om" ] && echo "$od $os_ $om $(sed -n 's/^name=//p' $it)"
+        [ -n "$od" ] && [ "$od" != userdata ] && [ -n "$os_" ] || continue
+        [ -n "$om" ] || grep -qx kind=android $it || continue
+        echo "$od $os_ ${om:--} $(sed -n 's/^name=//p' $it)"
     done
 }
 # (Android's time service, which that starts for TrustZone, sets the clock to what this Android last knew: ours again after it)
@@ -28,6 +30,10 @@ open_plain() {   # partition: another Android's data that is not encrypted, moun
     mkdir -p /mnt/rbos/$1; run mount -t $(fs_of $_op) -o nosuid,nodev,noatime $_op /mnt/rbos/$1 || return 1
     [ ! -e /mnt/rbos/$1/unencrypted/key ] || { run umount /mnt/rbos/$1; return 1; }   # its files are encrypted one by one
 }
+osdata_note() {   # data system meta name: Storage lists it (rb-model.sh)
+    grep -v "^$1|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null
+    echo "$1|$2|${3#-}|$4" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
+}
 open_saved() {   # sets end (what userdata is now)
     # files kept from a deleted system: they open with their kept keys, unless a system uses the partition again
     for sp_ in $(sh /system/bin/rb-saved.sh list); do
@@ -46,8 +52,8 @@ reopen_moved() {   # partitions that moved up in the table were closed for it: k
     while read -r od os_ om nm <&6; do
         grep -q " /mnt/rbos/$od " /proc/mounts && continue
         grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null
-        if open_plain $od; then echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; say "ok the data of $nm is open again"; fi
         mv /tmp/rb-osdata.n /tmp/rb-osdata
+        if open_plain $od; then osdata_note $od $os_ $om "$nm"; say "ok the data of $nm is open again"; fi
     done 6< /tmp/rb-others
 }
 op_open_saved() {   # only those: no Keymaster, so a system can still start from the menu without a restart first
@@ -89,15 +95,16 @@ op_unlock_data() {
         d=$(dev_of $od) || continue
         if open_plain $od; then
             say "step Opening the data of $nm ($od)"
-            grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
+            osdata_note $od $os_ $om "$nm"
             rm -f /tmp/rb-data-locked.$od; end="$nm: its data is open (it does not encrypt it)"; continue
         fi
+        [ "$om" != - ] || { end="$nm: its data is not open (encrypted the way of older Androids, or damaged)"; continue; }
         unlock_ready
         say "step Unlocking the data of $nm ($od)"
         if RB_OS_SYS=$os_ RB_OS_META=$om RB_OS_DATA=$od unlock_env mount && grep -q " /mnt/rbos/$od " /proc/mounts; then
-            grep -v "^$od|" /tmp/rb-osdata > /tmp/rb-osdata.n 2>/dev/null; echo "$od|$os_|$om|$nm" >> /tmp/rb-osdata.n; mv /tmp/rb-osdata.n /tmp/rb-osdata
+            osdata_note $od $os_ $om "$nm"
             if [ -s /tmp/rb-data-locked.$od ]; then end="$nm: mounted; $(head -1 /tmp/rb-data-locked.$od | cut -d' ' -f2-)"; else end="$nm: its data and files are unlocked"; fi
-        else say "ok $nm: not unlocked ($(unlock_why))"; fi
+        else end="$nm: its data is not unlocked ($(unlock_why))"; fi
     done 6< /tmp/rb-others
     [ -z "$bad" ] || fail "$bad"
     say "done $end"

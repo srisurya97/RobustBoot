@@ -266,7 +266,7 @@ static lv_obj_t *build_bootmenu(void) {
     if (d < 0) {   /* nothing installed: nothing counts down */
         menu_count_label = NULL;
         menu_bar = NULL;
-        text(cd, "no OS to boot", F_BIG, C_TEXT);
+        text(cd, "no system yet", F_BIG, C_TEXT);
         wrap_text(cd, "Install one from RobustBoot " LV_SYMBOL_RIGHT " Install.", F_SMALL, C_MUTED);
     } else if (launch_failed(t, sizeof t)) {   /* the last one started never got going: nothing starts by itself */
         menu_count_label = NULL;
@@ -294,7 +294,7 @@ static lv_obj_t *build_bootmenu(void) {
     lv_obj_t *po = button(br, LV_SYMBOL_POWER "  power off", C_CARD, C_TEXT, 96);
     lv_obj_set_flex_grow(po, 1);
     lv_obj_add_event_cb(po, reboot_cb, LV_EVENT_CLICKED, (void *)"shutdown,");
-    lv_obj_t *hint = text(s, "tap a system to start it, or volume keys + power", F_SMALL, C_MUTED);
+    lv_obj_t *hint = text(s, d < 0 ? "touch, or volume keys + power" : "tap a system to start it, or volume keys + power", F_SMALL, C_MUTED);
     lv_obj_set_width(hint, LV_PCT(100));
     lv_obj_set_style_text_align(hint, LV_TEXT_ALIGN_CENTER, 0);
 

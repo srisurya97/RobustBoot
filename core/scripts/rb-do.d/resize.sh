@@ -98,6 +98,7 @@ move_front() {
     say "ok verified; the other $n entries are unchanged byte for byte"
     say "step Telling the kernel"
     for x in $tnum $num; do run $B/partx -d --nr $x $dk; done
+    events_done
     [ -z "$tnum" ] || { rm -f $BYNAME/rb_move; sed -i '/^rb_move$/d' $MADE; }
     kernel_add $disk $num $pn
     d=$(dev_of "$pn") || fail "no partition $pn"

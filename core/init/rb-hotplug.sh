@@ -8,6 +8,7 @@
 # Also answers drivers' firmware requests (SUBSYSTEM=firmware).
 # Environment from the kernel: ACTION, SUBSYSTEM, DEVNAME, PARTNAME (block); DEVPATH, FIRMWARE (firmware).
 B=/rb/bin/busybox
+[ -z "$SEQNUM" ] || trap 'echo "$SEQNUM" > /tmp/rb-hotplug.seq' EXIT   # done with this event (rb-do.sh events_done)
 # Firmware a driver asks for that the kernel did not find itself (firmware_class.path): give it from the usual
 # folders, or say "none" at once. Without an answer the driver waits 60 s (Android's ueventd answers these).
 if [ "$SUBSYSTEM" = firmware ] && [ "$ACTION" = add ] && [ -n "$FIRMWARE" ]; then
@@ -43,7 +44,10 @@ add|change)
     fi ;;
 remove)
     [ ! -e /sys/class/block/$n ] || exit 0   # it is back already: its links are right
-    for l in /dev/block/by-name/* /dev/block/mapper/* /dev/block/mapper/by-uuid/*; do [ "$($B readlink "$l")" = /dev/block/$n ] && $B rm -f "$l"; done
-    $B rm -f /dev/block/$n ;;
+    # one program for all the links: one for each took 0.3 s, and rb-lp waits for this
+    $B stat -c %N /dev/block/by-name/* /dev/block/mapper/* /dev/block/mapper/by-uuid/* 2>/dev/null | $B tr -d "'" |
+        while read -r l _ to; do [ "$to" != /dev/block/$n ] || $B rm -f "$l"; done
+    $B rm -f /dev/block/$n
+    [ ! -e /sys/class/block/$n ] || $B ln -sf /dev/$DEVNAME /dev/block/$n ;;   # back in this very moment
 esac
 exit 0

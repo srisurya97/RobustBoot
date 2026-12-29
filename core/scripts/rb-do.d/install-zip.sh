@@ -72,10 +72,46 @@ android_pairs() {   # fstab -> "from:to ..."
     [ -z "$_apm" ] || [ -n "$mp" ] || fail "its fstab mounts $_apm at /metadata: the plan gives it no metadata partition"
     echo "$(awk '$2 != "@skip" {printf "%s:%s ", $1, $2}' $w/maps)$_apd:$dp${_apm:+ $_apm:$mp}"
 }
+# Androids of some years (10 to 12 without super) have no fstab in the ramdisk: system and vendor stand in the kernel's
+# device trees (rb-fdt fstab), everything else in the fstab on vendor, which is there only once the zip is installed.
+tree_fstab() {   # plain boot image -> fstab lines for what its device trees mount ("" if they name none)
+    $B/rb-fdt fstab $1 2>>$LOG | awk '{print "/dev/block/by-name/" $2 " " $1 " ext4 ro wait"}'
+}
+late_fstab() {   # plain boot image, out: the installed system's own fstab, with the device trees' lines; sets LF
+    _tf=$(tree_fstab $1); [ -n "$_tf" ] || fail "neither the boot image's ramdisk nor its device tree has an fstab"
+    echo "$_tf" > $2.tree; _lv=$(fstab_dev $2.tree /vendor)
+    _ld=$(dev_of $(map_to ${_lv:-system})) || fail "the plan gives its ${_lv:-system} no partition"
+    _lm=/tmp/rb-lvm; mkdir -p $_lm
+    mount -t ext4 -o ro,noload $_ld $_lm 2>>$LOG || fail "cannot open its ${_lv:-system} to read its fstab"
+    _lh=$(img_cmdline $1 | tr ' ' '\n' | sed -n 's/^androidboot.hardware=//p'); LF=""
+    for _lc in fstab.${_lh:-none} $(cd $_lm/etc 2>/dev/null && ls -d fstab.* 2>/dev/null); do
+        [ -s $_lm/etc/$_lc ] && [ -n "$(fstab_dev $_lm/etc/$_lc /data)" ] && { LF=$_lc; break; }
+    done
+    [ -z "$LF" ] || { cat $_lm/etc/$LF; echo; cat $2.tree; } > $2
+    umount $_lm; rm -f $2.tree
+    [ -n "$LF" ] || fail "its vendor has no fstab that mounts /data"
+}
+late_data_fs() {   # fstab: /data in the first kind it lists, when the plan formatted it in another (nothing is in it yet)
+    _lk=$(data_kind $1); _lw_=$(sed -n "s/^new=$dp [0-9a-z]* \([a-z0-9-]*\) data\$/\1/p; s/^use=$dp data \([a-z0-9-]*\)\$/\1/p" $plan | head -1)
+    case "$_lk:$_lw_" in :*|*:|*:keep|*:none|$_lk:$_lk) return 0 ;; esac
+    say "step Formatting $dp (${_lk%-android}, as its fstab says)"
+    unmount_dev $(dev_of $dp); fs_format $(dev_of $dp) $_lk; say "ok"
+}
 android_check() {   # boot image: everything that could stop it later, before anything is made or written
     _lw=/tmp/rb-legacy; rm -rf $_lw; mkdir -p $_lw/x
     img_plain $1 $_lw/plain || fail "its boot image is not one RobustBoot can read"
-    _lf=$(ramdisk_fstab $_lw/plain $_lw/x) || exit 1
+    _lf=$( ST=/dev/null; ramdisk_fstab $_lw/plain $_lw/x )
+    if [ -z "$_lf" ]; then
+        tree_fstab $_lw/plain > $_lw/tree
+        [ -s $_lw/tree ] || fail "neither the boot image's ramdisk nor its device tree has an fstab"
+        [ -n "$dp" ] || fail "the plan gives it no data partition"
+        for _ln in $(sed 's#.*by-name/##; s# .*##' $_lw/tree); do
+            _lt=$(map_to $_ln); [ -n "$_lt" ] && [ "$_lt" != @skip ] || fail "it starts from $_ln: the plan gives that no partition"
+            [ ${#_lt} -le ${#_ln} ] || fail "$_lt is longer than $_ln: the name must fit in place"
+        done
+        say "ok its device tree names$(sed 's#.*by-name/# #; s# /.*##' $_lw/tree | tr -d '\n'); the rest is in its vendor"
+        rm -rf $_lw; return
+    fi
     _lps=$(android_pairs $_lw/x/$_lf) || exit 1
     names_put $_lw/x/$_lf "$_lps"
     say "ok its fstab ($_lf): $_lps"
@@ -86,14 +122,27 @@ android_check() {   # boot image: everything that could stop it later, before an
 legacy_adapt() {   # boot-in boot-out: prints nothing; sets LF (its fstab's name) and LP (the pairs)
     _lw=/tmp/rb-legacy; rm -rf $_lw; mkdir -p $_lw/x
     img_plain $1 $_lw/plain || fail "its boot image is not one RobustBoot can read"
-    LF=$(ramdisk_fstab $_lw/plain $_lw/x) || exit 1
-    cp $_lw/x/$LF $_lw/orig; LP=$(android_pairs $_lw/orig) || exit 1
-    names_put $_lw/x/$LF "$LP"
-    [ "$(fstab_dev $_lw/x/$LF /data)" = "$dp" ] || fail "its fstab does not point at $dp after the patch"
-    echo "fstab $LF, patched:" >> $LOG; diff $_lw/orig $_lw/x/$LF >> $LOG 2>&1
+    LF=$( ST=/dev/null; ramdisk_fstab $_lw/plain $_lw/x )
+    if [ -n "$LF" ]; then
+        cp $_lw/x/$LF $_lw/orig; LP=$(android_pairs $_lw/orig) || exit 1
+        names_put $_lw/x/$LF "$LP"
+        [ "$(fstab_dev $_lw/x/$LF /data)" = "$dp" ] || fail "its fstab does not point at $dp after the patch"
+        echo "fstab $LF, patched:" >> $LOG; diff $_lw/orig $_lw/x/$LF >> $LOG 2>&1
+        find $_lw/x -type d -exec chmod 755 {} +; chmod 640 $_lw/x/$LF
+        boot_overlay $_lw/plain $_lw/out $_lw/x
+    else
+        late_fstab $_lw/plain $_lw/orig; LP=$(android_pairs $_lw/orig) || exit 1
+        late_data_fs $_lw/orig; cp $_lw/plain $_lw/out
+    fi
     cp $_lw/orig /tmp/rb-fstab.orig
-    find $_lw/x -type d -exec chmod 755 {} +; chmod 640 $_lw/x/$LF
-    boot_overlay $_lw/plain $_lw/out $_lw/x
+    # the names in its device trees: all there is for a system without an fstab in the ramdisk, and read first by one with
+    if [ -n "$(tree_fstab $_lw/out)" ]; then
+        $B/rb-fdt fstab $_lw/out $LP > $_lw/tree 2>>$LOG || fail "cannot name its partitions in its device tree"
+        for _lp in $LP; do
+            [ "${_lp%%:*}" = "${_lp#*:}" ] || ! grep -q " ${_lp%%:*}\$" $_lw/tree || fail "its device tree still names ${_lp%%:*}"
+        done
+        say "ok its device tree:$(awk '{printf " %s from %s", $1, $2}' $_lw/tree)"
+    fi
     if [ "$(img_start $1)" = 0 ]; then cp $_lw/out $2
     else { $BB dd if=$1 bs=$IMG_BEHIND count=1 2>/dev/null; cat $_lw/out; } > $2; fi   # behind its second bootloader, as it was
     [ "$(img_bytes $2)" = "$(stat -c %s $2)" ] || fail "the new boot image does not add up"
@@ -203,6 +252,9 @@ op_install_zip() {
     zip_names "$z" > $w/names
     say "ok it writes: $(tr '\n' ' ' < $w/names)"
     sed -n 's/^map=//p' $plan > $w/maps
+    # an installer that opens /data too (Android 7's looks there for an older signature): the system's own data partition
+    pd_=$(plan_role $plan data)
+    for n in userdata data; do [ -z "$pd_" ] || ! grep -qx $n $w/names || [ -n "$(map_to $n)" ] || echo "$n $pd_" >> $w/maps; done
     for n in $(cat $w/names); do
         [ $n = boot ] && continue
         [ -n "$(map_to $n)" ] || fail "the zip writes $n: the plan gives it no partition (map=$n <partition>)"
@@ -221,7 +273,7 @@ op_install_zip() {
             fail "$(basename "$z") is on $to, which this erases: move it to another storage first (Files). Nothing was changed"
     done < $w/maps
     # partitions: made by the plan, or there already
-    [ -z "$DATA_FS" ] || { sed -i "s/^\(new=$dp [0-9]* \)f2fs-android\( data\)/\1$DATA_FS\2/; s/^\(use=$dp data \)f2fs-android\$/\1$DATA_FS/" $plan
+    [ -z "$DATA_FS" ] || { sed -i "s/^\(new=$dp [0-9a-z]* \)f2fs-android\( data\)/\1$DATA_FS\2/; s/^\(use=$dp data \)f2fs-android\$/\1$DATA_FS/" $plan
                            say "ok its data: ${DATA_FS%-android}, as its fstab says"; }
     plan_parts $plan
     pre_format
@@ -273,6 +325,8 @@ op_install_zip() {
         mkdir -p /tmp/rb-hs
         { mount -t ext4 -o ro,noload $(dev_of $sp) /tmp/rb-hs || mount -t erofs -o ro $(dev_of $sp) /tmp/rb-hs; } 2>/dev/null &&
             { [ -f /tmp/rb-hs/build.prop ] || [ -f /tmp/rb-hs/system/build.prop ]; } && kind=android
+        # the zip did not say more than "Android" (sideload tells no file name): the system itself does
+        case $nm in Android|"Android "[0-9]*) [ $kind = android ] && nm=$(android_name /tmp/rb-hs "$nm") ;; esac
         umount /tmp/rb-hs 2>/dev/null
     fi
     lr=$(linux_root $w/boot.out)
@@ -289,7 +343,7 @@ op_install_zip() {
              om_=$(fstab_dev /tmp/rb-fstab.orig /metadata)
              { echo "- i-system $(dev_of $sp)"; _vp=$(fstab_dev /tmp/rb-fstab.orig /vendor); [ -z "$_vp" ] || [ ! -e "$(dev_of $(map_to $_vp))" ] || echo "- i-vendor $(dev_of $(map_to $_vp))"; } > $w/labels
              labels_add $w/labels $dp "${om_:+$mp}"
-             uses="$sp:sys,$dp:data${om_:+,$mp:meta}"
+             uses="$sp:sys,$dp:data${mp:+,$mp:meta}"   # made for it, so its own, also when its fstab has no /metadata
              # the phone's own partitions its fstab mounts: shared with the other systems
              for x in $(awk '$1 !~ /^#/ && $1 ~ /by-name\// {print $1 "|" $2}' /tmp/rb-fstab.orig | sort -u); do
                  pn=$(echo "${x%%|*}" | sed 's#.*/by-name/##'); mt=${x#*|}
@@ -315,8 +369,8 @@ uses=$uses
 sha256=$h
 EOI
     [ -z "$osn" ] || echo "os=$osn" >> $ni/item
-    store_item $id $ni $h
+    store_item $id $ni $h; [ $kind != android ] || item_rom_set $id "$(plan_get zip $plan)"
     boot_too $plan $id
     rm -rf "${w:?}"
-    install_finish "${nm:-$id} is a boot item"
+    install_finish "${nm:-$id} is installed and in the boot menu"
 }

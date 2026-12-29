@@ -46,6 +46,7 @@ static bool nav_keeps(int scr) {
     default: return true;
     }
 }
+static void model_refresh(void);
 static void go_now(void *p) {
     int target = (int)(intptr_t)p;
     screen_back = -1;   /* set again by the new screen's status bar, if it has a back button */
@@ -61,6 +62,8 @@ static void go_now(void *p) {
     nav_back_move = false;
     current = target;
     if (current == SCR_BOOTING && prev != SCR_BOOTING) { boot_from = prev; boot_confirmed = false; }
+    if (current == SCR_HOME || current == SCR_STORAGE || current == SCR_INSTALL_FROM || current == SCR_BACKUP || current == SCR_WIPE)
+        model_refresh();
     lv_obj_t *s = rb_ui_build(current);
     lv_screen_load(s);
     if (prev != current || current == SCR_FILES) shown_at = lv_tick_get();

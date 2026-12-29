@@ -1,9 +1,9 @@
 # Part of rb-do.sh, which reads it: backup and restore.
 backup_undo() {   # cancelled: what this backup wrote goes, finished partitions too: part of a backup must not pass for one
-    CANCEL=0; say "step Removing the unfinished backup"
+    _bu=$(grep "^step " $ST | tail -1); CANCEL=0; say "step Removing the unfinished backup"
     for q in $made; do rm -f "$dir/$q.img.gz" "$dir/$q.img.gz".[0-9]*; bk_forget $q; done
     [ -s "$sums" ] || rm -f "$sums" "$dir/IMAGES" "$dir/LOCK"
-    rmdir "$dir" 2>/dev/null; sync
+    rmdir "$dir" 2>/dev/null; sync; [ -z "$_bu" ] || echo "$_bu" >> $ST   # the partition it stopped at
     fail "${1:-Cancelled.} The unfinished backup was removed."
 }
 # A snapshot folder: <partition>.img.gz for each (gzip of the raw partition; past 4 GB it goes on in .img.gz.1, .2 ...),

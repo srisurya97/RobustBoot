@@ -133,10 +133,21 @@ static long op_tlast;
 static time_t op_t0;
 static void load_snapshots(void);
 #define MODEL_LIVE "/tmp/rb-model.txt"
+static ino_t model_seen;
+static ino_t model_ino(void) { struct stat st; return stat(MODEL_LIVE, &st) ? 0 : st.st_ino; }
+/* a system's data was opened in the background and the model written again (rb-ui-start.sh): read when a main screen opens */
+static void model_refresh(void) {
+    ino_t now = live ? model_ino() : 0;
+    if (!now || now == model_seen) return;
+    model_seen = now;
+    if (rb_model_load(M, MODEL_LIVE)) fprintf(stderr, "rb-ui: cannot read %s\n", MODEL_LIVE);
+    load_snapshots();
+}
 static void model_reload(void) {
     if (!live) return;
     if (system("sh /system/bin/rb-model.sh > /tmp/rb-model.new 2>/tmp/rb-model.err && mv /tmp/rb-model.new "
                MODEL_LIVE)) fprintf(stderr, "rb-ui: rb-model.sh failed\n");
+    model_seen = model_ino();
     if (rb_model_load(M, MODEL_LIVE)) fprintf(stderr, "rb-ui: cannot read %s\n", MODEL_LIVE);
     load_snapshots();
 }

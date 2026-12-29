@@ -117,5 +117,5 @@ EOI
     store_item $id $ni $h
     boot_too $plan $id
     rm -rf "${w:?}"
-    say "done ${nm:-Ubuntu Touch} is a boot item"
+    say "done ${nm:-Ubuntu Touch} is installed and in the boot menu"
 }

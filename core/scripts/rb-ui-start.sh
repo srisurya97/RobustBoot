@@ -107,11 +107,14 @@ fi
 #     the menu starts a system by kexec, which an unlock would turn into a restart.
 if [ -z "$UP" ] && [ "$(k_unlock_mode)" != manual ] && [ -x /rb/unlock/rb-unlock-env.sh ] && ! grep -q " /data " /proc/mounts &&
    { [ -e /dev/block/by-name/userdata ] ||
-     grep -lq '^uses=.*:meta' /cache/robustboot/items/*/item 2>/dev/null; }; then
+     grep -lqE '^uses=(.*,)?[^,]+:(meta|data)(,|$)' /cache/robustboot/items/*/item 2>/dev/null; }; then
     slog "unlocking /data in the background"
     touch /tmp/rb-unlocking   # rb-ui shows "Unlocking" while it is there
     ( [ -z "$FBP" ] || while kill -0 $FBP 2>/dev/null; do sleep 0.5; done
-      sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1; rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
+      sh /system/bin/rb-do.sh unlock-data >/dev/null 2>&1
+      # what is open now, for rb-ui (it reads the new file at its next main screen); moved into place: rb-ui may read it
+      sh /system/bin/rb-model.sh > /tmp/rb-model.bg 2>/dev/null && mv /tmp/rb-model.bg /tmp/rb-model.txt
+      rm -f /tmp/rb-unlocking; slog "/data: $(tail -1 /tmp/rb-op.status)" ) &
 # Files kept from a deleted system open without it: in recovery before the list of storages is made, from boot beside it
 elif [ -z "$UP" ] && [ -n "$(sh /system/bin/rb-saved.sh list)" ]; then
     sh /system/bin/rb-do.sh open-saved >/dev/null 2>&1; slog "kept files: $(tail -1 /tmp/rb-op.status)"

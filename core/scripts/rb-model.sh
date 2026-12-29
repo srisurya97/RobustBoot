@@ -99,6 +99,8 @@ f2fs_used() {
     echo $(( $(u64 $d $((a + 16))) * bs ))
 }
 
+ext4_used() { echo $(( ($(u32 $1 1028) - $(u32 $1 1036)) << (10 + $(u32 $1 1048)) )); }   # blocks, free blocks, log2 of the block size
+
 [ "$1" = --kver ] && { boot_kver "$2"; exit 0; }
 
 # The OS in boot: its name from its own build.prop (inside super), at every start while boot holds an OS (it was
@@ -106,18 +108,22 @@ f2fs_used() {
 # rb-do.sh install-boot reads it to name the boot item. With RobustBoot in boot the systems are boot items instead.
 os_detect() {
     boot_cmdline $BYNAME/boot | grep -q "rb.slot=boot" && return
-    m=/tmp/rbm.sys; mkdir -p $m
-    for dev in /dev/block/mapper/system /dev/block/mapper/system_a; do
-        [ -e $dev ] || continue
-        mount -o ro $dev $m 2>/dev/null || continue
+    n=""; m=/tmp/rbm.sys; mkdir -p $m
+    bid=$(boot_id $BYNAME/boot)
+    for d in $ITEMS/*/; do   # a system of the menu whose start image was written there: its name in the menu
+        [ -n "$bid" ] && [ -f "$d/boot.img" ] && [ "$(boot_id $d/boot.img)" = "$bid" ] && { n=$(sed -n 's/^name=//p' $d/item | head -1); break; }
+    done
+    for dev in /dev/block/mapper/system /dev/block/mapper/system_a $BYNAME/system; do
+        [ -z "$n" ] && [ -e $dev ] && mount -o ro $dev $m 2>/dev/null || continue
         bp=$m/system/build.prop; [ -f $bp ] || bp=$m/build.prop
-        v=$(sed -n 's/^ro.lineage.build.version=//p' $bp | head -1)
-        if [ -n "$v" ]; then n="LineageOS $v"; else n="Android $(sed -n 's/^ro.build.version.release=//p' $bp | head -1)"; fi
+        v=$(sed -n 's/^ro.lineage.build.version=//p' $bp 2>/dev/null | head -1)
+        r=$(sed -n 's/^ro.build.version.release=//p' $bp 2>/dev/null | head -1)
+        if [ -n "$v" ]; then n="LineageOS $v"; elif [ -n "$r" ]; then n="Android $r"; fi
         umount $m
-        [ -n "$n" ] && [ "$n" != "$(get_set os_name "")" ] && { mkdir -p $(dirname $SET); echo "os_name=$n" >> $SET; }
-        break
     done
     rmdir $m 2>/dev/null
+    n=${n:-${OS_NAME_DEFAULT:-Android}}   # not found: no older system's name either
+    [ "$n" = "$(get_set os_name "")" ] || { mkdir -p $(dirname $SET); echo "os_name=$n" >> $SET; }
 }
 os_detect
 
@@ -226,7 +232,12 @@ for dsk in /sys/block/mmcblk* /sys/block/sd*; do
         [ -e $p/partition ] || continue
         pn=$(basename $p)
         nm=$(sed -n 's/^PARTNAME=//p' $p/uevent)
-        echo "dpart=$pn|$nm|$(( $(cat $p/start) * 512 ))|$(( $(cat $p/size) * 512 ))|$(fs_of /dev/block/$pn)"
+        t=$(fs_of /dev/block/$pn)
+        echo "dpart=$pn|$nm|$(( $(cat $p/start) * 512 ))|$(( $(cat $p/size) * 512 ))|$t"
+        # how full it is: what it can give when it is made smaller (userdata: below)
+        case $nm:$t in :*|userdata:*) ;;
+        *:ext4) echo "fsinfo=$nm|ext4|none|$(ext4_used /dev/block/$pn)" ;;
+        *:f2fs) echo "fsinfo=$nm|f2fs|none|$(f2fs_used /dev/block/$pn)" ;; esac
     done
 done
 
@@ -282,7 +293,7 @@ for it in $ITEMS/*/item; do
     def=""; [ "$(get_set boot_default "")" = "$id" ] && def=default
     echo "bootentry=$id|$(v name)|$(v kind)|$(v kernel)|$(v where)|$def"
     echo "bootimg=$id|$d/boot.img"
-    [ -n "$(v rom)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
+    [ -n "$(v rom)$(v sdk)" ] && echo "bootrom=$id|$(v rom)|$(v sdk)"   # which ROM it is (rb-do.sh item_rom_set)
     [ -n "$(v uses)" ] && echo "bootuses=$id|$(v uses)"
     [ -n "$(v os)" ] && echo "bootos=$id|$(v os)"   # what a Linux calls itself (its os-release)
 done

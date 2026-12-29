@@ -25,6 +25,50 @@ Fixed
 - Wi-Fi: firmware is found also when the modem partition keeps its names in capitals; when none is found, Wi-Fi's log
   lists what is there.
 - "save logs" saves Wi-Fi's log too, without network names and IP addresses.
+- Android zips without a super partition can update or replace an installed system. Before, it had to be deleted first.
+  Replacing one with partitions of another kind makes them again, and says in red what is erased.
+- A failed install takes its new partitions and its boot menu entry back, and says so if the replaced system is gone.
+  "change and retry" goes back to the filled-in page.
+- Android 7 zips: their installer looks at userdata, which stopped the install; and a harmless oddity of their image
+  (unset padding) counted as a damaged file system.
+- Android 10 to 12 zips without super that keep system and vendor in the kernel's device tree (Havoc 3.12, crDroid 12.1)
+  install into partitions of their own; before, "the boot image's ramdisk has no fstab" stopped them.
+- "Android's security rules do not know ..." was shown for systems without a metadata partition although they were told.
+- A partition made for a system always counts as its own, so it goes when the system is replaced or deleted.
+- A zip from the computer is no longer offered as an addition to itself.
+- A full partition table is said before anything is chosen, not at the end.
+- Damaged zips, zips with nothing to install, A/B (payload.bin) zips and Magisk modules get a clear answer.
+- An empty image is refused instead of being "written".
+- A sideloaded ROM is named in the boot menu by its own words, by what the installed system says, or by its Android
+  version.
+- A tap on the title or between the bottom buttons no longer reaches a row scrolled behind them.
+- Storage's file list stays where it was after a file is closed.
+- The report carries on when one of its parts fails or hangs, and says which. The logs of the last 20 jobs are kept.
+- Google apps and other additions: new files get the security label of their folder. Some were without one, and the apps in
+  them could not be started.
+- Android 15: its encrypted data opens again (its Keymaster needs more of its system than earlier ones), and the reason is
+  said when it does not.
+- A zip that writes over a whole system partition (a converter) is no addition: it is shown in red with what is lost, and
+  never suggested.
+- "Add a zip" lists only additions: no ROMs, plugins or damaged zips; not offered for a Linux.
+- A new system on an empty phone gets up to half of the free space for its files (it was always 4 GiB); 8 GiB stay free for
+  one more system. The same when a replaced system's partitions are made again.
+- The phone's own system, super, userdata and metadata partitions are used for a new system when nothing uses them.
+- When there is no room, space is taken first from a partition whose files can stay; how small it can get is counted from
+  what is really in it.
+- Factory reset did nothing for an Android 9 or older with a data partition of its own: "not open". Its data opens by itself
+  now, and Storage lists it.
+- With several Androids, Storage and Install could miss the one whose data opened last.
+- After a system was deleted with "keep your files", the screen could say that the files do not open. They did, after a
+  restart. Partitions that move up in the table are found at once now.
+- An install could stop at the end with "ext4 check failed" although everything was written well, by chance: a device's name
+  was gone for a moment.
+- Partitions names what holds your kept files ("your files"), and unallocating or wiping says whose files are lost.
+- Backup says beforehand that it will probably not fit, and counts the files of every system as yours; a failed one names
+  the partition it stopped at.
+- Deleting a system that has no data partition of its own says that your files inside it go too.
+- A start image put into boot from outside is named after the system it belongs to.
+- With no system installed the boot menu says so.
 
 
 0.7.3 (2026-12-28, never released: 0.7.4 takes its place), Linux 7.4

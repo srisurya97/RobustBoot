@@ -59,8 +59,31 @@ static const char *part_delete_why(const char *name) {
     if (strstr(kl, w)) return "it holds firmware the phone needs to run (it can be formatted or flashed)";
     return NULL;
 }
+/* The user's files a deleted system left here ("keep your files"): that system's name, else NULL */
+static const char *kept_files_of(const char *part) {
+    static char nm[64];
+    if (!strcmp(part, "userdata")) { nm[0] = 0; if (live) rb_read_line("/tmp/rb-data-saved", nm, sizeof nm); return nm[0] ? nm : NULL; }
+    const char *v;
+    char at[80];
+    int first;
+    snprintf(at, sizeof at, "|/mnt/rbos/%s/", part);
+    if (part_users(part, &first)) return NULL;
+    for (int i = 0; (v = rb_get_n("storage", i)); i++) {
+        const char *e = strstr(v, " (deleted) storage|");
+        if (!e || !strstr(v, at)) continue;
+        snprintf(nm, sizeof nm, "%.*s", (int)(e - v), v);
+        return nm;
+    }
+    return NULL;
+}
 /* What deleting it breaks, shown before the Delete button is armed */
 static const char *part_delete_warn(const char *name) {
+    const char *kept = kept_files_of(name);
+    if (kept) {
+        static char t[200];
+        snprintf(t, sizeof t, "Your files from %s are here: they were kept when it was deleted. All of them are lost.", kept);
+        return t;
+    }
     if (!strcmp(name, "system") || !strcmp(name, "cust"))
         return "The phone's own Android lives here (super). Installing Android over the phone's own partitions "
                "needs it: delete it only when every system has partitions of its own.";
@@ -137,6 +160,16 @@ static lv_obj_t *build_part_new(void) {
     if (pn_gap < 0 || pn_gap >= DK.nparts || !DK.part[pn_gap].gap) {
         for (int i = 0; i < DK.nparts && pn_gap < 0; i++) if (DK.part[i].gap) pn_gap = i;   /* previews */
         if (pn_gap < 0) { wrap_text(card(s), "No free space.", F_ROW, C_MUTED); return s; }
+    }
+    int named = 0, holds = DK.disk[DK.part[pn_gap].disk].entries;
+    for (int i = 0; i < DK.nparts; i++) named += !DK.part[i].gap && DK.part[i].disk == DK.part[pn_gap].disk;
+    if (holds && named >= holds) {   /* the maker's table; making it longer can stop the phone's bootloader */
+        char w[300];
+        lv_obj_t *f = card(s);
+        text(f, "the partition table is full", F_ROW, C_TEXT);
+        snprintf(w, sizeof w, "The table of the %s can name %d partitions, and %d are there. Delete a system or a partition you do not need first.", DK.disk[DK.part[pn_gap].disk].label, holds, named);
+        wrap_text(f, w, F_SMALL, C_MUTED);
+        return s;
     }
     static int last = -2;   /* another free space chosen: start from all of it again */
     if (pn_gap != last) { pn_steps = -1; last = pn_gap; }
@@ -339,7 +372,14 @@ static lv_obj_t *build_part_sheet(void) {
             if (part_kept(p->name))
                 snprintf(t, sizeof t, LV_SYMBOL_WARNING "  %s came with the phone and its hardware needs it (firmware, settings of the maker). No system "
                          "brings it back: without it Wi-Fi, SIM or sound can stop working in every system. Back it up first.", p->name);
-            else snprintf(t, sizeof t, "Everything on %s is lost.", p->name);
+            else {
+                int first, n = part_users(p->name, &first);
+                const char *kept = kept_files_of(p->name);
+                if (kept) snprintf(t, sizeof t, "Everything on %s is lost: your files from %s, kept when it was deleted.", p->name, kept);
+                else if (n) snprintf(t, sizeof t, "Everything on %s is lost. It belongs to %s%s.", p->name, BOOTS[first].name,
+                                n > 1 ? " and other systems" : "");
+                else snprintf(t, sizeof t, "Everything on %s is lost.", p->name);
+            }
             wrap_text(d, t, F_SMALL, C_RED);
             pself_slide(d, p->name);
         }

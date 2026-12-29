@@ -2,6 +2,15 @@
 /* ---------- Install: one screen (TWRP's flash screen, plus where it goes) ----------
  * First "Where should this zip go?": update or replace a system, the phone's own partitions, or a new system (its disk and room
  * worked out, or chosen by hand). Then the answer, what the zip writes, the name, the queue, the options, and the slide. */
+static bool remake_for(int v) {   /* the zip does not fit the system's partitions, and does once they are made again */
+    bool was = inst_remake;
+    inst_remake = false;
+    inst_plan_make(&IP, v);
+    if (!IP.ok && IP.own && strcmp(IP.cmd, "install-add")) { inst_remake = true; inst_plan_make(&IP, v); }
+    bool r = inst_remake && IP.ok;
+    inst_remake = was;
+    return r;
+}
 static void into_set(int v) {
     inst_into = v;
     inst_asked = true;
@@ -9,7 +18,7 @@ static void into_set(int v) {
     if (inst_into >= 0) inst_target = inst_into;
     inst_fmt_data = inst_into == INTO_PHONE;   /* another system's data would not start there */
     inst_fmt_set = false;
-    inst_remake = false;
+    inst_remake = v >= 0 && remake_for(v);
 }
 static void into_cb(lv_event_t *e) {
     into_set((int)(intptr_t)lv_event_get_user_data(e));
@@ -27,17 +36,43 @@ static void queue_add_cb(lv_event_t *e) {
     add_queue_mode = true;
     lv_async_call(go_now, (void *)(intptr_t)SCR_ADD);
 }
+/* partitions of this disk that only hold the files of a deleted system: the first to go when the table is full */
+static const char *kept_hint(int k) {
+    static char h[200];
+    h[0] = 0;
+    for (int i = 0; i < DK.nparts && !h[0]; i++) {
+        char p[200];
+        if (DK.part[i].gap || DK.part[i].disk != k) continue;
+        snprintf(p, sizeof p, "/cache/robustboot/open/%s", DK.part[i].name);
+        if (!access(p, F_OK)) snprintf(h, sizeof h, " %s only holds the files of a system you deleted: copy out what you need, then delete it in partitions.", DK.part[i].name);
+    }
+    return h;
+}
+/* An addition that writes an image over the whole system partition (converters, "empty super" zips): no addition at all */
+static bool zip_erases(int zk) {
+    if (zk != ZK_OTHER || zip_legacy_sys) return false;
+    zip_writes_load();
+    for (int i = 0; i < nzw; i++) if (!ZW[i].logical && !ZW[i].files && !strcmp(ZW[i].part, "system")) return true;
+    return false;
+}
 /* what a choice is called and does; false: this zip cannot go there */
 static bool into_words(int v, int zk, uint64_t need, char *t, size_t tn, char *how, size_t hn, uint32_t *col) {
     *col = C_MUTED;
     if (v >= 0) {
         bool same = zk_updates(zk, v);
-        inst_plan_make(&IP, v);
+        bool again = remake_for(v);   /* leaves its plan in IP */
         snprintf(t, tn, "%s %s", zk == ZK_OTHER && !zip_legacy_sys ? "add to" : same ? "update" : "replace", BOOTS[v].name);
-        snprintf(how, hn, "%.70s, %s", BOOTS[v].where,
-                 !IP.ok ? (zk == ZK_OTHER && IP.own ? (zip_legacy_sys ? "delete it first, then a new system takes its place" : "not an Android") : "does not fit") : !same && zk != ZK_OTHER ? "it is erased" :
-                 v == inst_into && inst_fmt_data && IP.data[0] && !IP.repart ? "apps and files erased" : "apps and files kept");
-        if (IP.ok && !same && zk != ZK_OTHER) *col = C_RED;
+        if (IP.ok && zip_erases(zk)) {
+            snprintf(how, hn, "this zip writes over its whole system partition: %s is lost. It is no addition; RobustBoot makes a system's partitions itself", BOOTS[v].name);
+            *col = C_RED;
+            return true;
+        }
+        bool fmt = v == inst_into && inst_fmt_data && IP.data[0] && !IP.repart;
+        bool na = !IP.ok && zk == ZK_OTHER && !zip_legacy_sys && IP.own;
+        snprintf(how, hn, "%.70s%s%s", BOOTS[v].where, !IP.ok && !na && IP.why[0] ? ". " : ", ",
+                 !IP.ok ? (na ? "not an Android" : IP.why[0] ? IP.why : "does not fit") : again ? "its partitions are made again for this zip: everything in it is erased" : !same && (zk != ZK_OTHER || zip_legacy_sys) ? "it is erased" :
+                 fmt ? "apps and files erased" : "apps and files kept");
+        if (IP.ok && (again || fmt || (!same && (zk != ZK_OTHER || zip_legacy_sys)))) *col = C_RED;
         return IP.ok;
     }
     if (v == INTO_PHONE) {
@@ -58,9 +93,21 @@ static bool into_words(int v, int zk, uint64_t need, char *t, size_t tn, char *h
     else if (nsl) {
         char w[200];
         bi_where(w, sizeof w);
-        snprintf(how, hn, "on the %s: %s%s", DK.disk[bi_disk].label, w, shrink_part >= 0 ? " (space taken from a partition)" : "");
+        size_t l = snprintf(how, hn, "on the %s: %s", DK.disk[bi_disk].label, w);
+        for (int j = -1; j < (don_manual ? nxd : 0) && l < hn; j++) {   /* what it costs, by name */
+            int p = j < 0 ? shrink_part : xdon[j];
+            if (p < 0 || p >= DK.nparts || (don_gib_of(p) <= 0 && !(don_manual && whole_set(p)))) continue;
+            bool all = don_manual && whole_set(p), kp = !all && (don_manual ? don_keep(p) : shrink_keeps());
+            int own = -1;
+            char of[60] = "";
+            if (part_users(DK.part[p].name, &own) && own >= 0) snprintf(of, sizeof of, " of %s", BOOTS[own].name);
+            l += snprintf(how + l, hn - l, ". %s%s %s", DK.part[p].name, of, all ? "is removed, with everything in it" : kp ? "is made smaller, its files kept" : "is made smaller, everything in it erased");
+            if (!kp) *col = C_RED;
+        }
     } else snprintf(how, hn, "no disk has room for it");
-    if (short_ || !nsl) *col = C_RED;
+    int over = nsl ? entries_short(bi_disk) : 0;
+    if (over) snprintf(how, hn, "the partition table of the %s is full: %d more needed.%s", DK.disk[bi_disk].label, over, kept_hint(bi_disk));
+    if (short_ || !nsl || over) *col = C_RED;
     return need > 0;
 }
 static void where_parts_cb(lv_event_t *e) {   /* a new system, its partitions chosen by hand */
@@ -82,6 +129,36 @@ static void where_row(lv_obj_t *c, uint32_t strip, const char *title, const char
     lv_obj_set_clickable(r, true);
     lv_obj_add_event_cb(r, cb, LV_EVENT_CLICKED, (void *)(intptr_t)v);
 }
+/* A zip that installs nothing here: why, in words ("" = it can be tried). Read once per file */
+static const char *zip_cannot(const rb_entry *e, const char **title) {
+    static char last[600];
+    static int is;
+    static const char *const W[][2] = {{"", ""},
+        {"this file is damaged", "It is no whole zip: its download or copy did not finish. Get it again, and compare its SHA-256 with the maker's."},
+        {"nothing to install in it", "This zip has no installer. A zip can also hold only files: \"extract\" in files unpacks it."},
+        {"not for this kind of phone", "It is made for phones with A/B slots (payload.bin), and this phone has none. Look for the A-only version."},
+        {"a Magisk module", "It is added in Android: open the Magisk app, modules, and choose this file there."}};
+    char path[600], cmd[900], l[300];
+    if (!live || !e || strchr(cwd, '\'') || strchr(e->name, '\'') || rb_ostype_of_name(e->name) >= 0) return "";
+    snprintf(path, sizeof path, "%s/%s", cwd, e->name);
+    if (strcmp(path, last)) {
+        bool any = false, bin = false, ab = false, mod = false;
+        snprintf(last, sizeof last, "%s", path);
+        snprintf(cmd, sizeof cmd, "unzip -l '%s' 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && NF > 3 {print $4}'", path);
+        FILE *f = popen(cmd, "r");
+        while (f && fgets(l, sizeof l, f)) {
+            l[strcspn(l, "\n")] = 0;
+            any = true;
+            bin |= !strcmp(l, "META-INF/com/google/android/update-binary");
+            ab |= !strcmp(l, "payload.bin");
+            mod |= !strcmp(l, "module.prop");
+        }
+        if (f) pclose(f);
+        is = !any ? 1 : ab && !bin ? 3 : mod ? 4 : !bin ? 2 : 0;
+    }
+    *title = W[is][0];
+    return W[is][1];
+}
 /* "Where should this zip go?": asked before Install for every zip, from the computer, the card or a USB stick */
 static lv_obj_t *where_page(int zk, uint64_t need, const char *what, const rb_entry *ze, bool phone) {
     lv_obj_t *s = scroll_screen("install", side_chosen() ? SCR_HOME : add_back);
@@ -96,8 +173,14 @@ static lv_obj_t *where_page(int zk, uint64_t need, const char *what, const rb_en
     if (side_chosen()) lv_obj_add_event_cb(small_button(zr, "cancel", C_RED), side_cancel_cb, LV_EVENT_CLICKED, NULL);
     else on_tap(small_button(zr, "change", C_ACCENT), SCR_ADD);
     bool adds = zk == ZK_OTHER && !zip_legacy_sys;   /* no system RobustBoot knows: an addition to one */
+    const char *ct = "", *cannot = adds ? zip_cannot(ze, &ct) : "";
+    if (cannot[0]) {
+        text(h, ct, F_BIG, C_AMBER);
+        wrap_text(h, cannot, F_SMALL, C_MUTED);
+        return s;
+    }
     if (zk != ZK_OTHER) text(h, zip_os(zk), F_BIG, C_TEXT);
-    wrap_text(h, need && !adds ? what : "An addition to a system, such as Google apps, or a zip RobustBoot does not know.", F_SMALL, C_MUTED);
+    wrap_text(h, need && !adds ? what : zip_erases(zk) ? "It writes over a whole system partition." : "An addition to a system, such as Google apps, or a zip RobustBoot does not know.", F_SMALL, C_MUTED);
 
     lv_obj_t *c = card(s);
     wrap_text(c, !adds ? "where should this zip go?" : "which system is this zip for?", F_BIG, C_TEXT);
@@ -106,13 +189,13 @@ static lv_obj_t *where_page(int zk, uint64_t need, const char *what, const rb_en
         for (int i = 0; i < nboots; i++) {
             if (!strcmp(BOOTS[i].id, "new") || (i == inst_into) != first) continue;
             bool ok = into_words(i, zk, need, t, sizeof t, how, sizeof how, &col);
-            where_row(c, item_color(i), t, how, col, ok, first && ok, into_cb, i);
+            where_row(c, item_color(i), t, how, col, ok, first && ok && !zip_erases(zk), into_cb, i);
             n += ok;
         }
         for (int v = INTO_NEW; v >= INTO_PHONE; v--) {
             if ((v == inst_into) != first || (v == INTO_PHONE ? !phone : !need || adds)) continue;
             bool ok = into_words(v, zk, need, t, sizeof t, how, sizeof how, &col);
-            where_row(c, 0, t, how, col, ok, first && ok && (v == INTO_PHONE || nsl), into_cb, v);
+            where_row(c, 0, t, how, col, ok, first && ok && col != C_RED && (v == INTO_PHONE || (nsl && !entries_short(bi_disk))), into_cb, v);
             n++;
         }
     }
@@ -167,7 +250,7 @@ static lv_obj_t *build_install_one(void) {
     rb_disks_load(&DK, live);
     files_enter();
     const rb_entry *ze = chosen("zip");
-    char t[400], how[200];
+    char t[700], how[300];
     uint64_t sys = 0, need = zip_need(how, sizeof how, &sys);
     int zk = zip_kind(sys);
     uint64_t psys = 0, pdata = 0;
@@ -178,7 +261,7 @@ static lv_obj_t *build_install_one(void) {
         inst_into = INTO_NEW;
         if (phone_fits) inst_into = INTO_PHONE;
         for (int i = 0; i < nboots; i++)
-            if (strcmp(BOOTS[i].id, "new") && ((zk_same(zk, BOOTS[i].kind) && zk != ZK_LINUX) || (zk == ZK_OTHER && !zip_legacy_sys && !strcmp(BOOTS[i].kind, "android")))) { inst_into = i; break; }
+            if (strcmp(BOOTS[i].id, "new") && (zk_updates(zk, i) || (zk == ZK_OTHER && !zip_legacy_sys && !strcmp(BOOTS[i].kind, "android")))) { inst_into = i; break; }
         inst_phone = inst_into == INTO_PHONE;
         if (inst_into >= 0) inst_target = inst_into;
         inst_fmt_data = inst_into == INTO_PHONE;
@@ -217,11 +300,13 @@ static lv_obj_t *build_install_one(void) {
     }
 
     /* Into: what was answered */
+    bool loses = false;   /* files of a system go: the slider is red */
     {
         char w[300];
         uint32_t col;
         lv_obj_t *ic = card(s), *r = row(ic, 12);
         into_words(inst_into, zk, need, t, sizeof t, w, sizeof w, &col);
+        loses = col == C_RED;
         if (inst_into >= 0) dot(r, item_color(inst_into));
         lv_obj_t *k = column(box(r, C_CARD, 0), 2);
         lv_obj_set_size(k, 1, LV_SIZE_CONTENT);
@@ -245,7 +330,7 @@ static lv_obj_t *build_install_one(void) {
         inst_plan_make(&IP, inst_into);
         ok = IP.ok;
         fit_card(s);   /* how it fits: the sizes, what is kept */
-        zip_writes_card(s, false, &BOOTS[inst_into]);
+        if (strcmp(IP.cmd, "install-add") || nzw) zip_writes_card(s, false, &BOOTS[inst_into]);   /* an addition seldom names its partitions */
     } else if (inst_into == INTO_PHONE) {
         ok = phone_fits;
         zip_writes_card(s, false, NULL);
@@ -257,7 +342,7 @@ static lv_obj_t *build_install_one(void) {
     }
 
     /* the name, for a system that is made now */
-    if (inst_into < 0 || ((zk == ZK_ANDROID || zk == ZK_LINUX) && !zk_updates(zk, inst_into))) {
+    if (inst_into < 0 || ((zk_android(zk) || zk == ZK_LINUX) && !zk_updates(zk, inst_into))) {
         lv_obj_t *nc = card(s);
         lv_obj_t *nr = row(nc, 12);
         lv_obj_t *col = column(box(nr, C_CARD, 0), 2);
@@ -271,8 +356,8 @@ static lv_obj_t *build_install_one(void) {
             flag_switch(nc, "start it by default", NULL, &bi_default);
     }
 
-    /* the queue (not for Ubuntu Touch: its files are not zips) */
-    if (zk != ZK_UT) {
+    /* the queue: additions are made for Android */
+    if (zk != ZK_UT && zk != ZK_LINUX) {
         lv_obj_t *qc = card(s);
         text(qc, "zips, in order", F_ROW, C_TEXT);
         snprintf(t, sizeof t, "1  %s", zname);
@@ -308,7 +393,7 @@ static lv_obj_t *build_install_one(void) {
     int no_entry = inst_into == INTO_NEW && nsl ? entries_short(bi_disk) : 0;
     if (no_entry) {
         snprintf(t, sizeof t, LV_SYMBOL_WARNING "  The partition table of the %s can name %d partitions, and this system needs %d more than "
-                 "are left. Delete a system or a partition you do not need, or use another disk.", DK.disk[bi_disk].label, DK.disk[bi_disk].entries, no_entry);
+                 "are left. Delete a system or a partition you do not need, or use another disk.%s", DK.disk[bi_disk].label, DK.disk[bi_disk].entries, no_entry, kept_hint(bi_disk));
         lv_label_set_text(rev_err, t);
     }
     if (no_entry) {
@@ -318,7 +403,7 @@ static lv_obj_t *build_install_one(void) {
         lv_obj_t *nb = button(s, LV_SYMBOL_CLOSE "  it does not fit there", C_CARD, C_MUTED, 84);
         lv_obj_add_state(nb, LV_STATE_DISABLED);
     } else
-        slide_do(slide_to(s, inst_into >= 0 && IP.replace ? "slide to replace" : "slide to install", inst_into >= 0 && IP.replace ? C_RED : C_ACCENT),
+        slide_do(slide_to(s, inst_into >= 0 && IP.replace ? "slide to replace" : "slide to install", loses || (inst_into >= 0 && IP.replace) ? C_RED : C_ACCENT),
                  inst_into >= 0 ? install_go : inst_into == INTO_PHONE ? install_phone_go : rev_go);
     return s;
 }
