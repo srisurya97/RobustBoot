@@ -5,6 +5,7 @@ State: 0.7.4, 2026-12-29, not released yet. A finished point is deleted here and
 ## Next version
 - [ ] Unzip: read ZIP64 sizes. A zip with a file over 2 GiB made by a new Python stopped Install for minutes.
 - [ ] The update page says "Android ... stays" also when no Android is installed.
+- [ ] Edit a system: when only "start by default" was changed, the end page says "rename a system".
 - [ ] Rescue for "DO NOT RESTART": put a saved partition table back from the screen. The web page promises it.
 
 
