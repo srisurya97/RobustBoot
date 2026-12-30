@@ -61,7 +61,8 @@ static lv_obj_t *build_rb_update(void) {
     if (bt && rt && strcmp(bt, rt) > 0)
         wrap_text(c, "The one in boot is newer: this puts the older one back.", F_SMALL, C_AMBER);
 
-    snprintf(t, sizeof t, "Every installed system stays as it is.");
+    load_boots();
+    snprintf(t, sizeof t, "%s", nboots ? "Every installed system stays as it is." : "No system is installed.");
     lv_obj_t *g = safe_card(s, "the boot menu is not changed", "");
     lv_label_set_text(lv_obj_get_child(g, -1), t);
 

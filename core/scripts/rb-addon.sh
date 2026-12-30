@@ -51,10 +51,10 @@ open_it() {   # zip or folder: its addon.prop and signature into $T, the image's
         head -c 16384 "$1/addon.prop" > $T/addon.prop 2>/dev/null; head -c 16384 "$1/addon.prop.asc" > $T/addon.prop.asc 2>/dev/null
         size=$(stat -c %s "$1/addon.img" 2>/dev/null)
     else
-        $BB unzip -p "$1" addon.prop 2>/dev/null | head -c 16384 > $T/addon.prop
+        /system/bin/unzip -p "$1" addon.prop 2>/dev/null | head -c 16384 > $T/addon.prop
         [ -s $T/addon.prop ] || return 1
-        $BB unzip -p "$1" addon.prop.asc 2>/dev/null | head -c 16384 > $T/addon.prop.asc
-        size=$($BB unzip -l "$1" addon.img 2>/dev/null | awk '$4 == "addon.img" {print $1; exit}')
+        /system/bin/unzip -p "$1" addon.prop.asc 2>/dev/null | head -c 16384 > $T/addon.prop.asc
+        size=$(/system/bin/unzip -l "$1" addon.img 2>/dev/null | awk '$4 == "addon.img" {print $1; exit}')
     fi
     grep -q '^addon=' $T/addon.prop && grep -q '^id=' $T/addon.prop
 }

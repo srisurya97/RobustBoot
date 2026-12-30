@@ -48,6 +48,7 @@ RB_PACK_SPLIT=100000 t "backup in several files" $D backup $SD/RobustBoot-backup
 b0=$(sha256sum < $BY/boot); dd if=/dev/zero of=$BY/boot bs=1M count=2 conv=notrunc 2>/dev/null; t "restore from several files" $D restore $SD/RobustBoot-backup/split boot; c "  boot is back" '[ "$(sha256sum < $BY/boot)" = "$b0" ]'; t "delete it" $D delete-snapshot $SD/RobustBoot-backup/split
 t "delete snapshot" $D delete-snapshot $SD/RobustBoot-backup/test
 mkdir -p $SD/x/y; echo 1 > $SD/x/y/f; t "copy folder" true; mkdir -p $SD/to; t "copy folder into another" $D copy-file $SD/x $SD/to; c "  copied" '[ -f $SD/to/x/y/f ]'; t "rename" $D rename-file $SD/to/x new; c "  renamed" '[ -f $SD/to/new/y/f ]'; mkdir -p $SD/to2; t "move" $D move-file $SD/to/new $SD/to2; c "  moved" '[ -f $SD/to2/new/y/f ] && [ ! -e $SD/to/new ]'; t "delete" $D delete-file $SD/to2; c "  gone" '[ ! -e $SD/to2 ]'
+c "a zip with a file over 2 GiB: its size" '[ "$(/system/bin/unzip -l /tmp/z64.zip | awk "\$4 == \"system.img\" {print \$1}")" = 2202009600 ]'; c "  a file of it" '[ "$(/system/bin/unzip -p /tmp/z64.zip last.txt)" = "the end" ]'; c "  unpacked as installers do" '/system/bin/unzip -oq /tmp/z64.zip "META-INF/*" -d /tmp/z64 && [ -s /tmp/z64/META-INF/com/android/metadata ]'; rm -rf /tmp/z64 /tmp/z64.zip
 # archives and checksums (Files)
 A=$SD/ar; mkdir -p "$A/my files/sub"; echo hello > "$A/my files/a.txt"; head -c 3000000 /dev/urandom > "$A/my files/sub/b.bin"; echo x > "$A/my files/sub/it's [1]*.txt"
 t "zip a folder" $D zip "$A/my files"; c "  it is there" '[ -s "$A/my files.zip" ]'
@@ -351,6 +352,15 @@ b = pad(struct.pack('<8s10I16s512s32s1024s', b'ANDROID!', len(k), 0, len(r), 0, 
 i = zipfile.ZipFile(sys.argv[1])
 with zipfile.ZipFile(sys.argv[2], 'w', zipfile.ZIP_DEFLATED) as z:
     for n in i.namelist(): z.writestr(n, b if n == 'boot.img' else i.read(n))
+P
+# a zip with a file over 2 GiB, as a new Python writes it (ZIP64)
+python3 -I - $R/tmp/z64.zip <<'P'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w', zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+    z.writestr('META-INF/com/android/metadata', 'post-sdk-level=36\n'); b = bytes(1 << 20)
+    with z.open('system.img', 'w', force_zip64=True) as f:
+        for i in range(2100): f.write(b)
+    z.writestr('last.txt', 'the end\n')
 P
 # links for partitions made later, as rb-hotplug.sh makes them (the nodes are devtmpfs's, as on the phone)
 ( while [ -d /sys/class/block/$b ]; do for d in /sys/class/block/$b/${b}p*; do p=$(basename $d); [ -e /dev/block/$p ] || ln -sf /dev/$p /dev/block/$p; done; sleep 0.1; done ) &

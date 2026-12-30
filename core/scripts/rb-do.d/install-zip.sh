@@ -7,12 +7,12 @@
 zip_scripts() {   # zip: the scripts in it that say what it writes. Android's own installer program only holds names it
     # may need ("/dev/block/dm-"): it does what updater-script says
     echo META-INF/com/google/android/updater-script
-    [ "$($BB unzip -p "$1" META-INF/com/google/android/update-binary 2>/dev/null | $BB head -c 2 | tr -d '\000')" != "#!" ] ||
+    [ "$(/system/bin/unzip -p "$1" META-INF/com/google/android/update-binary 2>/dev/null | $BB head -c 2 | tr -d '\000')" != "#!" ] ||
         echo META-INF/com/google/android/update-binary
 }
 zip_names() {   # zip -> the by-name partitions its install script names, one per line
     for _zs in $(zip_scripts "$1"); do
-        $BB unzip -p "$1" $_zs 2>/dev/null | $BB head -c 4000000 | tr -c 'A-Za-z0-9_/.-' '\n' | grep -a 'by-name/' |
+        /system/bin/unzip -p "$1" $_zs 2>/dev/null | $BB head -c 4000000 | tr -c 'A-Za-z0-9_/.-' '\n' | grep -a 'by-name/' |
             sed 's#.*by-name/##'
     done | grep -E '^[A-Za-z0-9_]+$' | sort -u
 }
@@ -241,11 +241,11 @@ op_install_zip() {
     w=/tmp/rb-zitem; rm -rf "${w:?}"; mkdir -p $w
 
     say "step Reading the zip"
-    $BB unzip -p "$z" META-INF/com/google/android/update-binary > $w/update-binary 2>>$LOG
+    /system/bin/unzip -p "$z" META-INF/com/google/android/update-binary > $w/update-binary 2>>$LOG
     [ -s $w/update-binary ] || fail "the zip has no installer (META-INF/com/google/android/update-binary)"
     chmod 755 $w/update-binary
     for f in $(zip_scripts "$z"); do
-        $BB unzip -p "$z" $f 2>/dev/null | $BB head -c 4000000 |
+        /system/bin/unzip -p "$z" $f 2>/dev/null | $BB head -c 4000000 |
             grep -aoE '/dev/block/(mmcblk|sd[a-z]|dm-)[0-9a-z]*' | head -1 | grep -q . &&
             fail "its installer writes a raw device path: not installed into its own partitions"
     done
@@ -265,7 +265,7 @@ op_install_zip() {
     device_check "$z"
     dp=$(map_to userdata); [ -n "$dp" ] || dp=$(map_to data); [ -n "$dp" ] || dp=$(plan_role $plan data)
     mp=$(plan_role $plan meta)
-    if grep -qx system $w/names && $BB unzip -p "$z" boot.img > $w/boot.zip 2>/dev/null && [ -s $w/boot.zip ]; then android_check $w/boot.zip; fi
+    if grep -qx system $w/names && /system/bin/unzip -p "$z" boot.img > $w/boot.zip 2>/dev/null && [ -s $w/boot.zip ]; then android_check $w/boot.zip; fi
     rm -f $w/boot.zip
     zd_=$(blk "$($BB df -P "$z" 2>/dev/null | awk 'NR == 2 {print $1}')")
     while read -r from to; do   # its own partition would be erased under it

@@ -184,7 +184,7 @@ op_install_item() {
     device_check "$z"
     w=/tmp/rb-item; rm -rf $w; mkdir -p $w
     for f in META-INF/com/google/android/update-binary unsparse_super_empty.img dynamic_partitions_op_list boot.img; do
-        $BB unzip -p "$z" $f > $w/$(basename $f) 2>>$LOG
+        /system/bin/unzip -p "$z" $f > $w/$(basename $f) 2>>$LOG
         [ -s $w/$(basename $f) ] || fail "the zip has no $f (an Android zip with dynamic partitions is needed)"
     done
     chmod 755 $w/update-binary

@@ -44,6 +44,18 @@ void rb_ui_back(void) {
     if (addon_back()) return;
     if (screen_back >= 0 && current != SCR_OP) lv_async_call(go_now, (void *)(intptr_t)screen_back);
 }
+/* The keys below the screen, on phones that have them: the same as Back and Home at the bottom of our screens. Not while
+ * something runs, and never past the lock. */
+void rb_ui_nav_key(bool home) {
+    switch (current) {
+    case SCR_SPLASH: case SCR_BOOTING: case SCR_OP: case SCR_LOCK: return;
+    case SCR_HOME: case SCR_BOOTMENU: if (home) return; break;
+    default: break;
+    }
+    if (home) lv_async_call(nav_home_do, NULL);
+    else if (scr_has_navbar(lv_screen_active(), current)) lv_async_call(nav_back_do, NULL);
+    else rb_ui_back();
+}
 static lv_obj_t *find_textarea(lv_obj_t *o) {
     if (lv_obj_is_hidden(o)) return NULL;
     if (lv_obj_check_type(o, &lv_textarea_class)) return o;

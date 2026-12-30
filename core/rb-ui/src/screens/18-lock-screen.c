@@ -347,6 +347,7 @@ static void in_ok(lv_event_t *e) {
     snprintf(id, sizeof id, "%s", BOOTS[sel_boot].id);
     snprintf(nn, sizeof nn, "%s", v);
     in_ta = NULL;
+    if (!strcmp(nn, BOOTS[sel_boot].name)) { lv_async_call(go_now, (void *)(intptr_t)SCR_BOOT); return; }   /* the default is saved already */
     op_run(SCR_BOOT, "rename-item", id, nn, NULL);
 }
 /* The default system: one value (setting boot_default, an item id), so there is only ever one. Switching it on for

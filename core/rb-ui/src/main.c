@@ -247,6 +247,12 @@ static void tap_buzz(lv_event_t *e) {
     lv_obj_t *o = lv_event_get_param(e);
     if (o && lv_obj_is_clickable(o) && lv_obj_get_event_count(o)) rb_buzz(RB_BUZZ_TAP);
 }
+void rb_touch_key(int code) {
+    if (rb_ui_key_wake()) return;   /* the screen was off: only woken */
+    rb_ui_key_activity();
+    rb_buzz(RB_BUZZ_TAP);
+    rb_ui_nav_key(code == KEY_HOMEPAGE);
+}
 static void mouse_read(lv_indev_t *in, lv_indev_data_t *d) {
     hid_read();
     if (m_seen) {

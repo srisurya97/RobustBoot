@@ -106,11 +106,7 @@ side_end() {   # exit code: the operation that read the computer's zip has ended
     [ -z "$SIDE" ] || { echo $1 > /tmp/rb-side.end.new && mv /tmp/rb-side.end.new /tmp/rb-side.end; rm -f /tmp/rb-side.img; }
     SIDE=""
 }
-zx() {   # zip, file in it: to stdout. busybox first; bsdtar for zip64 (4 GB and more), which busybox cannot read
-    if $BB unzip -l "$1" 2>/dev/null | grep -qF " $2" && $BB unzip -p "$1" "$2" 2>/dev/null > /tmp/rb-zx.$$ && [ -s /tmp/rb-zx.$$ ]; then cat /tmp/rb-zx.$$
-    else $B/bsdtar -xOf "$1" "$2" 2>>$LOG; fi
-    rm -f /tmp/rb-zx.$$
-}
+zx() { /system/bin/unzip -p "$1" "$2" 2>>$LOG; }   # zip, file in it: to stdout
 boot_ours() {   # an install that failed after its zip wrote boot, with no item yet to give that image to: RobustBoot back
     [ ! -f /tmp/rb-lent ] && [ -s /tmp/rb-keep-boot.img ] && ! is_rb_boot $(dev_of boot) || return 0
     say "step Putting RobustBoot back in boot"; write_verify /tmp/rb-keep-boot.img $(dev_of boot); say "ok read back and compared"
@@ -214,7 +210,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
     w=/tmp/rb-install; rm -rf $w; mkdir -p $w
     say "step Reading the installer"
     zx "$z" META-INF/com/google/android/update-binary > $w/update-binary
-    [ -s $w/update-binary ] || ! $BB unzip -l "$z" 2>/dev/null | grep -q ' payload\.bin$' ||
+    [ -s $w/update-binary ] || ! /system/bin/unzip -l "$z" 2>/dev/null | grep -q ' payload\.bin$' ||
         fail "this ROM is made for phones with A/B slots (payload.bin); this phone has none. Look for the A-only version of it"
     [ -s $w/update-binary ] || fail "not an installer zip (no update-binary)"
     device_check "$z"
@@ -295,7 +291,7 @@ op_install() {   # the zip's installer, run as TWRP runs it: update-binary <api 
         rm -f /tmp/rb-keep-boot.img
     fi
     # (a ROM: GApps, Magisk and kernels bring no system of their own and change nothing here)
-    [ -n "$id" ] && $BB unzip -l "$z" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|system\.(new\.dat|transfer\.list).*)$' && item_rom_set "$id" "$z"
+    [ -n "$id" ] && /system/bin/unzip -l "$z" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|system\.(new\.dat|transfer\.list).*)$' && item_rom_set "$id" "$z"
     if [ -f /tmp/rb-keep-recovery.img ]; then   # the zip wrote its own recovery: RobustBoot goes back
         r=$(dev_of recovery)
         if [ "$(img_cmdline $r)" != "$(cat /rb/own-cmdline.txt)" ]; then
@@ -311,9 +307,9 @@ data_kind() {   # fstab: what to format /data as: the first kind it lists, as An
     case $(awk '$1 !~ /^#/ && $2 == "/data" {print $3; exit}' "$1") in ext4) echo ext4 ;; f2fs) echo f2fs-android ;; esac
 }
 zip_data_fs() {   # an Android zip without a super partition: the same, from its boot image; nothing when it does not say
-    $BB unzip -l "$1" 2>/dev/null | grep -q ' system\.transfer\.list$' || return 0
+    /system/bin/unzip -l "$1" 2>/dev/null | grep -q ' system\.transfer\.list$' || return 0
     _zk=/tmp/rb-zkind; rm -rf $_zk; mkdir -p $_zk/x
-    $BB unzip -p "$1" boot.img > $_zk/boot 2>/dev/null
+    /system/bin/unzip -p "$1" boot.img > $_zk/boot 2>/dev/null
     ( ST=/dev/null; [ -s $_zk/boot ] && img_plain $_zk/boot $_zk/plain && _zl=$(ramdisk_fstab $_zk/plain $_zk/x) && data_kind $_zk/x/$_zl ) 2>>$LOG
     rm -rf $_zk
 }
@@ -412,7 +408,7 @@ run_updater() {   # zip [by-name dir]: update-binary as TWRP runs it; with a dir
     props_as phone
     rm -f $w/pipe
     # not a whole system: those bring their images with labels in them
-    [ $_r != 0 ] || $BB unzip -l "$1" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|payload\.bin|system\.(new\.dat|transfer\.list|img).*)$' || labels_new "$2"
+    [ $_r != 0 ] || /system/bin/unzip -l "$1" 2>/dev/null | grep -qE ' (dynamic_partitions_op_list|payload\.bin|system\.(new\.dat|transfer\.list|img).*)$' || labels_new "$2"
     flush_checked $_ioe || { [ $_r = 0 ] && _r=5; }
     return $_r
 }

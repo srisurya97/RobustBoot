@@ -62,6 +62,8 @@ static void touch_read(lv_indev_t *in, lv_indev_data_t *d) {
             case ABS_Y: t->y = ev.value; break;
             default: break;
             }
+        } else if (ev.type == EV_KEY && ev.value == 1 && (ev.code == KEY_BACK || ev.code == KEY_HOMEPAGE)) {
+            rb_touch_key(ev.code);   /* the keys below the screen, part of the touch panel on many phones */
         } else if (ev.type == EV_KEY && ev.code == BTN_TOUCH) {
             t->pending = ev.value != 0;
         } else if (ev.type == EV_SYN && ev.code == SYN_REPORT && t->pending != t->down) {

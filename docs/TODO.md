@@ -3,9 +3,6 @@
 State: 0.7.4, 2026-12-29, not released yet. A finished point is deleted here and gets its line in `changelog.txt`.
 
 ## Next version
-- [ ] Unzip: read ZIP64 sizes. A zip with a file over 2 GiB made by a new Python stopped Install for minutes.
-- [ ] The update page says "Android ... stays" also when no Android is installed.
-- [ ] Edit a system: when only "start by default" was changed, the end page says "rename a system".
 - [ ] Rescue for "DO NOT RESTART": put a saved partition table back from the screen. The web page promises it.
 
 
@@ -13,7 +10,7 @@ State: 0.7.4, 2026-12-29, not released yet. A finished point is deleted here and
 - [ ] ugg: the tester's modem partition is an empty FAT32, as our Wipe or a format to vfat leaves it (one tap until 0.7.4). To put back: modem from a backup, or NON-HLOS.bin of the phone's stock ROM. Then: Wi-Fi, SIM, and does LineageOS 24 still loop?
 - [ ] ugg: with 7.4 the chip at 0x38 (FocalTech) answers with id 00; with 4.19 the same phone has a Goodix (9157) at 0x5d.
 - [ ] 0.7.4 on the Redmi Note 5A Prime (ugg): starting LineageOS 24 with Linux 7.1.3; its /data unlock, USB drives, `RAMDISK_END_MAX`.
-- [ ] The general profile msm89x7 (rolex, riva, ugglite, land, prada), with 4.19.
+- [ ] The general profile msm89x7 (rolex, riva, land, prada), with 4.19.
 
 ## Not tried yet
 - [ ] fastbootd: `flashall`, `update`, and from Windows.

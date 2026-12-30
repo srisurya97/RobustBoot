@@ -23,9 +23,9 @@ op_addon_add() {   # zip place
     rm -rf "$2/.new" "$2/.old"   # left by one that was cut off
     [ "$(kib_free "$2")" -gt $((_as / 1024 + 1024)) ] || fail "it needs $((_as / 1048576 + 1)) MiB; there are $(($(kib_free "$2") / 1024)) MiB free"
     say "step Copying it"; mkdir "$2/.new" || fail "cannot write to $2"
-    for _af in addon.prop addon.prop.asc; do $BB unzip -p "$1" $_af 2>/dev/null | head -c 16384 > "$2/.new/$_af"; done
+    for _af in addon.prop addon.prop.asc; do /system/bin/unzip -p "$1" $_af 2>/dev/null | head -c 16384 > "$2/.new/$_af"; done
     [ -s "$2/.new/addon.prop.asc" ] || rm -f "$2/.new/addon.prop.asc"
-    $BB unzip -p "$1" addon.img 2>> $LOG | head -c "$_as" > "$2/.new/addon.img" || { rm -rf "$2/.new"; fail "it could not be copied"; }
+    /system/bin/unzip -p "$1" addon.img 2>> $LOG | head -c "$_as" > "$2/.new/addon.img" || { rm -rf "$2/.new"; fail "it could not be copied"; }
     sync; echo 3 > /proc/sys/vm/drop_caches
     say "step Checking it"   # as it now lies on the storage
     _an=$(sh /system/bin/rb-addon.sh look "$2/.new" | sed -n 's/^no=//p')

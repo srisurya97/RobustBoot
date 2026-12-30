@@ -276,9 +276,9 @@ elif [ "$_dst" = unverified ]; then
 fi
 if [ -n "$_why" ]; then
     case $cmd in
-    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|extract|zip|checksum|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd|addon-add|addon) ;;
+    mount|mount-storage|unmount|save-logs|unlock-data|open-saved|unlock-files|backup|copy-file|move-file|copy-list|move-list|extract|zip|checksum|rename-file|delete-file|delete-list|can-write|usb-drive|fastbootd|addon-add|addon|delete-snapshot|rename-item) ;;
     # unverified: writes inside known partitions (each checked by guard); no table changes, no RobustBoot in boot
-    flash|format|wipe|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
+    flash|format|wipe|wipe-list|restore|install|repair|grow|wipe-part) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it" ;;
     *) [ -n "$_why_all" ] && fail "refused: $_why: RobustBoot writes no partition on it"
        fail "refused: $_why: partition table changes, systems and RobustBoot in boot wait until it is confirmed" ;;
     esac

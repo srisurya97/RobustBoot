@@ -17,7 +17,7 @@ everything generic lives in `core/` and `tools/`, phones that share a kernel tre
 |---|---|---|
 | Xiaomi Redmi 4X (`xiaomi/santoni`) | tested on one phone | tested on one phone |
 | Xiaomi Redmi Note 5A Prime / Y1 (`xiaomi/ugg`) | tested up to 0.7.1: screen and touch work | tested by testers |
-| the family's other phones: rolex, riva, ugglite, land, prada (`xiaomi/msm89x7`) | no | general profile, not tried on a phone yet |
+| the family's other phones: rolex, riva, land, prada (`xiaomi/msm89x7`) | no | general profile, not tried on a phone yet |
 
 **For unlocked phones. Back up first.**
 Web page: https://srisurya97.github.io/RobustBoot/

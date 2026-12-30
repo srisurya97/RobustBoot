@@ -20,7 +20,7 @@ same way (`rb_file`): the device's own copy, else the family's. A phone with no 
 device folder.
 
 Example: `families/xiaomi/mi8937` (Mi-Thorium's unified msm8917/8937/8940 trees) with members `xiaomi/santoni`
-(Redmi 4X), `xiaomi/ugg` (Redmi Note 5A Prime) and `xiaomi/msm89x7`, the general profile for its other phones (4.19 image only).
+(Redmi 4X), `xiaomi/ugg` (Redmi Note 5A Prime), `xiaomi/ugglite` (Redmi Note 5A, not tried) and `xiaomi/msm89x7`, the general profile for its other phones (4.19 image only).
 
 Members of a unified family often report the same product name (the Mi8937 ROM says `Mi8937_4_19` on all of them),
 so a member must set `DEVICE_DT_COMPATIBLE`: the device tree's compatible string, read from

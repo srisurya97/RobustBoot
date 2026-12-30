@@ -13,7 +13,19 @@ New
 - Plugins can have the right "report": RobustBoot collects what is needed to find a fault (kept kernel logs of earlier
   starts, partitions, touch, screen, Wi-Fi, installed systems) into one zip, without private data, and the plugin reads
   it. For the plugin RobustBoot-Debug. Never together with the internet.
+- Redmi Note 5A / Y1 Lite (ugglite) has its own device tree and profile with Linux 7.4. Not tried on the phone yet: until
+  someone has, RobustBoot changes no partition table on it.
+- The keys below the screen work: Back and Home do what the buttons at the bottom of the screen do. Before, a touch there
+  counted as one at the bottom edge.
+- Redmi Note 5A and 5A Prime: USB drives, keyboards and mice at an adapter; the phone gives the 5 V. Charging looks at the
+  battery's temperature: slower when cool or warm, none below 0 or above 54 degrees. Neither tried on such a phone yet.
+- System images in newer packings (EROFS with deflate or zstd) can be opened.
 Fixed
+- A zip with a file over 2 GiB made by a new Python stopped Install for minutes.
+- On a phone whose profile is not confirmed yet, the Wipe screen, deleting a backup and renaming a system were refused as if
+  they changed the partition table.
+- "update RobustBoot" says so when no system is installed; "edit" of a system no longer ends with "rename a system" when
+  only the default was changed.
 - An Android on mainline Linux started from the menu was about three times slower than when the phone's own bootloader
   starts it: four of its eight processors stayed on their slowest clock. LineageOS 24 on a Redmi 4X opens Settings in
   1.0 s now, 2.9 s with 0.7.3. Not tried on the Redmi Note 5A Prime / Y1.
