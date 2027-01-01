@@ -23,8 +23,8 @@ mkdir -p $D
 f=$D/$n-$(echo "$v" | tr -c 'A-Za-z0-9._\n-' _ | cut -c1-70)$k.txt.gz
 { echo "# kernel: $v"; echo "# ended: $end"; [ "$(date +%Y)" -gt 2020 ] && echo "# saved: $(date '+%Y-%m-%d %H:%M') UTC"
   for x in "$c" $P/dmesg-ramoops* $P/pmsg-ramoops*; do [ -s "$x" ] && { echo; echo "===== ${x##*/}"
-      # pmsg: Android's own log, until the restart. Of other systems: whatever text they left there
-      case $x in */pmsg*) /rb/bin/rb-show android-log < "$x" && continue ;; esac; tr -cd "\\11\\12\\40-\\176" < "$x"; }; done; } | $BB gzip > $f.new && mv $f.new $f && sync &&
+      # pmsg: Android's own log until the restart, without private data. Other systems leave nothing there
+      case $x in */pmsg*) /rb/bin/rb-show android-log < "$x" | sh /system/bin/rb-alog.sh lines; continue ;; esac; tr -cd "\\11\\12\\40-\\176" < "$x"; }; done; } | $BB gzip > $f.new && mv $f.new $f && sync &&
     rm -f $P/dmesg-ramoops*   # a crash is kept once: it stays in that memory until it is removed, start after start
 read -r up _ < /proc/uptime; echo "[$up] last kernel's log kept: ${f##*/}, $end"
 ls $D/*.gz | grep -v -- '-restart.txt.gz$' | sort | head -n -8 | while read -r o; do rm -f "$o"; done

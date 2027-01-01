@@ -16,7 +16,8 @@ New
 - The report lists the phone's hardware: every chip and device with its driver, the device tree, and the cameras, sensors
   and fingerprint reader as the systems started here saw them. It has the systems' logs too: a Linux' journal or log files,
   and Android's own log and its records of crashes and restarts, without apps' messages.
-- Android's own log from before a restart is kept as readable lines. Before, it was kept as raw bytes.
+- Android's own log from before a restart is kept as readable lines, without network names, telephone, place and apps.
+  Before, it was kept and saved by "save logs" as raw bytes with all of that in it.
 - Redmi Note 5A / Y1 Lite (ugglite) has its own device tree and profile with Linux 7.4. Not tried on the phone yet: until
   someone has, RobustBoot changes no partition table on it.
 - The keys below the screen work: Back and Home do what the buttons at the bottom of the screen do. Before, a touch there

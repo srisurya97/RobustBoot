@@ -7,10 +7,11 @@ op_save_logs() {
             # Wi-Fi without the networks' names, addresses
             sed -e 's/^\(state: [a-z]*\) .*|.*/\1/; s/^\(state: \(connecting\|nojoin\)\) .*/\1/; /^udhcpc:/d' /tmp/rb-wifi.log > "$dir/rb-wifi.log" 2>/dev/null
             say "ok RobustBoot" ;;
-        kernel) dmesg > "$dir/kernel.txt"; say "ok kernel" ;;
+        kernel) dmesg | sed -E 's/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/(address removed)/g; s/(serial(no|_number)[=: ]+)[^ ,]+/\1(removed)/g' > "$dir/kernel.txt"; say "ok kernel" ;;
         logcat) logcat -d > "$dir/logcat.txt" 2>/dev/null; say "ok logcat" ;;
-        pstore) cp /cache/robustboot/kernel-logs/*.gz "$dir/" 2>/dev/null && say "ok kept kernel logs: $(ls "$dir"/*.txt.gz | wc -l)"
-                cp /sys/fs/pstore/* "$dir/" 2>/dev/null && say "ok last boot (pstore)" || say "ok no pstore saved" ;;
+        pstore) for f in /cache/robustboot/kernel-logs/*.gz; do [ -f "$f" ] && sh /system/bin/rb-alog.sh kept "$f" | gzip > "$dir/${f##*/}"; done; ls "$dir"/*.txt.gz >/dev/null 2>&1 && say "ok kept kernel logs: $(ls "$dir"/*.txt.gz | wc -l)"
+                ok=""; for f in /sys/fs/pstore/*; do case $f in */pmsg*) ;; *) cp "$f" "$dir/" 2>/dev/null && ok=1 ;; esac; done   # pmsg: in the kept logs, without private data
+                [ -n "$ok" ] && say "ok last boot (pstore)" || say "ok no pstore saved" ;;
         esac
     done
     sync; say "done saved in $dir"

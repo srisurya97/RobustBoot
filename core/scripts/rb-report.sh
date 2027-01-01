@@ -276,10 +276,9 @@ p_hw() {
 
 p_logs() {
 n=0
-for f in $CF/kernel-logs/*.gz; do [ -f "$f" ] || continue; gunzip -c "$f" > $W/kl0 || echo "${f##*/}: damaged, what could be read is here" >&2
-    # Android's own log in it: the system's lines; apps (user id 10000 and more) only when they died. Builds before 0.7.4-dev5 kept it
-    # as raw bytes, apps' texts among them: not taken
-    awk '/^===== /{p = /pmsg/; print; next} !p || ($0 ~ /^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ +[0-9]+ [VDIWEF] / && ($3 < 10000 || $6 == "F" || $7 == "AndroidRuntime:"))' $W/kl0 > $W/kl; put "kept-logs/$(basename "$f" .gz)" < $W/kl && n=$((n + 1))
+for f in $CF/kernel-logs/*.gz; do [ -f "$f" ] || continue; sh /system/bin/rb-alog.sh kept "$f" $W/ssids > $W/kl || echo "${f##*/}: damaged, what could be read is here" >&2
+    [ ! -s $W/ssids ] || { sed 's/^/ssid=/' $W/ssids | names; rm -f $W/ssids; }   # nor in anything collected after this
+    put "kept-logs/$(basename "$f" .gz)" < $W/kl && n=$((n + 1))
     # start=<number>|<kernel>|<how it ended>|<marks of faults in it>, the newest last
     e=$(sed -n 's/^# ended: //p' $W/kl | head -1); k=$(sed -n 's/^# kernel: //p' $W/kl | head -1); m=""; b=$(basename "$f")
     grep -q "a53mux: Can't find parent" $W/kl && m="slow clock; "
@@ -287,7 +286,7 @@ for f in $CF/kernel-logs/*.gz; do [ -f "$f" ] || continue; gunzip -c "$f" > $W/k
     p=$(sed '/^===== dmesg/,$d' $W/kl | grep -oE "[a-z_0-9-]*[_-]failed[a-z_0-9:/,-]*|FirstStage[A-Za-z]*: Failed[^\"]*|Failed to mount[^\"]*|No init found|not syncing: VFS[^\"]*|Failed to load firmware[^\"]*" | sort | uniq -c | sort -rn | head -4 | sed 's/^ *[0-9]* //' | tr '\n' ' '); [ -z "$p" ] || m="$m$p"
     fact start "${b%%-*}|$k|$e|$m"
 done
-for f in /sys/fs/pstore/*; do [ -f "$f" ] && put kept-logs/pstore-${f##*/}.txt < "$f" && n=$((n + 1)); done
+for f in /sys/fs/pstore/*; do case $f in */pmsg*) continue ;; esac; [ -f "$f" ] && put kept-logs/pstore-${f##*/}.txt < "$f" && n=$((n + 1)); done
 fact kept_logs $n
 }
 
@@ -326,7 +325,7 @@ android() {   # item id, its uses=: an Android as it lies on its partitions
     # Android has no journal: its log on the disk (only when switched on in its developer options), and what its system server kept
     # of crashes, hangs and restarts. Apps' own messages are left out. The last lines before a restart are in kept-logs as well
     for f in $(ls -t $at/misc/logd/logcat* 2>/dev/null | head -4); do case $f in *.id) continue ;; *.gz) gunzip -c $f ;; *) cat $f ;; esac; done 2>/dev/null |
-        grep -E ' (F|E) | [VDIWEF] (init|ServiceManager|servicemanager|hwservicemanager|Zygote|zygote64|SystemServer|SystemServerTiming|Watchdog|vold|installd|SurfaceFlinger|DEBUG|lowmemorykiller|lmkd|apexd|keystore2|android\.hardware[^ ]*|libprocessgroup|BootReceiver|PowerManagerService|ShutdownThread) *:' | tail -n 15000 | put $a/android-log.txt
+        grep -E ' [VDIWEF] (AndroidRuntime|init|ServiceManager|servicemanager|hwservicemanager|Zygote|zygote64|SystemServer|SystemServerTiming|Watchdog|vold|installd|SurfaceFlinger|DEBUG|lowmemorykiller|lmkd|apexd|keystore2|android\.hardware[^ ]*|libprocessgroup|BootReceiver|PowerManagerService|ShutdownThread) *:' | tail -n 15000 | put $a/android-log.txt
     for f in $(ls -t $at/system/dropbox 2>/dev/null | grep -E '^(system_server_|SYSTEM_(BOOT|RESTART|LAST_KMSG|RECOVERY_KMSG|TOMBSTONE|AUDIT|FSCK)|system_app_(crash|anr|native)|data_app_native)' | grep -v '\.lost$' | head -20); do
         echo "== $f"; case $f in *.gz) gunzip -c "$at/system/dropbox/$f" ;; *) cat "$at/system/dropbox/$f" ;; esac 2>/dev/null | head -n 120; done | put $a/android-events.txt
     for f in $at/misc/recovery/last_log $at/misc/recovery/last_kmsg; do [ -f $f ] && put "$a/${f##*/}.txt" < $f; done
@@ -362,7 +361,7 @@ linux() {   # item id, its partition: an Ubuntu Touch or another Linux
         $J -b $id -o short-monotonic -t lomiri -t lomiri-system-compositor 2>/dev/null |
             grep -iE 'mir|screen|display|egl|gl |gles|render|drm|gbm|buffer|output|power|orient|terminat|abort|exception|fatal|fail|error|crash' | grep -v 'icon file' | put $a/start-$n-desktop.txt
         # every service's warnings and errors, apps left out
-        $J -b $id -o short-monotonic -p warning 2>/dev/null | grep -vE ' (kernel|dbus-daemon|[a-z0-9-]+(\.[a-z0-9-]+){2,})(\[[0-9]+\])?: ' | head -n 4000 | put $a/start-$n-warnings.txt
+        $J -b $id -o short-monotonic -p warning 2>/dev/null | grep -vE ' (kernel|dbus-daemon|bluetoothd|obexd|ofonod|ModemManager|geoclue|[a-z-]*location[a-z-]*|[a-z0-9-]+(\.[a-z0-9-]+){2,})(\[[0-9]+\])?: ' | head -n 4000 | put $a/start-$n-warnings.txt
     done
     [ -f "$R/$a/start-$n-log.txt" ] && fact "system_$1_failed_services" "$(sed -n 's/.*systemd\[1\]: Failed to start \([^ ]*\).*/\1/p' "$R/$a/start-$n-log.txt" | sort -u | head -8)"
     close_it
