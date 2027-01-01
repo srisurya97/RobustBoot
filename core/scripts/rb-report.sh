@@ -54,6 +54,7 @@ s/(ssid|psk|password|passphrase)(["']?[=:] *)("[^"]*"|'[^']*'|[^ ,;]+)/\1\2(remo
 s/(^|[^0-9A-Za-z.])([0-9]{11,17}|\+[0-9]{8,17})($|[^0-9A-Za-z.])/\1(number removed)\3/g
 s/(^|[^0-9.])([1-9][0-9]{0,2}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})($|[^0-9.])/\1(address removed)\3/g
 s/(^|[^0-9a-z])(fe80|fd[0-9a-f]{2}|2[0-9a-f]{3}):[0-9a-f:]{4,}/\1(address removed)/Ig
+s,(https?|ftp|content|geo|tel|sms|mailto):[^ ]+,\1:(removed),Ig
 s/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.(com|net|org|edu|io|me|info|co|de|fr|ru|in|br|uk|eu|it|es|pl|id)($|[^A-Za-z])/(mail removed)\2/g
 s,(/sdcard1|/sdcard|/usb_otg|/data/media/[0-9]+|/media/[0-9]+|/storage/[^/ ]+|/mnt/rbo?s?/[^/]+)/([^"'|]*/)?([^/"'|]*\.(zip|img))($|["' |]),\1/(folder removed)/\3\5,g
 s,(/sdcard1|/sdcard|/usb_otg|/data/media/[0-9]+|/media/[0-9]+|/storage/[^/ ]+)/[^"'|]*,\1/(name removed),g
@@ -176,13 +177,7 @@ T=/proc/device-tree
 if [ -d $T/ ]; then
     { for n in model compatible qcom,board-id qcom,msm-id; do echo $T/$n; done
       find $T/chosen $T/memory* -type f; find $T/ -type d | grep -iE '/[^/]*(panel|dsi|mdss|display|wled|backlight|labibb|lab|ibb|splash|framebuffer|touchscreen)[^/]*$' |
-          while read -r n; do find "$n" -maxdepth 1 -type f; done; } 2>/dev/null | sed 's,//*,/,g' | sort -u | while read -r f; do
-        case $f in */serial-number|*kaslr-seed|*rng-seed|*phandle|*/name) continue ;; esac
-        [ -f "$f" ] || continue
-        x=$(head -c 3000 "$f" | tr '\0' ' ')
-        case $x in ""|*[!\ -~]*) x="<$(head -c 3000 "$f" | od -An -v -tx1 | tr -d '\n')>" ;; esac
-        printf '%s = %s\n' "${f#$T}" "$x"
-    done | put display/device-tree.txt
+          while read -r n; do find "$n" -maxdepth 1 -type f; done; } 2>/dev/null | sed 's,//*,/,g' | sort -u | tree $T | put display/device-tree.txt
 fi
 }
 
@@ -246,9 +241,45 @@ if [ -e $BY/$per ] && open_ro "$(readlink -f $BY/$per)" ext4; then   # names and
 else fact persist_open 0; fi
 }
 
+tree() { grep -vE 'serial|(kaslr|rng)-seed$|phandle$|/name$|(mac|bd)-address' | rb-show tree "$1"; }   # a device tree as text: folder; its files' names come in
+# What this phone is made of: everything that says which part is built in. Chips that answer only a system's own drivers (cameras,
+# fingerprint, sensors) are taken from the kept logs of the systems started here. Nothing is asked of a chip by ourselves
+p_hw() {
+    Q=$D/qcom_socinfo; mount -t debugfs none $D 2>/dev/null
+    { echo "== processor"; for x in machine family soc_id revision; do see /sys/devices/soc0/$x; done; grep -viE 'serial|bogomips' /proc/cpuinfo | sort | uniq -c
+      echo "== as the first bootloader tells it"; for x in info_fmt build_id pmic_model pmic_die_rev hardware_platform hardware_platform_subtype platform_version accessory_chip foundry_id raw_version; do [ -f $Q/$x ] && echo "$x $(one $Q/$x)"; done
+      echo "== firmware"; for x in $Q/*/name; do [ -n "$(one $x)" ] && echo "$(basename "${x%/name}") $(one $x) $(one ${x%name}variant) $(one ${x%name}oem)"; done
+      for x in sbl1 rpm tz aboot modem dsp; do [ -b $BY/$x ] && timeout 20 head -c 8000000 $BY/$x | tr '\000' '\n' | grep -aoE '(QC_IMAGE_VERSION_STRING|IMAGE_VARIANT_STRING|OEM_IMAGE_VERSION_STRING)=[ -~]*' | sort -u | head -4 | sed "s/^/$x: /"; done
+      echo "== power chips"; for x in /sys/bus/spmi/devices/*; do [ -e $x/of_node ] && echo "${x##*/} $(one $x/of_node/compatible) driver $(basename "$(readlink $x/driver 2>/dev/null)" 2>/dev/null)"; done
+    } 2>/dev/null | put hardware/chips.txt
+    { for x in /sys/bus/mmc/devices/*; do echo "== ${x##*/}"; for k in type name manfid oemid date fwrev hwrev rev scr ssr life_time pre_eol_info raw_rpmb_size_mult cmdq_en preferred_erase_size vendor device; do [ -f $x/$k ] && echo "$k $(one $x/$k)"; done; done
+      for x in $D/mmc[0-9]; do [ -f $x/ios ] && { echo "== bus ${x##*/}"; timeout 5 cat $x/ios; }; done; } 2>/dev/null | put hardware/storage-chips.txt
+    for b_ in platform i2c spi spmi mmc sdio usb soundwire slimbus; do for x in /sys/bus/$b_/devices/*; do [ -e "$x" ] || continue
+        dr=$(readlink $x/driver 2>/dev/null); echo "$b_ ${x##*/} | $(one $x/of_node/compatible) | $(one $x/name)$(one $x/product) | ${dr:+driver }${dr##*/}"; done; done 2>/dev/null | put hardware/devices-and-drivers.txt
+    { for x in /sys/class/power_supply/*/uevent; do echo "== $(basename "${x%/uevent}")"; cat $x; done
+      for k in thermal leds hwmon rtc remoteproc pwm extcon phy backlight input; do echo "== $k"; for x in /sys/class/$k/*; do [ -e $x ] && echo "${x##*/} $(one $x/type)$(one $x/name) $(readlink -f $x | sed 's,^/sys/devices/,,; s,/[^/]*$,,')"; done; done
+      echo "== iio"; for x in /sys/bus/iio/devices/*; do [ -e $x/name ] && echo "${x##*/} $(one $x/name)"; done; } 2>/dev/null | put hardware/power-sensors-lights.txt
+    find $T/ -type f 2>/dev/null | sed 's,//*,/,g' | sort | tree $T | put hardware/device-tree.txt
+    # the newest log of each other kernel that ran here
+    : > $W/seen; : > $W/kn; for f in $(ls -t $CF/kernel-logs/*.gz 2>/dev/null); do
+        gunzip -c "$f" 2>/dev/null | tr -cd '\11\12\40-\176' > $W/kl; k=$(sed -n 's/^# kernel: //p' $W/kl | head -1); [ -n "$k" ] && [ "$k" != "$(uname -r)" ] && ! grep -qxF "$k" $W/kn || continue
+        [ "$(wc -l < $W/kn)" -lt 5 ] || break
+        grep -iE 'match.?id|sensor.*(id|probe|name)|probe.*(succe|sensor)|s5k[0-9]|ov[0-9]{4}|imx[0-9]{3}|hi[0-9]{3,4}|gc[0-9]{4}|eeprom|actuator|flash.*(probe|name)|fpc1|gf[0-9]{3,4}|goodix|focaltech|ft5|himax|synaptics|silead|fingerprint|panel name|PMIC@SID|qpnp|smb[0-9]|bq2[0-9]{3}|aw8|tas2|tfa98|max98|wcn|iris|lis[23]|bm[aig][0-9]|akm|ltr|stk|irled|consumer.?ir' $W/kl |
+            grep -E '^(<[0-9]+>)?\[' | grep -viE 'command line|linked as|dropping the link|entity type|probed in built-in|\] (init|apexd[a-z-]*|aconfigd[a-z_:]*|[a-z]*servicemanager)[ :[]' | cut -c1-300 | awk '{l = $0; sub(/^(<[0-9]+>)?\[[^]]*\] */, "", l)} !s[l]++' | head -n 300 > $W/sl
+        [ -s $W/sl ] && { echo "$k" >> $W/kn; { echo "== with kernel $k"; cat $W/sl; } >> $W/seen; }
+    done; put hardware/seen-by-systems.txt < $W/seen
+    sed -n 's/.*match id for \([a-z0-9_]*\) module.*/\1/p' $W/seen | sort -u > $W/cam; sed -n 's/.*match id for \([a-z0-9_]*\) failed.*/\1/p' $W/seen | sort -u > $W/nocam
+    fact chip "$(one /sys/devices/soc0/machine) $(one /sys/devices/soc0/revision)"; fact power_chips "$(grep -ohE 'PMI?[0-9]{4} v[0-9.]+' $W/seen | sort -u)"; [ -s $W/seen ] && fact cameras "$(awk 'FILENAME != ARGV[2] {no[$0]; next} !($0 in no)' $W/nocam $W/cam)"
+    fact storage_chip "$(for x in /sys/bus/mmc/devices/*; do [ "$(one $x/type)" = MMC ] && echo "$(one $x/name) maker $(one $x/manfid) $(one $x/date)"; done)"
+    fact chargers "$(for x in /sys/class/power_supply/*; do echo "${x##*/}"; done)"; fact board "$(tr ' ' '\n' < /proc/cmdline | sed -n 's/^board_id=//p' | head -1)"
+}
+
 p_logs() {
 n=0
-for f in $CF/kernel-logs/*.gz; do [ -f "$f" ] || continue; gunzip -c "$f" > $W/kl || echo "${f##*/}: damaged, what could be read is here" >&2; put "kept-logs/$(basename "$f" .gz)" < $W/kl && n=$((n + 1))
+for f in $CF/kernel-logs/*.gz; do [ -f "$f" ] || continue; gunzip -c "$f" > $W/kl0 || echo "${f##*/}: damaged, what could be read is here" >&2
+    # Android's own log in it: the system's lines; apps (user id 10000 and more) only when they died. Builds before 0.7.4-dev5 kept it
+    # as raw bytes, apps' texts among them: not taken
+    awk '/^===== /{p = /pmsg/; print; next} !p || ($0 ~ /^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ +[0-9]+ [VDIWEF] / && ($3 < 10000 || $6 == "F" || $7 == "AndroidRuntime:"))' $W/kl0 > $W/kl; put "kept-logs/$(basename "$f" .gz)" < $W/kl && n=$((n + 1))
     # start=<number>|<kernel>|<how it ended>|<marks of faults in it>, the newest last
     e=$(sed -n 's/^# ended: //p' $W/kl | head -1); k=$(sed -n 's/^# kernel: //p' $W/kl | head -1); m=""; b=$(basename "$f")
     grep -q "a53mux: Can't find parent" $W/kl && m="slow clock; "
@@ -292,6 +323,13 @@ android() {   # item id, its uses=: an Android as it lies on its partitions
     fact "system_$1_data" "$(full "$dd_")${at:+, open}"; [ -n "$at" ] || return 0
     ls -l $at/tombstones $at/anr $at/system/dropbox 2>/dev/null | put $a/crashes.txt
     for f in $(ls -t $at/tombstones/tombstone_[0-9][0-9] 2>/dev/null | head -6); do sed -n '/^\*\*\*/,/^stack:/p' $f 2>/dev/null | grep -vE '^ *(x[0-9]|lr |sp )' | head -n 80 | put "$a/${f##*/}.txt"; done
+    # Android has no journal: its log on the disk (only when switched on in its developer options), and what its system server kept
+    # of crashes, hangs and restarts. Apps' own messages are left out. The last lines before a restart are in kept-logs as well
+    for f in $(ls -t $at/misc/logd/logcat* 2>/dev/null | head -4); do case $f in *.id) continue ;; *.gz) gunzip -c $f ;; *) cat $f ;; esac; done 2>/dev/null |
+        grep -E ' (F|E) | [VDIWEF] (init|ServiceManager|servicemanager|hwservicemanager|Zygote|zygote64|SystemServer|SystemServerTiming|Watchdog|vold|installd|SurfaceFlinger|DEBUG|lowmemorykiller|lmkd|apexd|keystore2|android\.hardware[^ ]*|libprocessgroup|BootReceiver|PowerManagerService|ShutdownThread) *:' | tail -n 15000 | put $a/android-log.txt
+    for f in $(ls -t $at/system/dropbox 2>/dev/null | grep -E '^(system_server_|SYSTEM_(BOOT|RESTART|LAST_KMSG|RECOVERY_KMSG|TOMBSTONE|AUDIT|FSCK)|system_app_(crash|anr|native)|data_app_native)' | grep -v '\.lost$' | head -20); do
+        echo "== $f"; case $f in *.gz) gunzip -c "$at/system/dropbox/$f" ;; *) cat "$at/system/dropbox/$f" ;; esac 2>/dev/null | head -n 120; done | put $a/android-events.txt
+    for f in $at/misc/recovery/last_log $at/misc/recovery/last_kmsg; do [ -f $f ] && put "$a/${f##*/}.txt" < $f; done
     fact "system_$1_crashed" "$(for f in $(ls -t $at/tombstones/tombstone_[0-9][0-9] 2>/dev/null | head -20); do sed -n 's/^.*>>> \(.*\) <<<.*/\1/p' $f | head -1; done | sort | uniq -c | sort -rn | head -5 | sed 's/^ *//' | tr '\n' ';')"
     fact "system_$1_data_free" "$(df -Pk $at | awk 'NR > 1 {print int($(NF - 2) / 1024), "MiB of", int($(NF - 4) / 1024)}')"
     fact "system_$1_crashes" "$(ls $at/tombstones/tombstone_[0-9][0-9] 2>/dev/null | wc -l)"
@@ -311,6 +349,7 @@ linux() {   # item id, its partition: an Ubuntu Touch or another Linux
     see $M/var/lib/systemd/backlight/* | sed "s,$M,," | put $a/saved-brightness.txt
     for f in $M/var/log/lightdm/*.log $M/var/lib/systemd/pstore/*; do [ -f "$f" ] && put "$a/$(basename "$f").txt" < "$f"; done
     ls -l $M/var/crash $M/var/lib/systemd/coredump 2>/dev/null | sed "s,$M,," | put $a/crashes.txt
+    for f in syslog messages kern.log dmesg boot.log Xorg.0.log; do [ -s $M/var/log/$f ] && tail -n 5000 $M/var/log/$f | grep -iE 'kernel|systemd|init|error|fail|warn|crash|panic|\((EE|WW)\)' | put $a/var-log-$f.txt; done   # a Linux without a journal
     [ -x $M/usr/bin/journalctl ] || { close_it; return; }
     # the system's own reader of its log, only the parts named here: no network, telephone or app messages
     mount -t proc proc $M/proc 2>/dev/null; J="timeout 120 chroot $M /usr/bin/journalctl --no-pager -q -D /var/log/journal"
@@ -319,9 +358,11 @@ linux() {   # item id, its partition: an Ubuntu Touch or another Linux
     fact "system_$1_starts" "$(grep -c . $W/ids)"; n=0
     for id in $(tail -n 3 $W/ids); do
         n=$((n + 1)); $J -b $id -o short-monotonic -t kernel -t systemd -t systemd-logind -t systemd-modules-load -t systemd-backlight -t systemd-pstore -t systemd-shutdown \
-            -t lightdm -t repowerd -t hfd-service -t screen-keys -t -server -t iio-sensor-proxy -t deviceinfo -t adb-usb -t systemd-coredump 2>/dev/null | put $a/start-$n-log.txt
+            -t lightdm -t sddm -t gdm-session-worker -t greetd -t repowerd -t hfd-service -t screen-keys -t -server -t iio-sensor-proxy -t deviceinfo -t adb-usb -t systemd-coredump 2>/dev/null | put $a/start-$n-log.txt
         $J -b $id -o short-monotonic -t lomiri -t lomiri-system-compositor 2>/dev/null |
             grep -iE 'mir|screen|display|egl|gl |gles|render|drm|gbm|buffer|output|power|orient|terminat|abort|exception|fatal|fail|error|crash' | grep -v 'icon file' | put $a/start-$n-desktop.txt
+        # every service's warnings and errors, apps left out
+        $J -b $id -o short-monotonic -p warning 2>/dev/null | grep -vE ' (kernel|dbus-daemon|[a-z0-9-]+(\.[a-z0-9-]+){2,})(\[[0-9]+\])?: ' | head -n 4000 | put $a/start-$n-warnings.txt
     done
     [ -f "$R/$a/start-$n-log.txt" ] && fact "system_$1_failed_services" "$(sed -n 's/.*systemd\[1\]: Failed to start \([^ ]*\).*/\1/p' "$R/$a/start-$n-log.txt" | sort -u | head -8)"
     close_it
@@ -339,7 +380,7 @@ p_item() {   # one entry of the boot menu
 p_phone() { andr=""; android phone "$(opt OS_PARTS)"; [ -z "$andr" ] || fact system_phone_android "$andr"; }   # an Android in the phone's own partitions that is no entry of the menu
 
 timeout -k 2 10 dmesg > $W/dmesg; : > $W/content; : > $W/class
-set -- $CF/items/*/item; [ -f "$1" ] || shift; say "steps $(($# + 11))"
+set -- $CF/items/*/item; [ -f "$1" ] || shift; say "steps $(($# + 12))"
 part 60 "RobustBoot" p_rb
 grep -q ' /cache ' $W/mounts || { part 60 "RobustBoot's own storage" p_cache; [ ! -d $W/cf ] || CF=$W/cf; }
 part 60 "Earlier jobs" p_jobs
@@ -348,6 +389,7 @@ part 60 "Touch, keys, screen" p_screen
 part 120 "Partitions" p_parts
 part 120 "Storage and file systems" p_disk
 part 90 "Wi-Fi, modem, sound" p_radio
+part 120 "Hardware" p_hw
 part 120 "Kept logs of earlier starts" p_logs
 c=0; for i in $CF/items/*/item; do [ -f "$i" ] || continue; c=$((c + 1)); part 240 "System: $(sed -n 's/^name=//p' "$i" | head -1 | clean | tr -d '|' | cut -c1-40)" p_item "$i"; done
 fact systems $c; [ $c -gt 0 ] || busy || part 120 "System of the phone" p_phone

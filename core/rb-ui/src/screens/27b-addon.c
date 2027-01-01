@@ -454,11 +454,9 @@ static lv_obj_t *build_addon(void) {
     column(s, 8);
     lv_obj_set_scrollable(s, false);
     status_bar_as_is(s, x->name, SCR_HOME);
-    lv_obj_t *f = box(s, C_BG, R_TILE + 4);
+    lv_obj_t *f = box(s, C_BG, 0);
     lv_obj_set_size(f, W - 2 * AO_SIDE, AO_BOX_H);
     lv_obj_set_style_translate_x(f, AO_SIDE - PAD, 0);
-    lv_obj_set_style_border_width(f, 2, 0);
-    lv_obj_set_style_border_color(f, lv_color_hex(C_LINE), 0);
     ao_view = lv_image_create(f);
     lv_image_set_src(ao_view, &x->img);
     lv_obj_center(ao_view);

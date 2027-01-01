@@ -13,6 +13,10 @@ New
 - Plugins can have the right "report": RobustBoot collects what is needed to find a fault (kept kernel logs of earlier
   starts, partitions, touch, screen, Wi-Fi, installed systems) into one zip, without private data, and the plugin reads
   it. For the plugin RobustBoot-Debug. Never together with the internet.
+- The report lists the phone's hardware: every chip and device with its driver, the device tree, and the cameras, sensors
+  and fingerprint reader as the systems started here saw them. It has the systems' logs too: a Linux' journal or log files,
+  and Android's own log and its records of crashes and restarts, without apps' messages.
+- Android's own log from before a restart is kept as readable lines. Before, it was kept as raw bytes.
 - Redmi Note 5A / Y1 Lite (ugglite) has its own device tree and profile with Linux 7.4. Not tried on the phone yet: until
   someone has, RobustBoot changes no partition table on it.
 - The keys below the screen work: Back and Home do what the buttons at the bottom of the screen do. Before, a touch there
@@ -54,6 +58,7 @@ Fixed
 - A sideloaded ROM is named in the boot menu by its own words, by what the installed system says, or by its Android
   version.
 - A tap on the title or between the bottom buttons no longer reaches a row scrolled behind them.
+- The broken rounded frame around a plugin's screen is gone.
 - Storage's file list stays where it was after a file is closed.
 - The report carries on when one of its parts fails or hangs, and says which. The logs of the last 20 jobs are kept.
 - Google apps and other additions: new files get the security label of their folder. Some were without one, and the apps in
