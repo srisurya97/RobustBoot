@@ -4,6 +4,7 @@
 # before every image goes to a phone.
 #   tools/sim/run.sh <image> <vendor/codename> [ops|fastboot|addons|addons-old]      all without a name; the whole output in ../build/sim-<name>.txt
 #   SIM_ROM=<Android zip> tools/sim/run.sh <image> <vendor/codename> rom      a real zip without a super partition
+#   SIM_ROM=<Android zip> tools/sim/run.sh <image> <vendor/codename> own      the same into the phone's own partitions
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 IMG=${1:?image} DEV=${2:?vendor/codename}; WHAT=${3:-ops fastboot addons addons-old}
