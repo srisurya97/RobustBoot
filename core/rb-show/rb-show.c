@@ -1,8 +1,9 @@
-/* rb-show: two things as text that a shell reads badly or slowly.
+/* rb-show: three things as text that a shell reads badly or slowly.
  *   rb-show android-log < pmsg-ramoops     Android's own log as its kernel keeps it over a restart (pmsg): a line each,
  *                                          "month-day time uid pid tid level tag: message". Not the telephone's, the
  *                                          events' and the statistics' buffers. Ends with 1 when there is none in it.
  *   rb-show tree <folder> < file names     a device tree's properties: "/node/property = value", bytes as <hex>
+ *   rb-show config < kernel, unpacked      the configuration a kernel carries in itself, still gzipped; 1: it has none
  * Needs nothing but libc; reads only. */
 #include <stdint.h>
 #include <stdio.h>
@@ -77,9 +78,25 @@ static int tree(const char *top) {
     return 0;
 }
 
+static int config(void) {
+    /* spelled in two parts: the marks must not be found in this program itself */
+    static const char from[] = "IKCFG" "_ST", to[] = "IKCFG" "_ED";
+    size_t at = 0;
+    int c, in = 0;
+    while ((c = getchar()) != EOF) {
+        const char *m = in ? to : from;
+        if (c == m[at]) { if (++at == 8) { if (in) return 0; in = 1; at = 0; } continue; }
+        if (in) fwrite(m, 1, at, stdout);
+        at = c == 'I';   /* no other letter of a mark begins one */
+        if (in && !at) putchar(c);
+    }
+    return 1;
+}
+
 int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "android-log")) return android_log();
+    if (argc == 2 && !strcmp(argv[1], "config")) return config();
     if (argc == 3 && !strcmp(argv[1], "tree")) return tree(argv[2]);
-    fprintf(stderr, "rb-show android-log < pmsg | rb-show tree <folder> < file names\n");
+    fprintf(stderr, "rb-show android-log < pmsg | rb-show config < kernel | rb-show tree <folder> < file names\n");
     return 2;
 }

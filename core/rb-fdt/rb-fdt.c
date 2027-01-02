@@ -11,6 +11,8 @@
  * tree has in its place, and "touchscreen-compatible" the controller to switch on. Done here as it does them.
  * The memory where a kernel's last words survive a restart (ramoops): a system whose tree names none gets the running
  * one's, so RobustBoot can read why it stopped.
+ *   rb-fdt as-is <running tree> <boot image> <out>
+ * The tree picked the same way, as it is in the image: how its maker says this phone is wired (for the report).
  *   rb-fdt fstab <boot image> [from:to ...]
  * Androids of some years keep the first lines of their fstab (system, vendor) in the kernel's device trees, under
  * /firmware/android/fstab. Prints them, "<mount point> <partition>" each, once; with pairs, the partitions are renamed
@@ -241,6 +243,8 @@ static int fstab_mode(int argc, char **argv) {
 
 int main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[1], "fstab")) return fstab_mode(argc, argv);
+    int as_is = argc == 5 && !strcmp(argv[1], "as-is");
+    if (as_is) { argv++; argc--; }
     if (argc != 4 && argc != 5) die("usage: rb-fdt <running tree> <device trees> <out> [second bootloader]");
     size_t rn, tn;
     uint8_t *rb = load(argv[1], &rn), *tb = load(argv[2], &tn);
@@ -261,6 +265,14 @@ int main(int argc, char **argv) {
         o += t.size;
     }
     if (score < 0) { fprintf(stderr, "rb-fdt: none of %d device trees is for this phone\n", seen); return 2; }
+    if (as_is) {
+        FILE *f = fopen(argv[3], "wb");
+        int ok = f && fwrite(best.b, 1, best.size, f) == best.size;
+        if (!f || fclose(f) || !ok) die("cannot write");
+        val m = get(&best, NULL, "model");
+        printf("%.*s\n", (int)m.len, m.len ? (const char *)m.p : "");
+        return 0;
+    }
     if (!same(get(&run, NULL, "#address-cells"), get(&best, NULL, "#address-cells")) ||
         !same(get(&run, NULL, "#size-cells"), get(&best, NULL, "#size-cells"))) die("the trees count memory differently");
 

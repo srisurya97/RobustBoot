@@ -8,6 +8,10 @@ c=$(ls $P/console-ramoops* 2>/dev/null | head -1); [ -s "$c" ] || exit 0
 v=$(grep -aom1 'Linux version [^ ]*' "$c" | cut -d' ' -f3)
 # RobustBoot itself, not a system whose kernel has its name in the version too: that one names the disk it starts from
 own=""; case "$v" in *RobustBoot*) grep -am1 'Kernel command line:' "$c" | grep -q ' root=' || own=1 ;; "") v=unknown ;; esac
+grep -aq 'robustboot: RobustBoot runs' "$c" && own=1
+# a system was started and the log in memory is still RobustBoot's: that kernel stopped before it could write one
+x=$(sed -n 's/.*robustboot: starts //p' "$c" | tail -1)
+[ -z "$own" ] || [ -z "$x" ] || { mkdir -p $D; echo "$(date '+%Y-%m-%d %H:%M') UTC|$x" > ${D%/*}/no-log; echo "$x left no log"; }
 n=$(ls $D 2>/dev/null | sed -n 's/^\([0-9]*\)-.*/\1/p' | sort -n | tail -1)
 n=$(printf '%04d' $(( $(echo "${n:-0}" | sed 's/^0*//;s/^$/0/') + 1 )))
 end="stopped without a word (crash, watchdog or power)"; k=""
@@ -19,7 +23,7 @@ if [ -n "$r" ]; then
     echo "$r" | grep -qE "^reboot: (Power down|Restarting system( with command '(reboot,)?(recovery|bootloader|fastboot|edl|shell|adb|userrequested[^']*)?')?) *$" && k=-restart
 elif tail -c 60000 "$c" | grep -aqE 'Kernel panic|Unable to handle kernel|Internal error: |kernel BUG at'; then end="kernel panic"; fi
 [ -z "$own" ] || [ "$end" = "kernel panic" ] || exit 0
-mkdir -p $D
+mkdir -p $D; [ -n "$own" ] || rm -f ${D%/*}/no-log
 f=$D/$n-$(echo "$v" | tr -c 'A-Za-z0-9._\n-' _ | cut -c1-70)$k.txt.gz
 { echo "# kernel: $v"; echo "# ended: $end"; [ "$(date +%Y)" -gt 2020 ] && echo "# saved: $(date '+%Y-%m-%d %H:%M') UTC"
   for x in "$c" $P/dmesg-ramoops* $P/pmsg-ramoops*; do [ -s "$x" ] && { echo; echo "===== ${x##*/}"

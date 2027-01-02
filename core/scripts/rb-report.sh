@@ -287,7 +287,7 @@ for f in $CF/kernel-logs/*.gz; do [ -f "$f" ] || continue; sh /system/bin/rb-alo
     fact start "${b%%-*}|$k|$e|$m"
 done
 for f in /sys/fs/pstore/*; do case $f in */pmsg*) continue ;; esac; [ -f "$f" ] && put kept-logs/pstore-${f##*/}.txt < "$f" && n=$((n + 1)); done
-fact kept_logs $n
+fact kept_logs $n; [ ! -s $CF/no-log ] || fact no_log_start "$(cat $CF/no-log)"
 }
 
 fw_sums() {   # folder: checksum and small name of each firmware file in it (sound, Wi-Fi, video, modem, graphics)
@@ -311,6 +311,8 @@ android() {   # item id, its uses=: an Android as it lies on its partitions
         for b in $M/system/build.prop $M/build.prop; do [ -f $b ] && { grep -E '^ro\.(build\.(display|version|type|date|flavor|fingerprint)|system\.build|lineage|product\.(system|cpu)|treble|vndk|crypto|debuggable|adb)' $b | put "$a/${l##*/}-build.txt"
             [ -z "$andr" ] && andr=$(sed -n 's/^ro\.\(system\.\)\{0,1\}build\.version\.release=//p' $b | head -1); }; done
         for f in $M/system/etc $M/etc; do [ -d $f ] && ls $f/init $f/vintf 2>/dev/null | put "$a/${l##*/}-init-files.txt"; done
+        for f in $M $M/vendor $M/system/vendor; do [ -d $f/lib/hw ] || continue   # names only: which cameras, sensors and others it brings programs for
+            (cd $f && find . -type f 2>/dev/null) | grep -iE 'camera|sensor|finger|fpc|goodix|chromatix|actuator|eeprom|mixer_paths|audio_plat|acdb|nfc|ir\.|lights|vibrat|touch|thermal|\.ko$' | head -n 1500 | put "$a/${l##*/}-hardware-files.txt"; done
         for f in $M/etc/fstab.* $M/system/etc/fstab.*; do [ -f "$f" ] && put "$a/${l##*/}-${f##*/}.txt" < "$f"; done
         for f in $M/firmware $M/etc/firmware $M/vendor/firmware $M/system/vendor/firmware; do [ -d $f ] && fw_sums $f | put "$a/${l##*/}-firmware.txt"; done
         close_it
@@ -370,6 +372,12 @@ p_item() {   # one entry of the boot menu
     i=$1; b=${i%/item}; id=${b##*/}; iv() { sed -n "s/^$1=//p" "$i" | head -1; }
     { echo "== $id"; cat "$i"; echo "-- boot.img"; [ -f $b/boot.img ] && img_look $b/boot.img; } | put systems/$id/entry.txt
     fact "system_$id" "$(iv name)"; fact "system_${id}_kernel" "$(iv kernel)"
+    # how the maker of this system says the phone is wired, and which drivers its kernel has
+    if [ -f $b/boot.img ] && room; then
+        d=$R/systems/$id; mkdir -p $d; fact "system_${id}_tree" "$(rb-fdt as-is /sys/firmware/fdt $b/boot.img $d/device-tree.dtb 2>/dev/null)"
+        pg=$(head -c 40 $b/boot.img | tail -c 4 | od -An -v -tu4 | tr -d ' '); case $pg in 2048|4096|8192|16384)
+            tail -c +$((pg + 1)) $b/boot.img | gunzip -c 2>/dev/null | rb-show config 2>/dev/null | gunzip -c 2>/dev/null | grep -E '^CONFIG_' | put systems/$id/kernel-config.txt ;; esac
+    fi
     s=$(iv sha256); if [ ! -s $b/boot.img ]; then fact "system_${id}_image" missing; elif [ -n "$s" ] && [ "$s" != "$(sha256sum < $b/boot.img | cut -d' ' -f1)" ]; then fact "system_${id}_image" changed; else fact "system_${id}_image" ok; fi
     busy && { echo "$id: a job is working on partitions, its system is not opened" >&2; say "note $id was not opened: a job is running"; return; }
     andr=""; k=$(iv kind)

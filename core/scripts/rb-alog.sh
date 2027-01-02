@@ -9,7 +9,7 @@ W=$(mktemp -d /tmp/.rb-alog.XXXXXX) || exit 1; trap 'rm -rf "$W"' EXIT; trap 'ex
 lines() {
     awk -v q=$W/names '
         !/^[0-9-]+ [0-9:.]+ +[0-9]+ +[0-9]+ +[0-9]+ [VDIWEF] / { next }
-        { died = $6 == "F" || $7 == "AndroidRuntime:"; net = tolower($7) ~ /wifi|wlan|supplicant|hostapd|network|connectivity|dhcp|ipclient|netd|tether|p2p/ }
+        { died = $6 == "F" || $7 == "AndroidRuntime:"; net = tolower($7) ~ /wifi|wlan|supplicant|hostapd|network|connectivity|dhcp|ipclient|netd|tether|p2p|dns|resolv/ }
         /"/ && (tolower($7) ~ /wifi|wlan|supplicant|hostapd/ || tolower($0) ~ /ssid/) {
             l = $0; gsub(/""+/, "\"", l); n = split(l, x, "\""); if (n % 2) for (i = 2; i <= n; i += 2) if (length(x[i]) > 3 && length(x[i]) < 33 && x[i] ~ /^[^ ].*[^ ]$/) print x[i] > q }
         $3 >= 10000 && !died { next }
@@ -17,7 +17,13 @@ lines() {
         tolower($0) ~ /ssid/ || (net && $6 != "E" && !died) { next }
         { print }' > $W/out
     touch $W/names; sort -u $W/names > $W/n; [ -z "$1" ] || cat $W/n >> "$1"
-    sed 's/[^A-Za-z0-9 _-]/./g; s/.*/s,(^|[^A-Za-z0-9])&($|[^A-Za-z0-9]),\1(Wi-Fi name removed)\2,g/' $W/n > $W/s; sed -E -f $W/s $W/out
+    sed 's/[^A-Za-z0-9 _-]/./g; s/.*/s,(^|[^A-Za-z0-9])&($|[^A-Za-z0-9]),\1(Wi-Fi name removed)\2,g/' $W/n > $W/s
+    cat >> $W/s <<'E'
+s/([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}/(address removed)/g
+s/(^|[^0-9.])([1-9][0-9]{0,2}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})($|[^0-9.])/\1(address removed)\3/g
+s/(^|[^0-9a-z])(fe80|fd[0-9a-f]{2}|2[0-9a-f]{3}):[0-9a-f:]{4,}/\1(address removed)/Ig
+E
+    sed -E -f $W/s $W/out
 }
 case $1 in
 lines) lines "$2" ;;

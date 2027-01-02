@@ -40,6 +40,7 @@ sh /system/bin/rb-clock.sh load
 # The log of the kernel that ran before this start (pstore, in RAM: the next start overwrites it) is kept in /cache, the
 # newest 8: a kernel that does not start, however often the phone restarts, leaves its last words here (Logs)
 sh /system/bin/rb-crashlog.sh >> $SL 2>&1
+echo "<2>robustboot: RobustBoot runs" > /dev/kmsg   # its own log says whose it is: only warnings get there, the kernel's version does not
 . /system/bin/rb-kernel.sh
 k_console_off
 S="--fb $FB --fb-format $FBF"

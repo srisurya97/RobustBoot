@@ -135,6 +135,7 @@ lb=$(sh /system/bin/rb-labels.sh "$src" 2>/dev/null); [ -z "$lb" ] || { say "$lb
 if [ -d $KEEP ]; then
     nm=$(sed -n 's/^name=//p' "$(dirname "$src")/item" 2>/dev/null)
     echo "$(cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null) ${nm:-$(basename "$src")}" > $KEEP/last-start
+    echo "<2>robustboot: starts ${nm:-$(basename "$src")}" > /dev/kmsg   # read by rb-crashlog.sh when that system leaves no log
 fi
 sync
 say "ok go"

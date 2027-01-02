@@ -16,6 +16,9 @@ New
 - The report lists the phone's hardware: every chip and device with its driver, the device tree, and the cameras, sensors
   and fingerprint reader as the systems started here saw them. It has the systems' logs too: a Linux' journal or log files,
   and Android's own log and its records of crashes and restarts, without apps' messages.
+- The report has, of every installed system, the device tree its maker wrote for this phone (how the chips are wired), the
+  configuration of its kernel (which drivers it has) and the names of its camera, sensor and other hardware files.
+- A system that stops before its kernel can write a log is named in the report.
 - Android's own log from before a restart is kept as readable lines, without network names, telephone, place and apps.
   Before, it was kept and saved by "save logs" as raw bytes with all of that in it.
 - Redmi Note 5A / Y1 Lite (ugglite) has its own device tree and profile with Linux 7.4. Not tried on the phone yet: until
@@ -59,6 +62,7 @@ Fixed
 - A sideloaded ROM is named in the boot menu by its own words, by what the installed system says, or by its Android
   version.
 - A tap on the title or between the bottom buttons no longer reaches a row scrolled behind them.
+- Runs of RobustBoot itself were kept as failed starts of an unknown system, and pushed out the logs of real ones.
 - The broken rounded frame around a plugin's screen is gone.
 - Storage's file list stays where it was after a file is closed.
 - The report carries on when one of its parts fails or hangs, and says which. The logs of the last 20 jobs are kept.
